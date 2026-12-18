@@ -16,6 +16,7 @@ from ctypes import wintypes
 from .cs2_env import (
     DisplayKeepAwake,
     SafeConfigGuard,
+    app_log,
     aspect_ratio_mode_for_res,
     close_cs2,
     cs2_supports_playdemo_range,
@@ -33,6 +34,7 @@ from .cs2_env import (
     resolve_demo_build_requirement,
 )
 from .dependencies import find_blur_cli, find_ffmpeg
+from .win_native import notify_windows
 
 
 class RenderCancelled(Exception):
@@ -216,6 +218,7 @@ def _build_ffmpeg_video_args(
     gpu_enc: str | None,
     quality: int,
     copy_audio: bool = False,
+    loudnorm: bool = False,
 ) -> list[str]:
     parts = []
     if stretch and stretch.lower() != "none":
@@ -258,7 +261,9 @@ def _build_ffmpeg_video_args(
             "-maxrate", f"{max_mbps}M", "-bufsize", f"{buf_mbps}M",
             "-profile:v", "high", "-level", "4.2", "-pix_fmt", "yuv420p",
         ]
-    if copy_audio:
+    if loudnorm:
+        parts += ["-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"]
+    elif copy_audio:
         parts += ["-c:a", "copy", "-movflags", "+faststart"]
     else:
         parts += ["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"]
@@ -445,6 +450,120 @@ def create_discord_copy(video_path: str, target_mb: float = 10.0, progress_cb=No
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def generate_clip_thumbnail(mp4_path: str, thumb_path: str) -> str:
+    """Extract a lightweight 240px JPEG thumbnail for an exported MP4 clip."""
+    ffmpeg = find_ffmpeg()
+    if not ffmpeg:
+        raise RuntimeError("FFmpeg is not installed.")
+    os.makedirs(os.path.dirname(thumb_path), exist_ok=True)
+    dur, _ = probe_video_info(ffmpeg, mp4_path)
+    seek_s = min(1.5, max(0.1, (dur or 2.0) * 0.25))
+    tmp_thumb = thumb_path + ".tmp.jpg"
+    try:
+        subprocess.run([
+            ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+            "-ss", f"{seek_s:.2f}", "-i", mp4_path,
+            "-vframes", "1", "-vf", "scale=240:-2:flags=bilinear",
+            "-q:v", "5", tmp_thumb,
+        ], check=True, creationflags=0x08000000)
+        os.replace(tmp_thumb, thumb_path)
+        return thumb_path
+    finally:
+        if os.path.exists(tmp_thumb):
+            try:
+                os.remove(tmp_thumb)
+            except OSError:
+                pass
+
+
+def lossless_trim_clip(mp4_path: str, start_s: float, end_s: float) -> str:
+    """Losslessly cut a sub-range from an exported MP4 using ffmpeg -c copy (~0.2s, zero quality loss)."""
+    ffmpeg = find_ffmpeg()
+    if not ffmpeg:
+        raise RuntimeError("FFmpeg is not installed.")
+    dur, _ = probe_video_info(ffmpeg, mp4_path)
+    s0 = max(0.0, float(start_s))
+    s1 = float(end_s)
+    if dur and s1 > dur:
+        s1 = dur
+    if s1 <= s0 + 0.25:
+        raise ValueError("End time must be at least 0.25s after Start time.")
+
+    base, ext = os.path.splitext(mp4_path)
+    out_path = f"{base}_trim{ext}"
+    if os.path.exists(out_path):
+        stamp = time.strftime("%H%M%S")
+        out_path = f"{base}_trim_{stamp}{ext}"
+
+    tmp_out = out_path + ".part.mp4"
+    try:
+        subprocess.run([
+            ffmpeg, "-y", "-hide_banner", "-loglevel", "warning",
+            "-ss", f"{s0:.3f}", "-to", f"{s1:.3f}", "-i", mp4_path,
+            "-c", "copy", "-avoid_negative_ts", "make_zero", "-movflags", "+faststart",
+            tmp_out,
+        ], check=True, creationflags=0x08000000)
+        os.replace(tmp_out, out_path)
+        return out_path
+    finally:
+        if os.path.exists(tmp_out):
+            try:
+                os.remove(tmp_out)
+            except OSError:
+                pass
+
+
+def _stitch_tight_segments(
+    trimmed_mp4: str,
+    highlight: dict,
+    ffmpeg: str,
+    work_dir: str,
+    log_cb,
+) -> str:
+    """Cut >18s dead stretches between kills from the captured raw master using FFmpeg trim+concat."""
+    segs = highlight.get("tight_segments") or []
+    if len(segs) < 2:
+        return trimmed_mp4
+
+    tr = float(highlight.get("tickrate") or 64.0)
+    base_tick = int(highlight["start_tick"])
+    dur, _ = probe_video_info(ffmpeg, trimmed_mp4)
+    max_t = float(dur or 9999.0)
+
+    intervals = []
+    for s_tick, e_tick in segs:
+        t0 = max(0.0, (int(s_tick) - base_tick) / tr)
+        t1 = min(max_t, (int(e_tick) - base_tick) / tr)
+        if t1 > t0 + 0.5:
+            intervals.append((t0, t1))
+
+    if len(intervals) < 2:
+        return trimmed_mp4
+
+    fc_parts = []
+    concat_in = []
+    for idx, (t0, t1) in enumerate(intervals):
+        fc_parts.append(f"[0:v]trim=start={t0:.3f}:end={t1:.3f},setpts=PTS-STARTPTS[v{idx}]")
+        fc_parts.append(f"[0:a]atrim=start={t0:.3f}:end={t1:.3f},asetpts=PTS-STARTPTS[a{idx}]")
+        concat_in.append(f"[v{idx}][a{idx}]")
+    fc_parts.append(f"{''.join(concat_in)}concat=n={len(intervals)}:v=1:a=1[vout][aout]")
+    fc = ";".join(fc_parts)
+
+    tight_raw = os.path.join(work_dir, f"tight_{int(time.time() * 1000) % 100000}.mp4")
+    total_s = sum(t1 - t0 for t0, t1 in intervals)
+    log_cb(f"Tight cut: stitching {len(intervals)} active segment(s) (~{total_s:.1f}s, skipping dead gaps)...")
+    subprocess.run([
+        ffmpeg, "-y", "-hide_banner", "-loglevel", "warning",
+        "-i", trimmed_mp4,
+        "-filter_complex", fc,
+        "-map", "[vout]", "-map", "[aout]",
+        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "12", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "256k",
+        tight_raw,
+    ], check=True, creationflags=0x08000000)
+    return tight_raw
+
+
 def _sanitize_filename(name: str) -> str:
     return re.sub(r"[^a-zA-Z0-9._-]+", "_", name).strip("_")
 
@@ -506,7 +625,12 @@ def _build_direct_ffmpeg_filter_args(capture_res: tuple[int, int], cfg: dict) ->
         s = float(cfg.get("saturation", 1.0))
         vf_parts.append(f"eq=brightness={b:.3f}:contrast={c:.3f}:saturation={s:.3f}")
     vf_args = ["-vf", ",".join(vf_parts)] if vf_parts else []
-    af_args = ["-af", f"atempo={max(0.5, min(2.0, ts)):.3f}"] if abs(ts - 1.0) > 1e-4 else []
+    af_parts = []
+    if abs(ts - 1.0) > 1e-4:
+        af_parts.append(f"atempo={max(0.5, min(2.0, ts)):.3f}")
+    if bool(cfg.get("loudnorm", False)):
+        af_parts.append("loudnorm=I=-14:TP=-1.5:LRA=11")
+    af_args = ["-af", ",".join(af_parts)] if af_parts else []
     return vf_args, af_args, (len(af_args) == 0)
 
 
@@ -564,7 +688,13 @@ def _postprocess_trimmed(
         except OSError:
             shutil.copy2(trimmed_mp4, blur_in)
 
-        ff_args = _build_ffmpeg_video_args(capture_res, cfg.get("stretch", "1920x1080"), gpu_enc, int(cfg.get("quality", 16)))
+        ff_args = _build_ffmpeg_video_args(
+            capture_res,
+            cfg.get("stretch", "1920x1080"),
+            gpu_enc,
+            int(cfg.get("quality", 16)),
+            loudnorm=bool(cfg.get("loudnorm", False)),
+        )
         _write_blur_config(
             os.path.join(blur_dir, ".blur-config.cfg"),
             blur_amount=float(cfg.get("blur_amount", 0.49)),
@@ -1150,18 +1280,40 @@ def build_render_plan(items: list[dict], settings: dict) -> dict:
     }
 
 
+POSTFX_REUSE_VARIANTS = ("cinematic", "slowmo", "tight")
+
+
+def build_clip_filename(hl: dict, variant: str) -> str:
+    """Build a crisp, human-readable MP4 filename including clutch tag when applicable."""
+    map_clean = hl["map"].replace("de_", "").replace("cs_", "")
+    wep_tag = _sanitize_filename(hl["weapons"][0].lower()) if hl.get("weapons") else "clip"
+    p_tag = _sanitize_filename(hl.get("player_name", "").lower())[:16]
+    parts = [map_clean, f"r{hl['round']}", hl["label"].lower()]
+    if int(hl.get("clutch_1vx") or 0) >= 2:
+        parts.append(f"1v{int(hl['clutch_1vx'])}")
+    if p_tag:
+        parts.append(p_tag)
+    parts += [wep_tag, variant]
+    base = _sanitize_filename("_".join(parts))
+    return f"{base}.mp4"
+
+
 class RenderManager:
-    """Thread-safe sequential render queue with live progress, guided Steam build switching, and cancellation."""
+    """Thread-safe sequential render queue with live progress, guided Steam build switching, retry, and cancellation."""
 
     def __init__(self):
         self.lock = threading.Lock()
         self.cancel_event = threading.Event()
         self.skip_build_event = threading.Event()
         self.worker_thread = None
+        self._last_jobs: list[dict] = []
+        self._last_settings: dict = {}
+        self._last_allow_close: bool = False
         self.state = {
             "running": False,
             "current_index": 0,
             "total_jobs": 0,
+            "failed_count": 0,
             "current_label": "",
             "status_line": "Idle",
             "waiting_for_build": None,
@@ -1177,6 +1329,7 @@ class RenderManager:
 
     def _log(self, msg: str):
         ts = time.strftime("%H:%M:%S")
+        app_log(msg, "RENDER")
         with self.lock:
             self.state["status_line"] = msg
             self.state["logs"].append(f"[{ts}] {msg}")
@@ -1190,6 +1343,30 @@ class RenderManager:
 
     def skip_current_build(self):
         self.skip_build_event.set()
+
+    def retry_failed(self, settings: dict | None = None, allow_close_cs2: bool | None = None) -> int:
+        """Re-queue only the failed jobs from the most recent batch."""
+        with self.lock:
+            if self.state["running"]:
+                raise RuntimeError("A render job is already running.")
+            failed_ids = {j["job_id"] for j in self.state["jobs"] if j["status"] == "failed"}
+            if not failed_ids:
+                raise RuntimeError("No failed clips to retry.")
+            by_hid: dict[str, dict] = {}
+            for orig in self._last_jobs:
+                if orig["job_id"] in failed_ids:
+                    hid = orig["highlight"]["id"]
+                    if hid not in by_hid:
+                        by_hid[hid] = {"highlight": orig["highlight"], "variants": []}
+                    if orig["variant"] not in by_hid[hid]["variants"]:
+                        by_hid[hid]["variants"].append(orig["variant"])
+            items = list(by_hid.values())
+            eff_settings = settings or self._last_settings
+            eff_close = self._last_allow_close if allow_close_cs2 is None else allow_close_cs2
+        if not items:
+            raise RuntimeError("No failed clips available to retry.")
+        self.start_batch(items, eff_settings, allow_close_cs2=eff_close)
+        return sum(len(it["variants"]) for it in items)
 
     def start_batch(self, items: list[dict], settings: dict, allow_close_cs2: bool = False):
         """items: list of {highlight: dict, variants: [variant_id, ...]}"""
@@ -1215,26 +1392,20 @@ class RenderManager:
         for item, req in plan["ordered_entries"]:
             hl = item["highlight"]
             variants = list(dict.fromkeys(item.get("variants") or ["live"]))
-            needs_post_only = [v for v in variants if v in ("cinematic", "slowmo")]
-            cs2_vars = [v for v in variants if v not in ("cinematic", "slowmo")]
+            needs_post_only = [v for v in variants if v in POSTFX_REUSE_VARIANTS]
+            cs2_vars = [v for v in variants if v not in POSTFX_REUSE_VARIANTS]
             if needs_post_only and not cs2_vars:
-                cs2_vars = ["live"]
-            ordered = cs2_vars + needs_post_only
+                # If user picked ONLY 'tight' (or cine/slowmo), run post-FX directly from a fresh capture
+                ordered = needs_post_only
+            else:
+                ordered = cs2_vars + needs_post_only
             for v in ordered:
-                map_clean = hl["map"].replace("de_", "").replace("cs_", "")
-                wep_tag = _sanitize_filename(hl["weapons"][0].lower()) if hl.get("weapons") else "clip"
-                p_tag = _sanitize_filename(hl.get("player_name", "").lower())[:16]
-                parts = [map_clean, f"r{hl['round']}", hl["label"].lower()]
-                if p_tag:
-                    parts.append(p_tag)
-                parts += [wep_tag, v]
-                base = _sanitize_filename("_".join(parts))
                 jobs.append({
                     "job_id": f"{hl['id']}_{v}",
                     "highlight": hl,
                     "variant": v,
                     "label": f"{hl['map_display']} R{hl['round']} {hl['label']} [{hl.get('player_name', '?')}] ({v})",
-                    "filename": f"{base}.mp4",
+                    "filename": build_clip_filename(hl, v),
                     "archived_csgo_dir": req.get("archived_csgo_dir"),
                     "required_beta": req.get("target_beta"),  # None=now, ""=Live(None), "1.41.2.9"=Beta
                     "status": "pending",
@@ -1247,10 +1418,14 @@ class RenderManager:
         self.cancel_event.clear()
         self.skip_build_event.clear()
         with self.lock:
+            self._last_jobs = copy.deepcopy(jobs)
+            self._last_settings = copy.deepcopy(settings)
+            self._last_allow_close = bool(allow_close_cs2)
             self.state = {
                 "running": True,
                 "current_index": 0,
                 "total_jobs": len(jobs),
+                "failed_count": 0,
                 "current_label": jobs[0]["label"] if jobs else "",
                 "status_line": "Starting render queue...",
                 "waiting_for_build": None,
@@ -1372,7 +1547,7 @@ class RenderManager:
 
                     # Guided build switch check (only for jobs needing a Steam Beta change, not archived folders or post-FX reuse)
                     raw_key = hl["id"]
-                    needs_cs2_launch = not (vid in ("cinematic", "slowmo") and raw_key in raw_cache)
+                    needs_cs2_launch = not (vid in POSTFX_REUSE_VARIANTS and raw_key in raw_cache)
                     if needs_cs2_launch and req_beta is not None and not job.get("archived_csgo_dir"):
                         if req_beta in skipped_betas:
                             with self.lock:
@@ -1417,28 +1592,33 @@ class RenderManager:
 
                     try:
                         use_blur_job = bool(cfg.get("blur", True)) and bool(blur_cli)
-                        if vid in ("cinematic", "slowmo") and raw_key in raw_cache:
+                        if vid in POSTFX_REUSE_VARIANTS and raw_key in raw_cache:
                             trimmed_mp4, cap_res = raw_cache[raw_key]
                             self._log(f"Reusing captured raw master for {job['label']} (no extra CS2 launch)...")
+                            src_for_post = (
+                                _stitch_tight_segments(trimmed_mp4, hl, ffmpeg, work_dir, self._log)
+                                if vid == "tight"
+                                else trimmed_mp4
+                            )
                             _postprocess_trimmed(
-                                trimmed_mp4, out_path, cap_res, cfg, ffmpeg, blur_cli, gpu_enc,
+                                src_for_post, out_path, cap_res, cfg, ffmpeg, blur_cli, gpu_enc,
                                 work_dir, self.cancel_event, self._log,
                             )
                         else:
                             has_postfx_later = any(
-                                j["highlight"]["id"] == raw_key and j["variant"] in ("cinematic", "slowmo")
+                                j["highlight"]["id"] == raw_key and j["variant"] in POSTFX_REUSE_VARIANTS
                                 for j in jobs[idx + 1:]
                             )
                             has_slowmo_later = any(
                                 j["highlight"]["id"] == raw_key and j["variant"] == "slowmo"
                                 for j in jobs[idx + 1:]
                             )
-                            if has_slowmo_later and int(cfg.get("fps", 120)) < 120:
+                            if (vid == "slowmo" or has_slowmo_later) and int(cfg.get("fps", 120)) < 120:
                                 cfg["fps"] = 120
                             if job.get("archived_csgo_dir"):
                                 self._log(f"Using archived CS2 build: {target_csgo_dir}")
 
-                            can_single_pass = (not use_blur_job) and (not has_postfx_later)
+                            can_single_pass = (not use_blur_job) and (not has_postfx_later) and (vid != "tight")
                             if can_single_pass:
                                 _capture_cs2_raw(
                                     hl, cfg, target_csgo_dir, user_cfg_dir, ffmpeg, work_dir,
@@ -1452,8 +1632,13 @@ class RenderManager:
                                 )
                                 if vid in ("live", "fragmovie") or raw_key not in raw_cache:
                                     raw_cache[raw_key] = (trimmed_mp4, cap_res)
+                                src_for_post = (
+                                    _stitch_tight_segments(trimmed_mp4, hl, ffmpeg, work_dir, self._log)
+                                    if vid == "tight"
+                                    else trimmed_mp4
+                                )
                                 _postprocess_trimmed(
-                                    trimmed_mp4, out_path, cap_res, cfg, ffmpeg, blur_cli, gpu_enc,
+                                    src_for_post, out_path, cap_res, cfg, ffmpeg, blur_cli, gpu_enc,
                                     work_dir, self.cancel_event, self._log,
                                 )
                         elapsed = round(time.time() - t_job0, 1)
@@ -1475,6 +1660,7 @@ class RenderManager:
                             self.state["jobs"][idx]["status"] = "failed"
                             self.state["jobs"][idx]["error"] = str(e)
                             self.state["jobs"][idx]["elapsed_s"] = elapsed
+                            self.state["failed_count"] = sum(1 for j in self.state["jobs"] if j["status"] == "failed")
 
                 # If user switched Steam Beta away from initial_beta during this batch, guide them back cleanly!
                 if not self.cancel_event.is_set():
@@ -1485,9 +1671,17 @@ class RenderManager:
                         )
         finally:
             shutil.rmtree(work_dir, ignore_errors=True)
+            done_n = 0
+            fail_n = 0
             with self.lock:
                 self.state["running"] = False
                 self.state["waiting_for_build"] = None
+                done_n = sum(1 for j in self.state["jobs"] if j["status"] == "done")
+                fail_n = sum(1 for j in self.state["jobs"] if j["status"] == "failed")
+                self.state["failed_count"] = fail_n
                 if not self.cancel_event.is_set():
-                    done_n = sum(1 for j in self.state["jobs"] if j["status"] == "done")
-                    self.state["status_line"] = f"Complete — {done_n}/{len(jobs)} clip(s) saved to {output_dir}"
+                    fail_txt = f" ({fail_n} failed)" if fail_n else ""
+                    self.state["status_line"] = f"Complete — {done_n}/{len(jobs)} clip(s){fail_txt} saved to {output_dir}"
+            if not self.cancel_event.is_set() and settings.get("notify_done", True) and len(jobs) > 0:
+                summary = f"Finished {done_n}/{len(jobs)} clip(s)" + (f" ({fail_n} failed)" if fail_n else "")
+                notify_windows("CS2 Clipper", summary)

@@ -2,6 +2,26 @@
 
 All notable changes to **CS2 Clipper** are documented in this file.
 
+## [2.0.0] - 2026-12-18
+
+Lightweight architecture merge combining the best ideas from community C#/.NET rewrites directly into the ~8 MB single-file portable build:
+
+### Added
+- **Smart Action-Based Dynamic Lead/Tail (`smart_trim`):** Demo parser now tracks compact per-round action ticks (`weapon_fire`, `player_hurt`, `player_blind`, utility, bomb plant/defuse) so quiet angle holds trim tightly while active skirmishes keep full context (`demo_cache_v5.json`).
+- **Dead-Gap Auto-Cut (`Tight` Variant):** Highlights with quiet stretches (`>18s` configurable) between kills automatically suggest **`Tight`**, stitching active kill clusters cleanly from the captured raw master without relaunching CS2.
+- **Smart `2K+ (Clutches/Special)` Filter:** Surfaces `1v2+` clutches and special smoke/wallbang/blind/noscope/fast-2HS `2K`s without flooding the list with normal `2K` rounds.
+- **Exports Tab Upgrades:**
+  - Auto-generated cached JPEG thumbnails (`GET /api/thumb`) in the clip list.
+  - Inline lossless **Quick Trim** (`ffmpeg -c copy` In/Out cuts in ~0.2s) right below the preview player.
+  - Quick **Sibling Variant A/B Switcher** (`Live` / `Frag` / `Tight` / `0.5x` / `10 MB`) preserving playback timestamp.
+- **Demos Tab Productivity:** Clickable green **`Rendered ✓`** badge jumping straight to already-exported clips, clutch tags (`_1v3`) in smart filenames, one-click **`Retry Failed`** in the render bar, and full-window **Drag & Drop** import for `.dem`, `.dem.gz`, `.dem.bz2`, and `.zip`.
+- **Optional EBU R128 Audio Loudness Normalization (`loudnorm`):** Toggle in Settings to normalize clip volume to `-14 LUFS` for balanced Discord/YouTube playback.
+- **Native Win32 Polish:** Single-instance relaunch focuses the existing window (`SetForegroundWindow`), rolling `%LOCALAPPDATA%\CS2Clipper\app.log` diagnostic log, and non-blocking Windows desktop notification on render completion.
+
+### Fixed
+- **2026 Steam Sharded `appinfo_*.vdf` Discovery:** `detect_cs2_beta_branches()` now scans both legacy `appcache\appinfo.vdf` and 2026 Steam sharded `appcache\appinfo\appinfo_*.vdf`.
+- **Branch Date Bleed & Protocol Boundary Fixes:** Anchored `(DD-Mon-YYYY)` date regex forward-only so adjacent beta branches never inherit neighboring dates, tightened `is_protocol_compatible()` checkpoint boundaries, switched `engine2.dll` `start=` scan to 1 MB chunked streaming, and hardened `delete_archived_build()` against archive container/external folders.
+
 ## [1.1.0] - 2026-12-18
 
 ### Added

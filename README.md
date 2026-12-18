@@ -27,25 +27,26 @@
 2. Double-click **`CS2Clipper.exe`**. On a fresh PC, the **Setup** modal opens automatically to install recording tools over HTTPS with SHA-256 verification:
    - **Recommended — `blur + FFmpeg + VC++`:** Installs [`f0e/blur`](https://github.com/f0e/blur/releases) (`blur-cli`, portable VapourSynth/SVP, FFmpeg, and VC++ Redistributable; triggers one Windows UAC prompt).
    - **Lightweight — `FFmpeg only`:** No admin rights required; crisp 60/30 FPS clips without motion blur.
-3. Click **Scan Demos** to parse your CS2 `replays/` folder, or click **`+ .dem`** to add Valve, FACEIT, or ESEA demos (`.dem`, `.dem.gz`, `.dem.bz2`, and `.zip` auto-extract automatically).
-4. Pick any player with the searchable **Player** dropdown, check the rounds you want, optionally toggle extra **Variants** or tweak per-clip **Lead / Tail** trim under **Kills**, and click **Render Selected**.
-5. Preview clips in **Exports**, hit **Discord 10 MB** / **25 MB** for strict 2-pass compression, and click **Copy File** to paste the MP4 straight into Discord (`Ctrl+V`).
+3. Click **Scan Demos** to parse your CS2 `replays/` folder, or click **`+ .dem`** / **drag & drop** Valve, FACEIT, or ESEA demos (`.dem`, `.dem.gz`, `.dem.bz2`, and `.zip` auto-extract automatically).
+4. Pick any player with the searchable **Player** dropdown, optionally switch **Min** to `2K+ (Clutches/Special)`, check the rounds you want, toggle extra **Variants** (including **`Tight`** dead-gap auto-cut) or tweak per-clip **Lead / Tail** trim under **Kills**, and click **Render Selected**.
+5. Preview clips in **Exports** (with thumbnails, sibling variant A/B switching, and lossless **Quick Trim**), hit **Discord 10 MB** / **25 MB** for strict 2-pass compression, and click **Copy File** to paste the MP4 straight into Discord (`Ctrl+V`).
 
 ---
 
 ## Key Features
 
-- **Fast Source 2 `.dem` Parser:** Multi-core Snappy parser tracking full `userinfo` string tables (`CreateStringTable` + `UpdateStringTable` bit-streams), name changes, Unicode/stylized aliases, teamkill exclusion, and accurate T/CT `1vX` clutch verification across Valve MM, Premier, FACEIT, and ESEA demos.
-- **Live-Accurate Default Preset:** `120 FPS` capture → `600 FPS` SVP → `60 FPS` (`49%` equal motion blur), maxed fast visuals (2× MSAA, High particles), live rotating radar, alive-count top bar, TrueView ON, demo crosshair, and automatic GPU encoding (**NVIDIA NVENC**, **AMD AMF**, or **Intel QuickSync**, with CPU `libx264` fallback).
+- **Fast Source 2 `.dem` Parser:** Multi-core Snappy parser tracking full `userinfo` string tables (`CreateStringTable` + `UpdateStringTable` bit-streams), name changes, Unicode/stylized aliases, teamkill exclusion, accurate T/CT `1vX` clutch verification, and compact per-round action ticks (`weapon_fire`, `player_hurt`, `player_blind`, utility, bomb) across Valve MM, Premier, FACEIT, and ESEA demos.
+- **Smart Action-Based Trim & Dead-Gap Auto-Cut (`Tight`):** Automatically tightens quiet angle holds while preserving active skirmish context, and stitches active segments cleanly across `>18s` dead gaps in spread-out Aces without relaunching CS2.
+- **Live-Accurate Default Preset:** `120 FPS` capture → `600 FPS` SVP → `60 FPS` (`49%` equal motion blur), maxed fast visuals (2× MSAA, High particles), live rotating radar, alive-count top bar, TrueView ON, demo crosshair, optional EBU R128 loudness normalization, and automatic GPU encoding (**NVIDIA NVENC**, **AMD AMF**, or **Intel QuickSync**, with CPU `libx264` fallback).
 - **30 FPS Lightweight Mode:** Optional 30 FPS capture & output for lower-spec PCs or smaller files, plus peak-bitrate-capped GPU encoding to prevent 40–60 Mbps clip bloat.
-- **Strict 2-Pass Discord Compression:** Async 2-pass `libx264` encoder guaranteed under 10 MB or 25 MB, automatically scaling long clips to 720p30 so bitrate goes into clean detail instead of macroblocking.
-- **Zero-Bloat Architecture:** Uses pure `ctypes` native Windows dialogs (no Tcl/Tk), zero runtime third-party Python packages, and vanilla HTML/CSS/JS inside an Edge/Chrome/Brave/Vivaldi `--app` window.
+- **Exports & Discord Workflow:** Auto-cached JPEG thumbnails, sibling variant A/B switcher, inline lossless **Quick Trim** (`ffmpeg -c copy`), strict async 2-pass `libx264` Discord 10 MB / 25 MB compression (with automatic 720p30 downscaling for long clips), one-click **Copy File** (`CF_HDROP`), **`Rendered ✓`** badges, and one-click **Retry Failed**.
+- **Zero-Bloat Architecture:** Uses pure `ctypes` native Windows dialogs & notifications (no Tcl/Tk), zero runtime third-party Python packages, and vanilla HTML/CSS/JS inside an Edge/Chrome/Brave/Vivaldi `--app` window (**~8 MB** single-file EXE).
 
 ---
 
 ## Clip Variants
 
-Each selected highlight can export any combination of variants. **`Cine`** and **`0.5x`** reuse the captured raw master automatically without launching CS2 a second time.
+Each selected highlight can export any combination of variants. **`Cine`**, **`0.5x`**, and **`Tight`** reuse the captured raw master automatically without launching CS2 a second time.
 
 | Variant | Description | Extra CS2 Launch? |
 |---|---|---|
@@ -55,6 +56,7 @@ Each selected highlight can export any combination of variants. **`Cine`** and *
 | **Frag** | Killfeed-only HUD, radar off, vibrant color grade + 75% Gaussian blur | Yes |
 | **Cine** | Same HUD as Live with +18% saturation, +6% contrast & 75% Gaussian blur | No (reuses master) |
 | **0.5x** | Half-speed smooth slow-motion rendered from the high-FPS raw capture | No (reuses master) |
+| **Tight** | Automatically cuts `>18s` quiet gaps between kills into a punchy highlight | No (reuses master) |
 
 ---
 
@@ -106,7 +108,7 @@ pip install -r requirements-dev.txt
 python build_exe.py
 ```
 
-Pushing a version tag (`git tag v1.1.0 && git push --tags`) triggers [`.github/workflows/release.yml`](.github/workflows/release.yml) on `windows-latest` to test, build, hash, and publish a GitHub Release automatically.
+Pushing a version tag (`git tag v2.0.0 && git push --tags`) triggers [`.github/workflows/release.yml`](.github/workflows/release.yml) on `windows-latest` to test, build, hash, and publish a GitHub Release automatically.
 
 ---
 

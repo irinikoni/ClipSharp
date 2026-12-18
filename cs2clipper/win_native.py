@@ -12,6 +12,7 @@ import hashlib
 import os
 import re
 import struct
+import threading
 import time
 import zipfile
 from ctypes import wintypes
@@ -449,3 +450,119 @@ def extract_demo_if_compressed(path: str) -> list[str]:
         return extracted
 
     raise ValueError(f"Unsupported demo file format: {os.path.basename(abs_p)} (use .dem, .dem.gz, .dem.bz2, or .zip)")
+
+
+# ==================== WINDOW FOCUS & DESKTOP NOTIFICATIONS ====================
+
+def focus_existing_window(title_substr: str = "CS2 Clipper") -> bool:
+    """Find a visible top-level window matching title_substr, restore if minimized, and bring it to foreground."""
+    try:
+        user32 = ctypes.windll.user32
+        user32.IsWindowVisible.argtypes = [wintypes.HWND]
+        user32.IsWindowVisible.restype = wintypes.BOOL
+        user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+        user32.GetWindowTextLengthW.restype = ctypes.c_int
+        user32.GetWindowTextW.argtypes = [wintypes.HWND, ctypes.c_void_p, ctypes.c_int]
+        user32.GetWindowTextW.restype = ctypes.c_int
+        user32.IsIconic.argtypes = [wintypes.HWND]
+        user32.IsIconic.restype = wintypes.BOOL
+        user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.ShowWindow.restype = wintypes.BOOL
+        user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+        user32.SetForegroundWindow.restype = wintypes.BOOL
+        user32.BringWindowToTop.argtypes = [wintypes.HWND]
+        user32.BringWindowToTop.restype = wintypes.BOOL
+
+        needle = title_substr.lower()
+        found_hwnd = None
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def _enum_cb(hwnd, _lp):
+            nonlocal found_hwnd
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            n = user32.GetWindowTextLengthW(hwnd)
+            if n <= 0 or n > 512:
+                return True
+            buf = ctypes.create_unicode_buffer(n + 1)
+            user32.GetWindowTextW(hwnd, buf, n + 1)
+            if needle in buf.value.lower():
+                found_hwnd = hwnd
+                return False
+            return True
+
+        user32.EnumWindows(_enum_cb, 0)
+        if not found_hwnd:
+            return False
+        if user32.IsIconic(found_hwnd):
+            user32.ShowWindow(found_hwnd, 9)  # SW_RESTORE
+        user32.BringWindowToTop(found_hwnd)
+        user32.SetForegroundWindow(found_hwnd)
+        return True
+    except Exception:
+        return False
+
+
+class _NOTIFYICONDATAW(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("hWnd", wintypes.HWND),
+        ("uID", wintypes.UINT),
+        ("uFlags", wintypes.UINT),
+        ("uCallbackMessage", wintypes.UINT),
+        ("hIcon", wintypes.HICON),
+        ("szTip", wintypes.WCHAR * 128),
+        ("dwState", wintypes.DWORD),
+        ("dwStateMask", wintypes.DWORD),
+        ("szInfo", wintypes.WCHAR * 256),
+        ("uVersion", wintypes.UINT),
+        ("szInfoTitle", wintypes.WCHAR * 64),
+        ("dwInfoFlags", wintypes.DWORD),
+        ("guidItem", GUID),
+        ("hBalloonIcon", wintypes.HICON),
+    ]
+
+
+def notify_windows(title: str, message: str, duration_s: float = 5.5) -> None:
+    """Show a non-blocking Windows desktop notification balloon via Win32 Shell_NotifyIconW (zero dependencies)."""
+
+    def _worker():
+        user32 = ctypes.windll.user32
+        shell32 = ctypes.windll.shell32
+        user32.CreateWindowExW.argtypes = [
+            wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+            wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, ctypes.c_void_p,
+        ]
+        user32.CreateWindowExW.restype = wintypes.HWND
+        user32.DestroyWindow.argtypes = [wintypes.HWND]
+        user32.DestroyWindow.restype = wintypes.BOOL
+        user32.LoadIconW.argtypes = [wintypes.HINSTANCE, ctypes.c_void_p]
+        user32.LoadIconW.restype = wintypes.HICON
+        shell32.Shell_NotifyIconW.argtypes = [wintypes.DWORD, ctypes.POINTER(_NOTIFYICONDATAW)]
+        shell32.Shell_NotifyIconW.restype = wintypes.BOOL
+
+        hwnd = user32.CreateWindowExW(0, "STATIC", "CS2ClipperNotify", 0, 0, 0, 0, 0, None, None, None, None)
+        if not hwnd:
+            return
+        nid = _NOTIFYICONDATAW()
+        nid.cbSize = ctypes.sizeof(_NOTIFYICONDATAW)
+        nid.hWnd = hwnd
+        nid.uID = int(time.time() * 1000) & 0xFFFF
+        nid.uFlags = 0x00000002 | 0x00000004 | 0x00000010  # NIF_ICON | NIF_TIP | NIF_INFO
+        nid.hIcon = user32.LoadIconW(None, ctypes.c_void_p(32516))  # IDI_INFORMATION
+        nid.szTip = "CS2 Clipper"
+        nid.szInfoTitle = (title or "CS2 Clipper")[:63]
+        nid.szInfo = (message or "")[:255]
+        nid.dwInfoFlags = 0x00000001  # NIIF_INFO
+        try:
+            if shell32.Shell_NotifyIconW(0, ctypes.byref(nid)):  # NIM_ADD
+                time.sleep(max(1.5, min(10.0, duration_s)))
+                shell32.Shell_NotifyIconW(2, ctypes.byref(nid))  # NIM_DELETE
+        except Exception:
+            pass
+        finally:
+            user32.DestroyWindow(hwnd)
+
+    threading.Thread(target=_worker, daemon=True).start()
+

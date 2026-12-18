@@ -21,6 +21,7 @@ const state = {
   sortBy: "score",
   playerQuery: "",
   minKills: 3,
+  clips: [],
   selectedClip: null,
   renderPolling: null,
   scanPolling: null,
@@ -496,6 +497,7 @@ function renderHighlights() {
     ["fragmovie", "Frag", "Killfeed-only HUD, no radar, vibrant grade + 75% Gaussian blur"],
     ["cinematic", "Cine", "Same HUD as Live, re-graded with +18% saturation, +6% contrast & 75% Gaussian blur (no extra CS2 run)"],
     ["slowmo", "0.5x", "Half-speed 60 FPS slow-mo from raw capture (no extra CS2 run)"],
+    ["tight", "Tight", "Auto-cut >18s quiet gaps between kills into a punchy clip (reuses raw capture)"],
   ];
 
   const cs2Proto = state.status?.cs2_protocol || 0;
@@ -517,7 +519,12 @@ function renderHighlights() {
       }
     }
 
-    const tagsHtml = buildTag + h.tags.map((t) => {
+    const rendered = h.rendered_files || [];
+    const renderedTag = rendered.length
+      ? `<span class="note-tag rendered-link" data-open-clip="${esc(rendered[0])}" title="Already exported (${esc(rendered.join(', '))}) — click to preview">Rendered &#10003;</span>`
+      : "";
+
+    const tagsHtml = renderedTag + buildTag + h.tags.map((t) => {
       const cls = t.includes("CLUTCH") ? "clutch" : "";
       return `<span class="note-tag ${cls}">${esc(t)}</span>`;
     }).join("");
@@ -525,7 +532,11 @@ function renderHighlights() {
     const varHtml = varShort.map(([vid, lbl, desc]) => {
       const on = isSel && chosen.has(vid);
       const rec = h.suggested_variants.includes(vid) && vid !== "live";
-      return `<button class="var-btn ${on ? "on" : ""} ${rec ? "rec" : ""}" data-hid="${h.id}" data-vid="${vid}" title="${esc(desc)}${rec ? " (Recommended)" : ""}">${lbl}</button>`;
+      let tip = desc;
+      if (vid === "tight" && h.has_dead_gap) {
+        tip = `Cuts quiet gaps to ~${h.tight_duration_s}s (down from ~${eff.est_duration_s}s) — reuses raw capture`;
+      }
+      return `<button class="var-btn ${on ? "on" : ""} ${rec ? "rec" : ""}" data-hid="${h.id}" data-vid="${vid}" title="${esc(tip)}${rec ? " (Recommended)" : ""}">${lbl}</button>`;
     }).join("");
 
     const spanTxt = `${h.span_s}s / ~${eff.est_duration_s}s${eff.custom ? "*" : ""}`;
@@ -636,7 +647,7 @@ function updateRenderBar() {
     hlCount++;
     clipCount += vars.size;
     for (const v of vars) {
-      if (v === "cinematic" || v === "slowmo") estSec += Math.round(eff.est_duration_s * 0.7 + 10);
+      if (v === "cinematic" || v === "slowmo" || v === "tight") estSec += Math.round(eff.est_duration_s * 0.7 + 10);
       else if (v === "xray" || v === "lowflash_xray") estSec += Math.round(eff.est_duration_s * 2.6 + 25);
       else estSec += Math.round(eff.est_duration_s * 4.2 + 30);
     }
@@ -1107,6 +1118,9 @@ async function pollRenderOnce() {
       : st.error || st.status_line;
     $("render-status-line").textContent = st.status_line;
     $("btn-render-cancel").textContent = st.running ? "Cancel" : "Close";
+    const failCount = st.failed_count ?? st.jobs.filter((j) => j.status === "failed").length;
+    $("btn-render-retry").classList.toggle("hidden", st.running || failCount <= 0);
+    if (failCount > 0) $("btn-render-retry").textContent = `Retry Failed (${failCount})`;
 
     $("render-job-pills").innerHTML = st.jobs.map((j) => {
       const s = j.status === "done" ? "OK" : j.status === "running" ? "..." : j.status === "failed" ? "ERR" : "-";
@@ -1122,16 +1136,28 @@ async function pollRenderOnce() {
       clearInterval(state.renderPolling);
       refreshClips();
       refreshStatus();
+      if (state.demosScanned > 0) refetchHighlightsInstant();
       toast("Render finished.");
     }
   }
 }
 
 /* ==================== EXPORTS ==================== */
+function switchToTab(tabName) {
+  document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabName));
+  document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${tabName}`));
+}
+
+async function openExportedClip(name) {
+  switchToTab("clips");
+  await refreshClips(name);
+}
+
 async function refreshClips(preferName = null) {
   const data = await api("/api/clips");
   $("clips-folder-path").textContent = data.output_dir || "";
   const clips = data.clips || [];
+  state.clips = clips;
   $("tab-clips-count").textContent = String(clips.length);
 
   const listEl = $("clips-list");
@@ -1154,8 +1180,11 @@ async function refreshClips(preferName = null) {
 
   listEl.innerHTML = clips.map((c) => `
     <div class="clip-row ${state.selectedClip?.name === c.name ? "active" : ""}" data-clip="${esc(c.name)}">
-      <div class="clip-name">${esc(c.name)}</div>
-      <div class="clip-sub"><span>${c.size_mb} MB</span><span>${esc(c.mtime_str)}</span></div>
+      <img class="clip-thumb" src="${esc(c.thumb_url)}" alt="" loading="lazy" onerror="this.style.display='none'" />
+      <div class="clip-meta">
+        <div class="clip-name">${esc(c.name)}</div>
+        <div class="clip-sub"><span>${c.size_mb} MB · ${esc(c.variant_tag || "Clip")}</span><span>${esc(c.mtime_str)}</span></div>
+      </div>
     </div>
   `).join("");
 
@@ -1171,9 +1200,13 @@ async function refreshClips(preferName = null) {
     if (found) { selectClip(found); return; }
   }
   if (!state.selectedClip && clips.length) selectClip(clips[0]);
+  else if (state.selectedClip) {
+    const updated = clips.find((c) => c.name === state.selectedClip.name);
+    if (updated) selectClip(updated);
+  }
 }
 
-function selectClip(clip) {
+function selectClip(clip, preserveTime = null) {
   state.selectedClip = clip;
   $("player-placeholder").classList.add("hidden");
   $("player-wrap").classList.remove("hidden");
@@ -1182,11 +1215,93 @@ function selectClip(clip) {
   }
   $("player-title").textContent = clip.name;
   $("player-info").textContent = `${clip.size_mb} MB — ${clip.mtime_str}`;
+
+  // Sibling A/B variant quick-switcher
+  const sibBar = $("player-siblings");
+  const sibs = clip.siblings || [];
+  if (sibs.length >= 2) {
+    sibBar.innerHTML = `<span class="meta-text">Variants:</span>` + sibs.map((s) =>
+      `<button type="button" class="sib-btn ${s.name === clip.name ? "active" : ""}" data-sib-clip="${esc(s.name)}" title="${esc(s.name)} (${s.size_mb} MB)">${esc(s.tag)} (${s.size_mb} MB)</button>`
+    ).join("");
+    sibBar.classList.remove("hidden");
+  } else {
+    sibBar.classList.add("hidden");
+  }
+
   const vid = $("clip-video");
-  if (vid.getAttribute("src") !== clip.url) vid.src = clip.url;
+  if (vid.getAttribute("src") !== clip.url) {
+    $("inp-trim-in").value = "0";
+    $("inp-trim-out").value = "0";
+    vid.src = clip.url;
+    if (preserveTime !== null && Number.isFinite(preserveTime)) {
+      const onMeta = () => {
+        try { vid.currentTime = Math.min(preserveTime, vid.duration || preserveTime); } catch (_) {}
+        vid.removeEventListener("loadedmetadata", onMeta);
+      };
+      vid.addEventListener("loadedmetadata", onMeta);
+    }
+  }
   document.querySelectorAll(".clip-row").forEach((el) => {
     el.classList.toggle("active", el.dataset.clip === clip.name);
   });
+}
+
+async function saveQuickTrim() {
+  if (!state.selectedClip) return;
+  const startS = Math.max(0, parseFloat($("inp-trim-in").value) || 0);
+  const endS = parseFloat($("inp-trim-out").value) || 0;
+  if (endS <= startS + 0.25) {
+    toast("Out time must be at least 0.25s after In time.");
+    return;
+  }
+  const btn = $("btn-trim-save");
+  btn.disabled = true;
+  try {
+    const res = await api("/api/clips/trim", {
+      method: "POST",
+      body: JSON.stringify({ name: state.selectedClip.name, start_s: startS, end_s: endS }),
+    });
+    await refreshClips(res.name);
+    toast(`Saved lossless cut: ${res.name} (${res.size_mb} MB)`);
+  } catch (e) {
+    toast(e.message, 5000);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function handleDroppedDemos(fileList) {
+  const files = Array.from(fileList || []).filter((f) => /\.(dem|gz|bz2|zip)$/i.test(f.name));
+  if (!files.length) {
+    toast("Drop .dem, .dem.gz, .dem.bz2, or .zip demo files.", 3500);
+    return;
+  }
+  toast(`Importing ${files.length} dropped file(s)...`, 4000);
+  let totalAdded = 0;
+  const errs = [];
+  for (const f of files) {
+    try {
+      const res = await fetch("/api/demos/upload", {
+        method: "POST",
+        headers: {
+          "X-CS2C-Token": API_TOKEN,
+          "X-File-Name": encodeURIComponent(f.name),
+        },
+        body: f,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      totalAdded += data.total_count || 1;
+    } catch (e) {
+      errs.push(`${f.name}: ${e.message}`);
+    }
+  }
+  if (errs.length) toast(`Import warning: ${errs.join("; ")}`, 6000);
+  if (totalAdded > 0) {
+    toast(`Imported ${totalAdded} demo(s) — scanning...`, 3000);
+    switchToTab("highlights");
+    triggerScan();
+  }
 }
 
 function setDiscordButtonsBusy(busy) {
@@ -1284,9 +1399,11 @@ async function deleteSelectedClip() {
 
 /* ==================== SETTINGS ==================== */
 const SETTING_KEYS = [
-  "graphics_preset", "fps", "blur_output_fps", "render_res", "stretch", "quality", "discord_mb", "gpu_encode", "background_cs2",
+  "graphics_preset", "fps", "blur_output_fps", "render_res", "stretch", "quality", "discord_mb",
+  "gpu_encode", "background_cs2", "loudnorm", "notify_done",
   "blur", "blur_amount", "blur_interp_fps", "blur_block_size", "blur_weighting",
-  "lead_sec", "tail_sec", "radar", "hud", "overhead_mode", "flash_opacity",
+  "lead_sec", "tail_sec", "smart_trim", "tight_gap_sec",
+  "radar", "hud", "overhead_mode", "flash_opacity",
   "trueview", "show_trueview_badge", "xray", "win_panel", "real_names",
   "real_avatars", "match_crosshair", "show_loadout", "show_chat", "mute_music",
   "output_dir", "csgo_dir_override",
@@ -1312,12 +1429,13 @@ function collectSettingsForm() {
     if (!el) continue;
     if (el.type === "checkbox") out[k] = el.checked;
     else if (["fps", "blur_output_fps", "quality", "discord_mb", "blur_interp_fps", "blur_block_size", "overhead_mode"].includes(k)) out[k] = parseInt(el.value, 10);
-    else if (["blur_amount", "flash_opacity", "lead_sec", "tail_sec"].includes(k)) out[k] = parseFloat(el.value);
+    else if (["blur_amount", "flash_opacity", "lead_sec", "tail_sec", "tight_gap_sec"].includes(k)) out[k] = parseFloat(el.value);
     else out[k] = el.value;
   }
   const rawLim = $("sel-scan-limit").value;
   out.scan_limit = rawLim === "" ? 20 : parseInt(rawLim, 10);
-  out.min_kills = parseInt($("sel-min-kills").value || "3", 10);
+  const rawMk = $("sel-min-kills").value;
+  if (/^\d+$/.test(rawMk)) out.min_kills = parseInt(rawMk, 10);
   return out;
 }
 
@@ -1405,9 +1523,12 @@ function bindEvents() {
   });
 
   $("sel-min-kills").addEventListener("change", (e) => {
-    state.minKills = parseInt(e.target.value, 10);
-    if (state.status?.settings) state.status.settings.min_kills = state.minKills;
-    api("/api/settings", { method: "POST", body: JSON.stringify({ min_kills: state.minKills }) }).catch(() => {});
+    const raw = e.target.value;
+    state.minKills = raw === "2s" ? "2s" : parseInt(raw, 10);
+    if (raw !== "2s") {
+      if (state.status?.settings) state.status.settings.min_kills = state.minKills;
+      api("/api/settings", { method: "POST", body: JSON.stringify({ min_kills: state.minKills }) }).catch(() => {});
+    }
     refetchHighlightsInstant();
   });
   $("sel-filter").addEventListener("change", (e) => { state.activeFilter = e.target.value; renderHighlights(); });
@@ -1439,6 +1560,8 @@ function bindEvents() {
   $("btn-clear-sel").addEventListener("click", () => { state.selected.clear(); renderHighlights(); });
 
   $("highlights-list").addEventListener("click", (e) => {
+    const openClip = e.target.closest("[data-open-clip]");
+    if (openClip) { openExportedClip(openClip.dataset.openClip); return; }
     const chk = e.target.closest("[data-check]");
     if (chk) { toggleHighlight(chk.dataset.check, chk.checked); return; }
     const vb = e.target.closest(".var-btn");
@@ -1486,6 +1609,16 @@ function bindEvents() {
   $("btn-cs2-cancel").addEventListener("click", () => $("modal-cs2").classList.add("hidden"));
   $("btn-cs2-close-and-go").addEventListener("click", () => startRender(true));
   $("btn-toggle-logs").addEventListener("click", () => $("render-logs").classList.toggle("hidden"));
+  $("btn-render-retry").addEventListener("click", async () => {
+    try {
+      const res = await api("/api/render/retry", { method: "POST", body: JSON.stringify({}) });
+      state.wasRendering = true;
+      startRenderPolling();
+      toast(`Retrying ${res.count || 1} failed clip(s)...`);
+    } catch (e) {
+      toast(e.message, 5000);
+    }
+  });
   $("btn-render-cancel").addEventListener("click", async () => {
     const st = await api("/api/render/status");
     if (st.running) {
@@ -1507,6 +1640,51 @@ function bindEvents() {
   $("btn-delete-clip").addEventListener("click", deleteSelectedClip);
   $("btn-discord-10").addEventListener("click", () => makeDiscordCopy(10));
   $("btn-discord-25").addEventListener("click", () => makeDiscordCopy(25));
+
+  $("player-siblings").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-sib-clip]");
+    if (!btn) return;
+    const found = state.clips.find((c) => c.name === btn.dataset.sibClip);
+    if (found) selectClip(found, $("clip-video").currentTime || 0);
+  });
+  $("clip-video").addEventListener("loadedmetadata", () => {
+    const dur = $("clip-video").duration;
+    if (Number.isFinite(dur) && dur > 0) {
+      $("inp-trim-out").value = dur.toFixed(1);
+    }
+  });
+  $("btn-trim-set-in").addEventListener("click", () => {
+    $("inp-trim-in").value = ($("clip-video").currentTime || 0).toFixed(1);
+  });
+  $("btn-trim-set-out").addEventListener("click", () => {
+    $("inp-trim-out").value = ($("clip-video").currentTime || 0).toFixed(1);
+  });
+  $("btn-trim-save").addEventListener("click", saveQuickTrim);
+
+  // Full-window drag & drop for .dem / .dem.gz / .dem.bz2 / .zip
+  let dragDepth = 0;
+  window.addEventListener("dragenter", (e) => {
+    if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files")) {
+      e.preventDefault();
+      dragDepth++;
+      $("drop-overlay").classList.remove("hidden");
+    }
+  });
+  window.addEventListener("dragover", (e) => {
+    if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files")) {
+      e.preventDefault();
+    }
+  });
+  window.addEventListener("dragleave", () => {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) $("drop-overlay").classList.add("hidden");
+  });
+  window.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dragDepth = 0;
+    $("drop-overlay").classList.add("hidden");
+    if (e.dataTransfer?.files?.length) handleDroppedDemos(e.dataTransfer.files);
+  });
 
   $("cfg-quality").addEventListener("input", (e) => ($("val-quality").textContent = e.target.value));
   $("cfg-blur_amount").addEventListener("input", (e) => ($("val-blur_amount").textContent = Number(e.target.value).toFixed(2)));

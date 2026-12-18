@@ -1,9 +1,11 @@
 """Localhost HTTP API server + RFC Range video streaming + native Windows dialogs for CS2 Clipper."""
 
 import glob
+import hashlib
 import json
 import mimetypes
 import os
+import re
 import secrets
 import subprocess
 import threading
@@ -22,6 +24,7 @@ from .build_archiver import (
 )
 from .cs2_env import (
     SafeConfigGuard,
+    app_log,
     cleanup_stale_temp_files,
     detect_active_user_cfg_dir,
     detect_cs2_beta_branches,
@@ -50,17 +53,90 @@ from .dependencies import (
 from .presets import (
     DEFAULT_SETTINGS,
     VARIANT_DEFINITIONS,
+    get_app_data_dir,
     load_settings,
     reset_settings,
     save_settings,
 )
-from .recorder import RenderManager, build_render_plan, create_discord_copy
+from .recorder import (
+    RenderManager,
+    build_render_plan,
+    create_discord_copy,
+    generate_clip_thumbnail,
+    lossless_trim_clip,
+)
 from .win_native import (
     copy_file_to_clipboard,
     extract_demo_if_compressed,
     pick_demo_files,
     pick_folder,
 )
+
+
+def _parse_clip_variant_group(filename: str) -> tuple[str, str]:
+    """Extract (group_stem, display_tag) from an exported clip filename for sibling A/B switching."""
+    stem = os.path.splitext(filename)[0]
+    tags = []
+    # Peel trailing modifiers (Discord size, trim, timestamp)
+    m_disc = re.search(r"_discord(\d+)mb$", stem, re.IGNORECASE)
+    if m_disc:
+        tags.append(f"{m_disc.group(1)} MB")
+        stem = stem[:m_disc.start()]
+    m_trim = re.search(r"_trim(?:_\d{6})?$", stem, re.IGNORECASE)
+    if m_trim:
+        tags.append("Trim")
+        stem = stem[:m_trim.start()]
+    stem = re.sub(r"_\d{6}$", "", stem)
+
+    var_labels = [
+        ("_lowflash_xray", "LowFlash"),
+        ("_fragmovie", "Frag"),
+        ("_cinematic", "Cine"),
+        ("_slowmo", "0.5x"),
+        ("_tight", "Tight"),
+        ("_xray", "X-Ray"),
+        ("_live", "Live"),
+    ]
+    base_tag = ""
+    low = stem.lower()
+    for suf, lbl in var_labels:
+        if low.endswith(suf):
+            base_tag = lbl
+            stem = stem[:-len(suf)]
+            break
+    if base_tag and tags:
+        label = f"{base_tag} {' '.join(reversed(tags))}"
+    elif base_tag:
+        label = base_tag
+    elif tags:
+        label = " ".join(reversed(tags))
+    else:
+        label = "Clip"
+    return stem.lower(), label
+
+
+def _highlight_matches_rendered(hl: dict, existing_files: list[str]) -> list[str]:
+    """Match a highlight against already-rendered MP4 files in output_dir for the Rendered badge."""
+    if not existing_files:
+        return []
+    map_clean = hl["map"].replace("de_", "").replace("cs_", "").lower()
+    prefix = f"{map_clean}_r{hl['round']}_{hl['label'].lower()}_"
+    p_tag = re.sub(r"[^a-zA-Z0-9._-]+", "_", (hl.get("player_name") or "").lower()).strip("_")[:16]
+    matches = []
+    for fn in existing_files:
+        low = fn.lower()
+        if not low.startswith(prefix):
+            continue
+        if p_tag and f"_{p_tag}_" not in low:
+            # Allow legacy clips without player tag only if no other player tag sits in between
+            # (strictly match when p_tag is present in filename, or fallback if player matches weapon start)
+            wep = re.sub(r"[^a-zA-Z0-9._-]+", "_", (hl["weapons"][0].lower() if hl.get("weapons") else "")).strip("_")
+            if not (wep and low.startswith(prefix + wep + "_")):
+                continue
+        matches.append(fn)
+    # Prefer full master clips over discord copies first
+    matches.sort(key=lambda fn: (1 if "_discord" in fn.lower() else 0, fn.lower()))
+    return matches
 
 
 def _safe_clip_path(output_dir: str, name: str) -> str:
@@ -312,7 +388,7 @@ class AppController:
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def get_scan_results(self, player_query: str = "", min_kills: int | None = None) -> dict:
+    def get_scan_results(self, player_query: str = "", min_kills: int | str | None = None) -> dict:
         with self.lock:
             demos = list(self.parsed_demos)
             errs = list(self.scan_errors)
@@ -322,7 +398,14 @@ class AppController:
         accounts = detect_steam_accounts(steam_path)
         my_sids = {str(a["steamid64"]) for a in accounts}
         primary_sid = str(accounts[0]["steamid64"]) if accounts else None
-        mk = int(min_kills if min_kills is not None else self.settings.get("min_kills", 3))
+
+        smart_2k_mode = (str(min_kills).lower() == "2s")
+        if smart_2k_mode:
+            mk = 2
+        elif min_kills is not None and str(min_kills).isdigit():
+            mk = int(min_kills)
+        else:
+            mk = int(self.settings.get("min_kills", 3))
 
         # Precompute per-player clip counts at current min_kills so the dropdown shows who has clips
         all_hls = extract_highlights(
@@ -332,7 +415,11 @@ class AppController:
             min_kills=mk,
             lead_sec=float(self.settings.get("lead_sec", 4.5)),
             tail_sec=float(self.settings.get("tail_sec", 4.0)),
+            smart_trim=bool(self.settings.get("smart_trim", True)),
+            tight_gap_sec=float(self.settings.get("tight_gap_sec", 18.0)),
         )
+        if smart_2k_mode:
+            all_hls = [h for h in all_hls if h["kills_count"] >= 3 or h.get("is_value_2k")]
         clip_counts = {}
         for h in all_hls:
             sid_s = str(h["steamid64"])
@@ -416,11 +503,13 @@ class AppController:
         else:
             highlights = all_hls
 
-        # Annotate each returned highlight with its exact build / Steam Beta requirement
+        # Annotate each returned highlight with its exact build requirement & already-rendered clips
         csgo_dir = find_csgo_dir(steam_path, self.settings.get("csgo_dir_override", ""))
         app_st = read_steam_app_state(csgo_dir, steam_path)
         branches = detect_cs2_beta_branches(steam_path)
         builds = inspect_cs2_builds(csgo_dir, self.settings.get("extra_cs2_builds") or [])
+        out_dir = self.get_output_dir()
+        existing_mp4s = [os.path.basename(f) for f in glob.glob(os.path.join(out_dir, "*.mp4"))] if os.path.isdir(out_dir) else []
         for h in highlights:
             h["build_req"] = resolve_demo_build_requirement(
                 h.get("demo_protocol"),
@@ -429,6 +518,7 @@ class AppController:
                 branches,
                 builds,
             )
+            h["rendered_files"] = _highlight_matches_rendered(h, existing_mp4s)
 
         demo_summaries = [
             {
@@ -457,21 +547,38 @@ class AppController:
         if not os.path.isdir(out_dir):
             return []
         clips = []
+        groups: dict[str, list[dict]] = {}
         for fp in glob.glob(os.path.join(out_dir, "*.mp4")):
             try:
                 st = os.stat(fp)
                 fn = os.path.basename(fp)
-                clips.append({
+                gkey, vtag = _parse_clip_variant_group(fn)
+                rec = {
                     "name": fn,
                     "path": fp,
                     "size_mb": round(st.st_size / (1024 * 1024), 2),
                     "mtime": st.st_mtime,
                     "mtime_str": time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime)),
                     "url": "/api/video?name=" + urllib.parse.quote(fn),
-                })
+                    "thumb_url": "/api/thumb?name=" + urllib.parse.quote(fn),
+                    "variant_tag": vtag,
+                    "group_key": gkey,
+                }
+                clips.append(rec)
+                groups.setdefault(gkey, []).append(rec)
             except OSError:
                 continue
         clips.sort(key=lambda c: c["mtime"], reverse=True)
+        for c in clips:
+            sibs = groups.get(c["group_key"], [])
+            if len(sibs) >= 2:
+                sibs_sorted = sorted(sibs, key=lambda x: (1 if "MB" in x["variant_tag"] else 0, x["variant_tag"]))
+                c["siblings"] = [
+                    {"name": s["name"], "tag": s["variant_tag"], "size_mb": s["size_mb"], "url": s["url"]}
+                    for s in sibs_sorted
+                ]
+            else:
+                c["siblings"] = []
         return clips
 
     def register_archived_build(self, csgo_dir: str):
@@ -672,6 +779,108 @@ def make_handler(ctrl: AppController):
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 pass
 
+        def _serve_thumb(self, query_dict: dict):
+            name = (query_dict.get("name") or [""])[0]
+            try:
+                fp = _safe_clip_path(ctrl.get_output_dir(), name)
+            except ValueError:
+                self.send_error(400)
+                return
+            if not os.path.isfile(fp):
+                self.send_error(404)
+                return
+            st = os.stat(fp)
+            key = hashlib.sha1(f"{fp.lower()}|{st.st_size}|{int(st.st_mtime)}".encode("utf-8")).hexdigest()[:16]
+            thumb_dir = os.path.join(get_app_data_dir(), "thumbs")
+            thumb_fp = os.path.join(thumb_dir, f"{key}.jpg")
+            if not os.path.isfile(thumb_fp):
+                try:
+                    generate_clip_thumbnail(fp, thumb_fp)
+                except Exception:
+                    self.send_error(404)
+                    return
+            try:
+                with open(thumb_fp, "rb") as f:
+                    data = f.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "public, max-age=86400")
+                self.end_headers()
+                self.wfile.write(data)
+            except OSError:
+                self.send_error(404)
+
+        def _handle_demo_upload(self):
+            """Stream a drag-and-dropped demo (.dem/.dem.gz/.dem.bz2/.zip) safely to disk and register it."""
+            if not self._is_authorized_post("/api/demos/upload", {}):
+                return self._send_json({"ok": False, "error": "Unauthorized request (invalid session token)."}, 403)
+            raw_name = urllib.parse.unquote(self.headers.get("X-File-Name") or "").strip()
+            base = os.path.basename(raw_name)
+            safe_base = re.sub(r"[^a-zA-Z0-9._-]+", "_", base).strip("._-")
+            if not safe_base or not safe_base.lower().endswith((".dem", ".gz", ".bz2", ".zip")):
+                return self._send_json({"ok": False, "error": "Only .dem, .dem.gz, .dem.bz2, or .zip demo files are supported."}, 400)
+
+            n = int(self.headers.get("Content-Length") or 0)
+            if n <= 0 or n > 1_500_000_000:
+                return self._send_json({"ok": False, "error": "Invalid demo upload size."}, 400)
+
+            drop_dir = os.path.join(get_app_data_dir(), "dropped_demos")
+            os.makedirs(drop_dir, exist_ok=True)
+            dst_path = os.path.join(drop_dir, safe_base)
+            tmp_path = dst_path + ".part"
+            try:
+                rem = n
+                with open(tmp_path, "wb") as out_f:
+                    while rem > 0:
+                        chunk = self.rfile.read(min(1024 * 1024, rem))
+                        if not chunk:
+                            break
+                        out_f.write(chunk)
+                        rem -= len(chunk)
+                os.replace(tmp_path, dst_path)
+
+                # Validate raw .dem header too before registering
+                if dst_path.lower().endswith(".dem"):
+                    with open(dst_path, "rb") as chk:
+                        if chk.read(8) != b"PBDEMS2\x00":
+                            os.remove(dst_path)
+                            raise ValueError("Dropped file is not a valid CS2 Source 2 (.dem) replay.")
+                    dems = [dst_path]
+                    extracted = 0
+                else:
+                    dems = extract_demo_if_compressed(dst_path)
+                    extracted = len(dems)
+                    try:
+                        os.remove(dst_path)
+                    except OSError:
+                        pass
+
+                existing_low = {p.lower() for p in ctrl.extra_demos}
+                added = []
+                for d in dems:
+                    if d.lower() not in existing_low:
+                        ctrl.extra_demos.append(d)
+                        existing_low.add(d.lower())
+                        added.append(d)
+                if added:
+                    ctrl.settings = save_settings({"extra_demos": list(ctrl.extra_demos)})
+                app_log(f"Drag-and-drop imported {len(dems)} demo(s) from {safe_base}")
+                return self._send_json({
+                    "ok": True,
+                    "added_count": len(added),
+                    "total_count": len(dems),
+                    "extracted_count": extracted,
+                    "files": [os.path.basename(d) for d in dems],
+                })
+            except Exception as ex:
+                if os.path.exists(tmp_path):
+                    try:
+                        os.remove(tmp_path)
+                    except OSError:
+                        pass
+                return self._send_json({"ok": False, "error": str(ex)}, 400)
+
         def do_GET(self):
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
@@ -686,6 +895,8 @@ def make_handler(ctrl: AppController):
                     return self._serve_static(path.lstrip("/"))
                 if path == "/api/video":
                     return self._serve_video(qs)
+                if path == "/api/thumb":
+                    return self._serve_thumb(qs)
                 if path == "/api/status":
                     ctrl.closing_at = None
                     return self._send_json(ctrl.get_status())
@@ -697,7 +908,12 @@ def make_handler(ctrl: AppController):
                 if path == "/api/scan/status":
                     pq = (qs.get("player") or [""])[0]
                     mk_s = (qs.get("min_kills") or [None])[0]
-                    mk = int(mk_s) if mk_s and mk_s.isdigit() else None
+                    if mk_s == "2s":
+                        mk = "2s"
+                    elif mk_s and mk_s.isdigit():
+                        mk = int(mk_s)
+                    else:
+                        mk = None
                     return self._send_json(ctrl.get_scan_results(player_query=pq, min_kills=mk))
                 if path == "/api/render/status":
                     return self._send_json(ctrl.render_mgr.get_state())
@@ -719,6 +935,9 @@ def make_handler(ctrl: AppController):
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
             try:
+                if path == "/api/demos/upload":
+                    return self._handle_demo_upload()
+
                 body = self._read_json()
                 if not self._is_authorized_post(path, body):
                     return self._send_json({"ok": False, "error": "Unauthorized request (invalid session token)."}, 403)
@@ -906,6 +1125,11 @@ def make_handler(ctrl: AppController):
                     ctrl.render_mgr.skip_current_build()
                     return self._send_json({"ok": True})
 
+                if path == "/api/render/retry":
+                    allow_close = body.get("allow_close_cs2")
+                    cnt = ctrl.render_mgr.retry_failed(settings=ctrl.settings, allow_close_cs2=allow_close)
+                    return self._send_json({"ok": True, "count": cnt})
+
                 if path == "/api/render/cancel":
                     ctrl.render_mgr.cancel()
                     return self._send_json({"ok": True})
@@ -915,6 +1139,14 @@ def make_handler(ctrl: AppController):
                     mb = float(body.get("mb", 10))
                     ctrl.start_discord_copy(name, mb)
                     return self._send_json({"ok": True, "started": True})
+
+                if path == "/api/clips/trim":
+                    fp = _safe_clip_path(ctrl.get_output_dir(), body.get("name", ""))
+                    if not os.path.isfile(fp):
+                        return self._send_json({"ok": False, "error": "Clip file not found."}, 404)
+                    out_p = lossless_trim_clip(fp, float(body.get("start_s", 0.0)), float(body.get("end_s", 0.0)))
+                    sz_mb = round(os.path.getsize(out_p) / (1024 * 1024), 2)
+                    return self._send_json({"ok": True, "name": os.path.basename(out_p), "size_mb": sz_mb})
 
                 if path == "/api/clips/copy":
                     fp = _safe_clip_path(ctrl.get_output_dir(), body.get("name", ""))

@@ -60,6 +60,7 @@
             <label class="field-inline">Min
               <select id="sel-min-kills" class="select">
                 <option value="3" selected>3K+</option>
+                <option value="2s">2K+ (Clutches/Special)</option>
                 <option value="4">4K+</option>
                 <option value="5">5K</option>
                 <option value="2">2K+</option>
@@ -140,6 +141,7 @@
           <div class="clips-preview">
             <div id="player-placeholder" class="empty-box">Select a clip on the left to preview.</div>
             <div id="player-wrap" class="hidden">
+              <div id="player-siblings" class="sibling-bar hidden"></div>
               <video id="clip-video" controls playsinline></video>
               <div class="player-bar">
                 <div>
@@ -153,6 +155,14 @@
                   <button class="btn btn-sm" id="btn-reveal-clip">Explorer</button>
                   <button class="btn btn-sm btn-danger" id="btn-delete-clip" title="Delete clip from disk">Delete</button>
                 </div>
+              </div>
+              <div class="trim-cut-bar">
+                <span class="meta-text">Quick Trim (-c copy):</span>
+                <button class="btn btn-sm" id="btn-trim-set-in" title="Set In point from current video time">Set In</button>
+                <input id="inp-trim-in" class="input input-tiny" type="number" min="0" step="0.1" value="0" />
+                <button class="btn btn-sm" id="btn-trim-set-out" title="Set Out point from current video time">Set Out</button>
+                <input id="inp-trim-out" class="input input-tiny" type="number" min="0" step="0.1" value="0" />
+                <button class="btn btn-sm" id="btn-trim-save">Save Cut</button>
               </div>
               <div id="discord-status" class="meta-text hidden"></div>
             </div>
@@ -230,6 +240,8 @@
             </div>
             <label class="chk-row"><input type="checkbox" id="cfg-gpu_encode" /> Hardware GPU encoding (NVENC / AMF / QSV)</label>
             <label class="chk-row"><input type="checkbox" id="cfg-background_cs2" /> Keep CS2 behind open windows while recording</label>
+            <label class="chk-row"><input type="checkbox" id="cfg-loudnorm" /> Normalize clip audio loudness (EBU R128 -14 LUFS)</label>
+            <label class="chk-row"><input type="checkbox" id="cfg-notify_done" /> Desktop notification when render finishes</label>
           </fieldset>
 
           <fieldset class="box">
@@ -268,6 +280,11 @@
                 <input id="cfg-tail_sec" class="input" type="number" min="1" max="12" step="0.5" />
               </div>
             </div>
+            <div class="form-row">
+              <label>Tight Dead-Gap (sec)</label>
+              <input id="cfg-tight_gap_sec" class="input" type="number" min="6" max="45" step="1" title="Quiet gap between kills above this threshold triggers Tight auto-cut suggestion" />
+            </div>
+            <label class="chk-row"><input type="checkbox" id="cfg-smart_trim" /> Smart action-based Lead/Tail (tightens quiet angle holds)</label>
           </fieldset>
 
           <fieldset class="box">
@@ -373,6 +390,7 @@
             <span class="meta-text" id="render-status-line"></span>
           </div>
           <div class="bar-group">
+            <button class="btn btn-sm btn-primary hidden" id="btn-render-retry">Retry Failed</button>
             <button class="btn btn-sm" id="btn-toggle-logs">Log</button>
             <button class="btn btn-sm btn-danger" id="btn-render-cancel">Cancel</button>
           </div>
@@ -565,6 +583,10 @@
         <button class="btn btn-sm btn-primary" id="btn-cs2-close-and-go">Close CS2 &amp; Render</button>
       </div>
     </div>
+  </div>
+
+  <div id="drop-overlay" class="drop-overlay hidden">
+    <div class="drop-box">Drop CS2 demo files (.dem, .dem.gz, .dem.bz2, .zip) to import &amp; scan</div>
   </div>
 
   <div id="toast" class="toast hidden"></div>

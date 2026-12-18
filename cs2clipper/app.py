@@ -8,8 +8,11 @@ import time
 import urllib.request
 import webbrowser
 
+from . import __version__
+from .cs2_env import app_log
 from .presets import get_app_data_dir
 from .server import start_server
+from .win_native import focus_existing_window
 
 
 def _find_app_browser() -> str | None:
@@ -71,7 +74,9 @@ def _try_reuse_running_instance() -> bool:
         url = f"http://127.0.0.1:{port}/"
         with urllib.request.urlopen(f"{url}api/ping", timeout=1.0) as resp:
             if resp.status == 200:
-                _launch_app_window(url)
+                if not focus_existing_window("CS2 Clipper"):
+                    _launch_app_window(url)
+                app_log(f"Reused existing CS2 Clipper instance on port {port}.")
                 return True
     except Exception:
         pass
@@ -105,6 +110,7 @@ def run_app(port: int = 0, no_browser: bool = False):
 
     httpd, ctrl, actual_port = start_server(port=port)
     url = f"http://127.0.0.1:{actual_port}/"
+    app_log(f"Started CS2 Clipper v{__version__} on 127.0.0.1:{actual_port} (no_browser={no_browser})")
     if not no_browser and port == 0:
         _write_instance_lock(actual_port)
 

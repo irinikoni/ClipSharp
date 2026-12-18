@@ -721,8 +721,12 @@ def _decode_console_line(raw: bytes) -> str:
 
 # ==================== SAFE DELETE HELPER ====================
 
+_PROTECTED_ARCHIVE_SUBDIRS = {"pool", "anchors", "overlays", "staging", "demos", ".staging"}
+
+
 def delete_archived_build(csgo_dir: str, archive_root: str | None, main_csgo_dir: str | None) -> dict:
-    """Safely delete an archived CS2 build folder from disk (strictly refusing Steam's live CS2 folder)."""
+    """Safely delete an archived CS2 build folder from disk (strictly refusing Steam's live CS2, archive root,
+    protected container folders, or any external folder outside archive_root)."""
     resolved = find_csgo_dir(override=csgo_dir) or os.path.normpath(csgo_dir)
     build_root = _cs2_root_from_csgo(resolved)
     if not build_root or not os.path.isdir(build_root):
@@ -733,10 +737,15 @@ def delete_archived_build(csgo_dir: str, archive_root: str | None, main_csgo_dir
         raise PermissionError("Refusing to delete your main live Steam CS2 installation.")
     if "steamapps\\common\\counter-strike global offensive" in _norm_abs(build_root):
         raise PermissionError("Refusing to delete a Steam library Counter-Strike Global Offensive folder.")
-    if archive_root and not _is_inside_dir(build_root, archive_root):
-        raise PermissionError("For safety, 'Delete Files' only deletes builds inside your configured Archive Root folder.")
-    if _norm_abs(build_root) == _norm_abs(archive_root or ""):
+    if not archive_root or not archive_root.strip():
+        raise PermissionError("Configure an Archive Root folder before deleting archived builds from disk.")
+    if _norm_abs(build_root) == _norm_abs(archive_root):
         raise PermissionError("Refusing to delete the entire Archive Root folder.")
+    if not _is_inside_dir(build_root, archive_root):
+        raise PermissionError("For safety, 'Delete Files' only deletes builds inside your configured Archive Root folder (external folders can only be removed from the list).")
+    base_name = os.path.basename(os.path.normpath(build_root)).lower()
+    if base_name in _PROTECTED_ARCHIVE_SUBDIRS:
+        raise PermissionError(f"Refusing to delete protected archive container folder '{base_name}'.")
 
     shutil.rmtree(build_root)
     return {"ok": True, "deleted": build_root}

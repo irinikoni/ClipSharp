@@ -46,6 +46,14 @@ KEEP_EVENTS = {
     "bomb_defused",
     "bomb_exploded",
     "cs_win_panel_match",
+    # Action events for smart dynamic lead/tail padding & dead-gap detection
+    "weapon_fire",
+    "player_hurt",
+    "player_blind",
+    "flashbang_detonate",
+    "smokegrenade_detonate",
+    "hegrenade_detonate",
+    "inferno_startburn",
 }
 
 WEAPON_DISPLAY = {
@@ -799,6 +807,28 @@ def _normalize_round_teams(teams_raw) -> dict[int, int]:
     return out
 
 
+def _normalize_round_actions(actions_raw) -> dict[int, list[int]]:
+    """Ensure round['actions'] keys are ints and tick lists are sorted ints after JSON cache round-trip."""
+    out = {}
+    if isinstance(actions_raw, dict):
+        for k, v in actions_raw.items():
+            try:
+                ki = int(k)
+                if _is_valid_slot(ki) and isinstance(v, list):
+                    out[ki] = [int(t) for t in v]
+            except (TypeError, ValueError):
+                continue
+    return out
+
+
+def _record_action(cur_round: dict, slot, tick_val: int):
+    if not _is_valid_slot(slot):
+        return
+    acts = cur_round["actions"].setdefault(int(slot), [])
+    if not acts or (tick_val - acts[-1]) >= 24:
+        acts.append(int(tick_val))
+
+
 def parse_demo_file(dem_path: str) -> dict:
     """Parse a single CS2 .dem file into structured match, player, and round data."""
     st = os.stat(dem_path)
@@ -902,6 +932,7 @@ def parse_demo_file(dem_path: str) -> dict:
                 "bomb_exploded": False,
                 "spawns": [],
                 "kills": [],
+                "actions": {},
             }
         elif ename == "round_announce_match_start" and cur is not None:
             cur["has_match_start"] = True
@@ -922,10 +953,22 @@ def parse_demo_file(dem_path: str) -> dict:
                 match_ended = True
             elif ename == "bomb_planted":
                 cur["bomb_planted"] = True
+                _record_action(cur, ev.get("userid"), tick)
             elif ename == "bomb_defused":
                 cur["bomb_defused"] = True
+                _record_action(cur, ev.get("userid"), tick)
             elif ename == "bomb_exploded":
                 cur["bomb_exploded"] = True
+            elif ename == "weapon_fire":
+                _record_action(cur, ev.get("userid"), tick)
+            elif ename == "player_hurt":
+                _record_action(cur, ev.get("attacker"), tick)
+                _record_action(cur, ev.get("userid"), tick)
+            elif ename == "player_blind":
+                if float(ev.get("blind_duration") or 0) >= 0.4:
+                    _record_action(cur, ev.get("userid"), tick)
+            elif ename in ("flashbang_detonate", "smokegrenade_detonate", "hegrenade_detonate", "inferno_startburn"):
+                _record_action(cur, ev.get("userid"), tick)
             elif ename == "player_spawn":
                 uid = ev.get("userid")
                 if _is_valid_slot(uid) and uid not in cur["spawns"]:
@@ -1037,14 +1080,15 @@ def parse_demo_file(dem_path: str) -> dict:
 
 
 def _cache_path() -> str:
-    # v4: includes full msg44/45 userinfo decoding, int-normalized round teams, bomb_exploded, and final-round end_tick
-    return os.path.join(get_app_data_dir(), "demo_cache_v4.json")
+    # v5: adds compact per-round action ticks for smart dynamic lead/tail and >18s dead-gap cutting
+    return os.path.join(get_app_data_dir(), "demo_cache_v5.json")
 
 
 def _hydrate_cached_demo(demo: dict) -> dict:
-    """Restore int dict keys in round['teams'] after JSON deserialization."""
+    """Restore int dict keys in round['teams'] and round['actions'] after JSON deserialization."""
     for r in demo.get("rounds") or []:
         r["teams"] = _normalize_round_teams(r.get("teams"))
+        r["actions"] = _normalize_round_actions(r.get("actions"))
     return demo
 
 
@@ -1052,7 +1096,8 @@ def _load_cache() -> dict:
     p = _cache_path()
     if os.path.isfile(p):
         try:
-            data = json.load(open(p, "r", encoding="utf-8"))
+            with open(p, "r", encoding="utf-8") as f:
+                data = json.load(f)
             if isinstance(data, dict):
                 return {k: _hydrate_cached_demo(v) for k, v in data.items() if isinstance(v, dict)}
         except Exception:
@@ -1173,6 +1218,135 @@ def _player_matches_query(p: dict, q_raw: str, q_norm: str) -> bool:
     return False
 
 
+def _compute_smart_bounds(
+    first_t: int,
+    last_t: int,
+    player_actions: list[int],
+    floor_t: int,
+    round_end_t: int | None,
+    tr: float,
+    lead_sec: float,
+    tail_sec: float,
+    smart_trim: bool,
+) -> tuple[int, int]:
+    """Compute clip start/end ticks, optionally using in-game action ticks for dynamic lead/tail."""
+    if not smart_trim or not player_actions:
+        rec_start = max(floor_t, int(first_t - lead_sec * tr))
+        rec_end = int(last_t + tail_sec * tr)
+    else:
+        # Walk backwards from first_kill through continuous skirmish actions (gunfire/hurt/blind/util/bomb)
+        max_lead_s = min(lead_sec + 1.0, 10.0)
+        min_lead_s = min(lead_sec, 2.6)
+        pre_window = [t for t in player_actions if (first_t - int(max_lead_s * tr)) <= t < first_t]
+        if not pre_window:
+            # Quiet angle hold — trim lead tightly instead of recording empty wall-watching
+            rec_start = max(floor_t, int(first_t - min_lead_s * tr))
+        else:
+            chain_start = first_t
+            for t in reversed(pre_window):
+                if (chain_start - t) <= int(2.6 * tr):
+                    chain_start = t
+                else:
+                    break
+            if chain_start < first_t:
+                lead_t = max(first_t - int(max_lead_s * tr), chain_start - int(1.6 * tr))
+                lead_t = min(lead_t, first_t - int(2.2 * tr))
+                rec_start = max(floor_t, lead_t)
+            else:
+                rec_start = max(floor_t, int(first_t - min_lead_s * tr))
+
+        # Walk forwards from last_kill through follow-up actions (continuing fight, bomb plant/defuse)
+        max_tail_s = min(tail_sec + 0.5, 8.0)
+        min_tail_s = min(tail_sec, 2.8)
+        post_window = [t for t in player_actions if last_t < t <= (last_t + int(max_tail_s * tr))]
+        if not post_window:
+            rec_end = int(last_t + min_tail_s * tr)
+        else:
+            chain_end = last_t
+            for t in post_window:
+                if (t - chain_end) <= int(2.2 * tr):
+                    chain_end = t
+                else:
+                    break
+            if chain_end > last_t:
+                tail_t = min(last_t + int(max_tail_s * tr), chain_end + int(1.4 * tr))
+                rec_end = max(last_t + int(min_tail_s * tr), tail_t)
+            else:
+                rec_end = int(last_t + min_tail_s * tr)
+
+    if round_end_t:
+        if last_t >= round_end_t - int(8.5 * tr):
+            rec_end = min(round_end_t - 40, max(rec_end, int(last_t + min(max(tail_sec, 3.8), 4.5) * tr)))
+        elif rec_end > round_end_t - 40:
+            rec_end = max(last_t + int(2.5 * tr), round_end_t - 50)
+
+    if rec_end < rec_start + int(2.0 * tr):
+        rec_end = rec_start + int(2.0 * tr)
+    return rec_start, rec_end
+
+
+def _compute_tight_segments(
+    klist: list[dict],
+    player_actions: list[int],
+    rec_start: int,
+    rec_end: int,
+    tr: float,
+    tight_gap_sec: float,
+) -> tuple[list[list[int]], float]:
+    """Split highlights with dead gaps (> tight_gap_sec) between kills into clean active [start_tick, end_tick] chunks."""
+    if len(klist) < 2 or tight_gap_sec <= 0:
+        return [], round(max(3.0, (rec_end - rec_start) / tr), 1)
+
+    gap_ticks = int(tight_gap_sec * tr)
+    clusters: list[list[dict]] = [[klist[0]]]
+    for k in klist[1:]:
+        if (k["tick"] - clusters[-1][-1]["tick"]) > gap_ticks:
+            clusters.append([k])
+        else:
+            clusters[-1].append(k)
+
+    if len(clusters) < 2:
+        return [], round(max(3.0, (rec_end - rec_start) / tr), 1)
+
+    raw_segs: list[list[int]] = []
+    for idx, cl in enumerate(clusters):
+        c_first = cl[0]["tick"]
+        c_last = cl[-1]["tick"]
+        if idx == 0:
+            s_t = rec_start
+        else:
+            # Look briefly back for action context before this cluster resumes
+            pre = [t for t in player_actions if (c_first - int(3.8 * tr)) <= t < c_first]
+            if pre:
+                s_t = max(rec_start, min(c_first - int(2.2 * tr), pre[0] - int(1.0 * tr)))
+            else:
+                s_t = max(rec_start, c_first - int(2.4 * tr))
+
+        if idx == len(clusters) - 1:
+            e_t = rec_end
+        else:
+            e_t = min(rec_end, c_last + int(2.0 * tr))
+        raw_segs.append([int(s_t), int(max(s_t + int(tr), e_t))])
+
+    # Merge any segments separated by less than 2.5s after padding
+    merged: list[list[int]] = [raw_segs[0]]
+    min_cut_ticks = int(2.5 * tr)
+    for seg in raw_segs[1:]:
+        if seg[0] <= merged[-1][1] + min_cut_ticks:
+            merged[-1][1] = max(merged[-1][1], seg[1])
+        else:
+            merged.append(seg)
+
+    if len(merged) < 2:
+        return [], round(max(3.0, (rec_end - rec_start) / tr), 1)
+
+    total_tight_s = round(sum((e - s) / tr for s, e in merged), 1)
+    full_s = max(3.0, (rec_end - rec_start) / tr)
+    if (full_s - total_tight_s) < 6.0:
+        return [], round(full_s, 1)
+    return merged, total_tight_s
+
+
 def extract_highlights(
     parsed_demos: list[dict],
     target_steamids: set[str] | None = None,
@@ -1180,6 +1354,8 @@ def extract_highlights(
     min_kills: int = 3,
     lead_sec: float = 4.5,
     tail_sec: float = 4.0,
+    smart_trim: bool = True,
+    tight_gap_sec: float = 18.0,
 ) -> list[dict]:
     """Extract and score all multikill highlights across parsed demos."""
     highlights = []
@@ -1212,8 +1388,9 @@ def extract_highlights(
                 continue
 
         for r in demo["rounds"]:
-            # Defensively normalize teams keys to int even if an unhydrated dict is passed
+            # Defensively normalize teams & actions keys to int even if an unhydrated dict is passed
             teams = _normalize_round_teams(r.get("teams"))
+            actions_map = _normalize_round_actions(r.get("actions"))
             spawns = {s for s in (r.get("spawns") or []) if _is_valid_slot(s)}
             by_att = defaultdict(list)
             for k in r["kills"]:
@@ -1320,16 +1497,32 @@ def extract_highlights(
                 if hs_count >= 3 or (len(klist) >= 3 and hs_count == len(klist)):
                     tags.append(f"{hs_count}/{len(klist)} HS")
 
-                # Compute clip tick range cleanly
+                # Compute clip tick range using smart action-based dynamic lead/tail + >18s dead-gap detection
                 floor_t = r["freeze_end_tick"] or r["prestart_tick"]
-                rec_start = max(floor_t, int(first_t - lead_sec * tr))
-                rec_end = int(last_t + tail_sec * tr)
-                if r["end_tick"]:
-                    if last_t >= r["end_tick"] - int(8.5 * tr):
-                        rec_end = min(r["end_tick"] - 40, int(last_t + max(tail_sec, 4.5) * tr))
-                    elif rec_end > r["end_tick"] - 40:
-                        rec_end = max(last_t + int(2.5 * tr), r["end_tick"] - 50)
+                p_actions = actions_map.get(att_slot) or []
+                rec_start, rec_end = _compute_smart_bounds(
+                    first_t, last_t, p_actions, floor_t, r["end_tick"], tr,
+                    lead_sec, tail_sec, smart_trim,
+                )
                 est_dur_s = round(max(3.0, (rec_end - rec_start) / tr), 1)
+                tight_segments, tight_dur_s = _compute_tight_segments(
+                    klist, p_actions, rec_start, rec_end, tr, tight_gap_sec,
+                )
+                has_dead_gap = len(tight_segments) >= 2
+
+                is_value_2k = (
+                    len(klist) == 2
+                    and (
+                        (clutch_1vx >= 2 and clutch_won)
+                        or smoke_count > 0
+                        or wall_count > 0
+                        or blind_count > 0
+                        or noscope_count > 0
+                        or air_count > 0
+                        or collat_count > 0
+                        or (hs_count == 2 and span_s <= 2.2)
+                    )
+                )
 
                 score = (
                     len(klist) * 28.0
@@ -1349,6 +1542,8 @@ def extract_highlights(
                 )
 
                 suggested_variants = ["live"]
+                if has_dead_gap:
+                    suggested_variants.append("tight")
                 if blind_count > 0:
                     suggested_variants.append("lowflash_xray")
                 elif smoke_count > 0 or wall_count > 0:
@@ -1422,6 +1617,10 @@ def extract_highlights(
                     "start_tick": rec_start,
                     "end_tick": rec_end,
                     "est_duration_s": est_dur_s,
+                    "has_dead_gap": has_dead_gap,
+                    "tight_segments": tight_segments,
+                    "tight_duration_s": tight_dur_s,
+                    "is_value_2k": is_value_2k,
                     "score": round(score, 1),
                     "suggested_variants": suggested_variants,
                     "kills": kill_timeline,

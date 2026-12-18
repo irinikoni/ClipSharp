@@ -9,9 +9,32 @@ import shutil
 import stat
 import subprocess
 import sys
+import threading
 import time
 
 from .presets import get_app_data_dir
+
+_APP_LOG_LOCK = threading.Lock()
+_APP_LOG_MAX_BYTES = 2 * 1024 * 1024  # 2 MB rolling log
+
+
+def app_log(msg: str, level: str = "INFO") -> None:
+    """Append a timestamped diagnostic line to rolling %LOCALAPPDATA%\\CS2Clipper\\app.log."""
+    try:
+        log_path = os.path.join(get_app_data_dir(), "app.log")
+        ts = time.strftime("%Y-%m-%d %H:%M:%S")
+        line = f"[{ts}] [{level}] {msg}\n"
+        with _APP_LOG_LOCK:
+            if os.path.isfile(log_path) and os.path.getsize(log_path) >= _APP_LOG_MAX_BYTES:
+                bak = log_path + ".1"
+                try:
+                    os.replace(log_path, bak)
+                except OSError:
+                    pass
+            with open(log_path, "a", encoding="utf-8", errors="replace") as f:
+                f.write(line)
+    except Exception:
+        pass
 
 STEAMID64_BASE = 76561197960265728
 
@@ -215,6 +238,20 @@ def read_cs2_protocol_version(csgo_dir: str | None) -> int | None:
     return read_cs2_patch_info(csgo_dir).get("protocol")
 
 
+def _file_contains_bytes_chunked(path: str, needle: bytes, chunk_size: int = 1024 * 1024) -> bool:
+    """Stream-search a large binary file in 1 MB chunks with overlap (avoids reading 100+ MB DLLs into RAM)."""
+    overlap = max(32, len(needle))
+    prev = b""
+    with open(path, "rb") as f:
+        while True:
+            buf = f.read(chunk_size)
+            if not buf:
+                return False
+            if needle in (prev + buf):
+                return True
+            prev = buf[-overlap:]
+
+
 def cs2_supports_playdemo_range(csgo_dir: str | None) -> bool:
     """Return True if this CS2 build supports 'playdemo <dem> start=<t> end=<t> --startmovie ...'.
 
@@ -228,17 +265,15 @@ def cs2_supports_playdemo_range(csgo_dir: str | None) -> bool:
     if not os.path.isfile(engine_dll):
         return True
     try:
-        with open(engine_dll, "rb") as f:
-            if b"start=" in f.read():
-                return True
+        if _file_contains_bytes_chunked(engine_dll, b"start="):
+            return True
     except OSError:
         return True
     client_dll = os.path.join(csgo_dir, "bin", "win64", "client.dll")
     if os.path.isfile(client_dll):
         try:
-            with open(client_dll, "rb") as f:
-                if b"start=" in f.read():
-                    return True
+            if _file_contains_bytes_chunked(client_dll, b"start="):
+                return True
         except OSError:
             pass
     return False
@@ -256,29 +291,41 @@ _FALLBACK_CS2_BETAS = [
 ]
 
 
+def _scan_appinfo_bytes_for_betas(data: bytes, found: dict[str, dict]):
+    """Parse Valve CS2 1.4x+ beta branch names and forward-anchored dates from raw appinfo bytes."""
+    for m in re.finditer(rb"\b(1\.[4-9]\d\.\d+\.\d+)\b", data):
+        ver = m.group(1).decode("ascii")
+        digits = ver.replace(".", "")
+        if not digits.isdigit():
+            continue
+        proto = int(digits)
+        # Forward-only match right after the branch string so adjacent branch dates never bleed across entries
+        after = data[m.end():m.end() + 36]
+        dm = re.match(rb"\s*\((\d{1,2}-[A-Za-z]{3}-\d{4})\)", after)
+        date_str = dm.group(1).decode("ascii") if dm else ""
+        if ver not in found or (date_str and not found[ver]["date"]):
+            found[ver] = {"name": ver, "protocol": proto, "date": date_str}
+
+
 def detect_cs2_beta_branches(steam_path: str | None = None) -> list[dict]:
-    """Read Valve's published CS2 1.4x beta branches from local Steam appcache/appinfo.vdf (read-only)."""
+    """Read Valve's published CS2 1.4x beta branches from local Steam appcache (legacy appinfo.vdf and 2026 sharded appinfo_*.vdf)."""
     steam_path = steam_path or find_steam_path()
     found: dict[str, dict] = {}
     if steam_path:
-        vdf = os.path.join(steam_path, "appcache", "appinfo.vdf")
-        if os.path.isfile(vdf):
+        vdf_files = []
+        legacy_vdf = os.path.join(steam_path, "appcache", "appinfo.vdf")
+        if os.path.isfile(legacy_vdf):
+            vdf_files.append(legacy_vdf)
+        sharded = sorted(glob.glob(os.path.join(steam_path, "appcache", "appinfo", "appinfo_*.vdf")))
+        vdf_files.extend(sharded)
+
+        for vdf in vdf_files:
             try:
-                data = open(vdf, "rb").read()
-                for m in re.finditer(rb"\b(1\.[4-9]\d\.\d+\.\d+)\b", data):
-                    ver = m.group(1).decode("ascii")
-                    digits = ver.replace(".", "")
-                    if not digits.isdigit():
-                        continue
-                    proto = int(digits)
-                    # Look briefly ahead for Valve's "(DD-Mon-YYYY)" date description
-                    ctx = data[m.start():m.start() + 90]
-                    dm = re.search(rb"\((\d{1,2}-[A-Za-z]{3}-\d{4})\)", ctx)
-                    date_str = dm.group(1).decode("ascii") if dm else ""
-                    if ver not in found or (date_str and not found[ver]["date"]):
-                        found[ver] = {"name": ver, "protocol": proto, "date": date_str}
+                with open(vdf, "rb") as f:
+                    data = f.read()
+                _scan_appinfo_bytes_for_betas(data, found)
             except Exception:
-                pass
+                continue
 
     if not found:
         for name, proto, dt in _FALLBACK_CS2_BETAS:
@@ -375,20 +422,22 @@ def inspect_cs2_builds(main_csgo_dir: str | None, extra_dirs: list[str] | None =
 
 
 def is_protocol_compatible(demo_protocol: int | None, build_protocol: int | None, branches: list[dict]) -> bool:
-    """Return True if demo_protocol should play on build_protocol without crossing a major breaking beta checkpoint."""
+    """Return True iff build_protocol >= demo_protocol, within 25 protocol steps, and no major breaking checkpoint
+    satisfies demo_protocol <= checkpoint < build_protocol."""
     if not demo_protocol or not build_protocol:
         return True
     if demo_protocol > build_protocol:
         return False
-    if build_protocol - demo_protocol <= 10:
-        return True
-    # Check if any published Valve major checkpoint branch sits strictly between demo_protocol and build_protocol
-    # (ignoring minor patch checkpoints within 10 of build_protocol, like 1.42.0.0 / 1.42.0.1 vs 1.42.0.2)
+    if build_protocol - demo_protocol > 25:
+        return False
+    # Check published Valve major checkpoint branches (ignore undated minor hotfix branches within 5 of build_protocol,
+    # e.g. 1.42.0.0 / 1.42.0.1 vs 1.42.0.2, while strictly respecting every dated major breaking checkpoint!)
     for b in branches:
         bp = b["protocol"]
-        if demo_protocol <= bp < build_protocol - 10:
+        is_major = bool(b.get("date")) or (build_protocol - bp > 5)
+        if is_major and demo_protocol <= bp < build_protocol:
             return False
-    return (build_protocol - demo_protocol) <= 25
+    return True
 
 
 def resolve_demo_build_requirement(

@@ -28,6 +28,8 @@ DEFAULT_SETTINGS = {
     "min_kills": 3,
     "lead_sec": 4.5,
     "tail_sec": 4.0,
+    "smart_trim": True,              # Action-based dynamic lead/tail using gunfire/hurt/blind/util/bomb events
+    "tight_gap_sec": 18.0,           # Dead-gap threshold (sec) between kills for Tight auto-cut variant
 
     # HUD, Radar & Live Accuracy
     "radar": "live",                 # live | off | spectator
@@ -66,6 +68,8 @@ DEFAULT_SETTINGS = {
     "background_cs2": True,          # Keep CS2 borderless window behind open apps (no focus steal)
     "quality": 16,                   # CRF / QP base (14..23)
     "discord_mb": 0,                 # 0 = off, or 10 / 25
+    "loudnorm": False,               # Optional EBU R128 audio loudness normalization (-14 LUFS)
+    "notify_done": True,             # Windows desktop notification when batch render finishes
 }
 
 VARIANT_DEFINITIONS = {
@@ -117,6 +121,14 @@ VARIANT_DEFINITIONS = {
         "needs_cs2": False,
         "suffix": "slowmo",
     },
+    "tight": {
+        "id": "tight",
+        "name": "Tight Cut",
+        "short": "Tight",
+        "description": "Automatically cuts >18s quiet gaps between kills into a punchy highlight (reuses raw capture, no extra CS2 run).",
+        "needs_cs2": False,
+        "suffix": "tight",
+    },
 }
 
 
@@ -151,6 +163,10 @@ def save_settings(new_settings: dict) -> dict:
     cfg["min_kills"] = max(1, min(5, int(cfg["min_kills"])))
     cfg["lead_sec"] = max(1.0, min(20.0, float(cfg["lead_sec"])))
     cfg["tail_sec"] = max(1.0, min(15.0, float(cfg["tail_sec"])))
+    cfg["tight_gap_sec"] = max(6.0, min(45.0, float(cfg.get("tight_gap_sec", 18.0))))
+    cfg["smart_trim"] = bool(cfg.get("smart_trim", True))
+    cfg["loudnorm"] = bool(cfg.get("loudnorm", False))
+    cfg["notify_done"] = bool(cfg.get("notify_done", True))
     cfg["flash_opacity"] = max(0.0, min(1.0, float(cfg["flash_opacity"])))
     cfg["overhead_mode"] = max(0, min(3, int(cfg["overhead_mode"])))
     cfg["fps"] = int(cfg["fps"]) if int(cfg["fps"]) in (30, 60, 120, 240) else 120

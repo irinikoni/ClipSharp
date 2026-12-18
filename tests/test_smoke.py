@@ -161,6 +161,51 @@ class TestPresetsAndConfigSafety(unittest.TestCase):
             self.assertFalse(os.access(vid_path, os.W_OK))
             os.chmod(vid_path, stat.S_IWRITE | stat.S_IREAD)
 
+    def test_sharded_appinfo_forward_dates_and_protocol_boundaries(self):
+        from cs2clipper.cs2_env import detect_cs2_beta_branches, is_protocol_compatible
+
+        # Simulate 2026 Steam sharded appcache\appinfo\appinfo_2e.vdf (no legacy appinfo.vdf)
+        sharded_dir = os.path.join(self.tmp, "appcache", "appinfo")
+        os.makedirs(sharded_dir, exist_ok=True)
+        # Put two branches right next to each other to confirm forward-only date matching (no date bleed!)
+        raw = (
+            b"\x001.40.8.8 (16-Jul-2025)\x00\x01"
+            b"1.41.2.9\x00"  # intentionally undated right after 1.40.8.8
+            b"1.41.4.1 (19-Apr-2026)\x00"
+            b"1.42.0.0\x00"
+        )
+        with open(os.path.join(sharded_dir, "appinfo_2e.vdf"), "wb") as f:
+            f.write(raw)
+
+        branches = detect_cs2_beta_branches(self.tmp)
+        by_name = {b["name"]: b for b in branches}
+        self.assertEqual(by_name["1.40.8.8"]["date"], "16-Jul-2025")
+        self.assertEqual(by_name["1.41.2.9"]["date"], "")  # Must NOT bleed 1.40.8.8 or 1.41.4.1 date!
+        self.assertEqual(by_name["1.41.4.1"]["date"], "19-Apr-2026")
+
+        # Exact protocol boundary rules
+        self.assertTrue(is_protocol_compatible(14138, 14141, branches))   # 14138 plays on checkpoint 1.41.4.1
+        self.assertFalse(is_protocol_compatible(14141, 14148, branches))  # 14141 blocked on 14148 across dated checkpoint 14141
+        self.assertFalse(is_protocol_compatible(14141, 14155, branches))  # 14141 blocked on 14155
+        self.assertTrue(is_protocol_compatible(14200, 14202, branches))   # minor hotfix 1.42.0.0 plays on 1.42.0.2
+
+    def test_delete_archived_build_safety_guards(self):
+        from cs2clipper.build_archiver import delete_archived_build
+
+        arch_root = os.path.join(self.tmp, "CS2_Builds")
+        pool_dir = os.path.join(arch_root, "pool")
+        ext_dir = os.path.join(self.tmp, "ExternalCS2")
+        for d in (arch_root, pool_dir, ext_dir):
+            os.makedirs(os.path.join(d, "game", "csgo"), exist_ok=True)
+        with self.assertRaises(PermissionError):
+            delete_archived_build(os.path.join(arch_root, "game", "csgo"), arch_root, None)
+        with self.assertRaises(PermissionError):
+            delete_archived_build(os.path.join(pool_dir, "game", "csgo"), arch_root, None)
+        with self.assertRaises(PermissionError):
+            delete_archived_build(os.path.join(ext_dir, "game", "csgo"), arch_root, None)
+        with self.assertRaises(PermissionError):
+            delete_archived_build(os.path.join(ext_dir, "game", "csgo"), None, None)
+
 
 class TestDemoScannerLogic(unittest.TestCase):
     def test_unicode_normalization(self):
@@ -222,6 +267,71 @@ class TestDemoScannerLogic(unittest.TestCase):
         self.assertIn("SMOKE", h["tags"])
         self.assertEqual(h["round_floor_tick"], 1200)
         self.assertEqual(h["round_end_tick"], 3200)
+
+    def test_smart_action_bounds_dead_gap_tight_and_value_2k(self):
+        from cs2clipper.demo_scanner import extract_highlights
+
+        # 3K with a 25-second dead gap between kill 1 (tick 2000) and kill 2/3 (ticks 3600, 3700) @ 64Hz
+        demo = {
+            "demo_path": r"C:\Demos\tight.dem",
+            "demo_name": "tight.dem",
+            "mtime": 1700000001,
+            "mtime_str": "2026-12-18 12:10",
+            "map": "de_inferno",
+            "map_display": "Inferno",
+            "protocol": 14138,
+            "tickrate": 64.0,
+            "file_size": 1000000,
+            "players": [
+                {"slot": 0, "slots": [0], "spec_slot": 1, "name": "kestrel", "aliases": ["kestrel"], "steamid64": "76561198000000001", "accountid": 1001, "fakeplayer": False},
+                {"slot": 1, "slots": [1], "spec_slot": 2, "name": "en1", "aliases": ["en1"], "steamid64": "76561198000000002", "accountid": 1002, "fakeplayer": False},
+                {"slot": 2, "slots": [2], "spec_slot": 3, "name": "en2", "aliases": ["en2"], "steamid64": "76561198000000003", "accountid": 1003, "fakeplayer": False},
+                {"slot": 3, "slots": [3], "spec_slot": 4, "name": "en3", "aliases": ["en3"], "steamid64": "76561198000000004", "accountid": 1004, "fakeplayer": False},
+            ],
+            "rounds": [
+                {
+                    "round": 4,
+                    "prestart_tick": 500,
+                    "freeze_end_tick": 600,
+                    "end_tick": 4500,
+                    "winner": 2,
+                    "spawns": [0, 1, 2, 3],
+                    "teams": {"0": 2, "1": 3, "2": 3, "3": 3},
+                    # No pre-kill action before tick 2000 (quiet hold) -> smart_trim tightens lead to ~2.6s
+                    "actions": {"0": [2000, 3550, 3600, 3700]},
+                    "kills": [
+                        {"tick": 2000, "time_s": 31.25, "attacker_slot": 0, "attacker_sid": "76561198000000001", "attacker": "kestrel", "victim_slot": 1, "victim": "en1", "weapon": "ak47", "headshot": True, "thrusmoke": False, "penetrated": False, "attackerblind": False, "noscope": False, "attackerinair": False},
+                        {"tick": 3600, "time_s": 56.25, "attacker_slot": 0, "attacker_sid": "76561198000000001", "attacker": "kestrel", "victim_slot": 2, "victim": "en2", "weapon": "ak47", "headshot": True, "thrusmoke": False, "penetrated": False, "attackerblind": False, "noscope": False, "attackerinair": False},
+                        {"tick": 3700, "time_s": 57.81, "attacker_slot": 0, "attacker_sid": "76561198000000001", "attacker": "kestrel", "victim_slot": 3, "victim": "en3", "weapon": "ak47", "headshot": True, "thrusmoke": False, "penetrated": False, "attackerblind": False, "noscope": False, "attackerinair": False},
+                    ],
+                },
+                {
+                    "round": 5,
+                    "prestart_tick": 5000,
+                    "freeze_end_tick": 5100,
+                    "end_tick": 6200,
+                    "winner": 2,
+                    "spawns": [0, 1, 2],
+                    "teams": {"0": 2, "1": 3, "2": 3},
+                    "actions": {"0": [5400, 5500, 5600]},
+                    "kills": [
+                        {"tick": 5600, "time_s": 87.5, "attacker_slot": 0, "attacker_sid": "76561198000000001", "attacker": "kestrel", "victim_slot": 1, "victim": "en1", "weapon": "awp", "headshot": False, "thrusmoke": True, "penetrated": False, "attackerblind": False, "noscope": False, "attackerinair": False},
+                        {"tick": 5700, "time_s": 89.1, "attacker_slot": 0, "attacker_sid": "76561198000000001", "attacker": "kestrel", "victim_slot": 2, "victim": "en2", "weapon": "awp", "headshot": False, "thrusmoke": False, "penetrated": False, "attackerblind": False, "noscope": False, "attackerinair": False},
+                    ],
+                },
+            ],
+        }
+        hls = extract_highlights([demo], player_query="__all__", min_kills=2, lead_sec=4.5, tail_sec=4.0, smart_trim=True, tight_gap_sec=18.0)
+        by_r = {h["round"]: h for h in hls}
+        r4 = by_r[4]
+        self.assertTrue(r4["has_dead_gap"])
+        self.assertEqual(len(r4["tight_segments"]), 2)
+        self.assertLess(r4["tight_duration_s"], r4["est_duration_s"] - 10.0)
+        self.assertIn("tight", r4["suggested_variants"])
+        # Quiet angle hold before tick 2000 should tighten lead below 4.5s
+        self.assertGreater(r4["start_tick"], 2000 - int(3.2 * 64))
+        # Round 5: 1v2 clutch + smoke 2K qualifies as is_value_2k
+        self.assertTrue(by_r[5]["is_value_2k"])
 
 
 class TestHttpServerSecurity(unittest.TestCase):
@@ -314,6 +424,30 @@ class TestHttpServerSecurity(unittest.TestCase):
         code, raw, _ = _http(self.base, "/api/clips/delete", "POST", {"name": "test_clip.mp4"}, {"X-CS2C-Token": tok})
         self.assertEqual(code, 200)
         self.assertFalse(os.path.exists(self.sample_clip))
+
+        # Drag-and-drop /api/demos/upload validates token & PBDEMS2 header
+        fake_dem = b"PBDEMS2\x00" + b"\x00" * 64
+        req_unauth = urllib.request.Request(
+            self.base + "/api/demos/upload",
+            data=fake_dem,
+            headers={"X-File-Name": "dropped.dem"},
+            method="POST",
+        )
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(req_unauth, timeout=5)
+        self.assertEqual(ctx.exception.code, 403)
+
+        req_ok = urllib.request.Request(
+            self.base + "/api/demos/upload",
+            data=fake_dem,
+            headers={"X-CS2C-Token": tok, "X-File-Name": "dropped.dem"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req_ok, timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            up_res = json.loads(resp.read())
+            self.assertTrue(up_res["ok"])
+            self.assertEqual(up_res["total_count"], 1)
 
 
 if __name__ == "__main__":
