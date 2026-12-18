@@ -1,0 +1,67 @@
+name: CI (Windows Build & Test)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Run unit & security tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Install build dependencies
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Build standalone EXE and Win64 ZIP
+        run: python build_exe.py
+
+      - name: Verify EXE size (<10 MB), payload, and live smoke boot
+        shell: pwsh
+        run: |
+          $exe = "dist\CS2Clipper.exe"
+          $zip = "dist\CS2Clipper-Win64.zip"
+          $exeMb = (Get-Item $exe).Length / 1MB
+          $zipMb = (Get-Item $zip).Length / 1MB
+          Write-Host ("EXE: {0:N2} MiB | ZIP: {1:N2} MiB" -f $exeMb, $zipMb)
+          if ($zipMb -gt 10.0) { throw "ZIP exceeded 10 MiB budget!" }
+
+          python -c "
+          import json, subprocess, time, urllib.request
+          p = subprocess.Popen([r'dist\CS2Clipper.exe', '--no-browser', '--port', '18735'])
+          try:
+              ok = False
+              for _ in range(40):
+                  try:
+                      with urllib.request.urlopen('http://127.0.0.1:18735/api/ping', timeout=1) as r:
+                          if r.status == 200 and json.loads(r.read())['ok']:
+                              ok = True
+                              break
+                  except Exception:
+                      time.sleep(0.25)
+              assert ok, 'Frozen CS2Clipper.exe failed /api/ping!'
+              print('Frozen EXE /api/ping: OK')
+          finally:
+              p.terminate()
+              p.wait(timeout=5)
+          "
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: CS2Clipper-Win64
+          path: |
+            dist/CS2Clipper.exe
+            dist/CS2Clipper-Win64.zip
+            dist/SHA256SUMS.txt

@@ -1,0 +1,964 @@
+"""Localhost HTTP API server + RFC Range video streaming + native Windows dialogs for CS2 Clipper."""
+
+import glob
+import json
+import mimetypes
+import os
+import secrets
+import subprocess
+import threading
+import time
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from . import APP_NAME, __version__
+from .build_archiver import (
+    BuildArchiveManager,
+    delete_archived_build,
+    estimate_archive_space,
+    get_branch_catalog,
+    get_default_archive_dir,
+    scan_archive_root,
+)
+from .cs2_env import (
+    SafeConfigGuard,
+    cleanup_stale_temp_files,
+    detect_active_user_cfg_dir,
+    detect_cs2_beta_branches,
+    detect_gpu_names,
+    detect_steam_accounts,
+    find_csgo_dir,
+    find_steam_path,
+    get_bundle_root,
+    get_monitor_resolution,
+    inspect_cs2_builds,
+    is_process_running,
+    probe_gpu_encoder,
+    read_cs2_protocol_version,
+    read_cs2_video_info,
+    read_steam_app_state,
+    resolve_demo_build_requirement,
+)
+from .demo_scanner import extract_highlights, list_replay_files, normalize_name, scan_demos
+from .dependencies import (
+    find_ffmpeg,
+    get_dependency_status,
+    get_install_plan,
+    install_blur_suite,
+    install_ffmpeg_only,
+)
+from .presets import (
+    DEFAULT_SETTINGS,
+    VARIANT_DEFINITIONS,
+    load_settings,
+    reset_settings,
+    save_settings,
+)
+from .recorder import RenderManager, build_render_plan, create_discord_copy
+from .win_native import (
+    copy_file_to_clipboard,
+    extract_demo_if_compressed,
+    pick_demo_files,
+    pick_folder,
+)
+
+
+def _safe_clip_path(output_dir: str, name: str) -> str:
+    """Resolve a clip filename strictly inside output_dir (blocks path traversal)."""
+    base = os.path.basename((name or "").strip())
+    if not base or base in (".", "..") or not base.lower().endswith(".mp4"):
+        raise ValueError("Invalid clip filename.")
+    root = os.path.realpath(output_dir)
+    fp = os.path.realpath(os.path.join(root, base))
+    if not fp.lower().startswith(root.lower() + os.sep):
+        raise ValueError("Invalid clip path.")
+    return fp
+
+
+class AppController:
+    """Central in-memory state shared across HTTP handler threads."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.api_token = secrets.token_hex(24)
+        self.recovered_backup = SafeConfigGuard.recover_pending_backup()
+        self.settings = load_settings()
+
+        # Restore persisted manual/external demos, pruning any removed files
+        saved_extra = list(self.settings.get("extra_demos") or [])
+        valid_extra = []
+        seen_low = set()
+        for p in saved_extra:
+            if isinstance(p, str) and os.path.isfile(p) and p.lower().endswith(".dem"):
+                norm = os.path.normpath(os.path.abspath(p))
+                if norm.lower() not in seen_low:
+                    seen_low.add(norm.lower())
+                    valid_extra.append(norm)
+        self.extra_demos: list[str] = valid_extra
+        if len(valid_extra) != len(saved_extra):
+            self.settings = save_settings({"extra_demos": valid_extra})
+
+        # Clean stale temporary render folders (>24h old) & orphaned CS2 temp artifacts on startup
+        try:
+            csgo_dir = find_csgo_dir(find_steam_path(), self.settings.get("csgo_dir_override", ""))
+            cleanup_stale_temp_files(csgo_dir)
+        except Exception:
+            pass
+
+        self.parsed_demos: list[dict] = []
+        self.scan_errors: list[dict] = []
+        self.scan_state = {"running": False, "done": 0, "total": 0, "message": "Ready to scan"}
+        self.dep_install_state = {"running": False, "pct": 0, "message": "", "error": None, "done": False}
+        self.discord_state = {
+            "running": False,
+            "name": "",
+            "target_mb": 10,
+            "message": "",
+            "output_name": None,
+            "size_mb": None,
+            "error": None,
+        }
+        self.render_mgr = RenderManager()
+        self.archive_mgr = BuildArchiveManager()
+        self.gpu_names = detect_gpu_names()
+        self.gpu_enc_cache = None
+        self.started_at = time.time()
+        self.last_heartbeat = time.time()
+        self.closing_at = None
+        self.has_client = False
+        self.shutdown_requested = threading.Event()
+
+    def get_output_dir(self) -> str:
+        return self.settings.get("output_dir") or os.path.join(os.path.expanduser("~"), "Videos", "CS2 Clips")
+
+    def get_gpu_encoder(self, force_refresh: bool = False) -> dict:
+        if self.gpu_enc_cache is None or force_refresh:
+            self.gpu_enc_cache = probe_gpu_encoder(find_ffmpeg())
+        return self.gpu_enc_cache
+
+    def get_status(self) -> dict:
+        steam_path = find_steam_path()
+        csgo_dir = find_csgo_dir(steam_path, self.settings.get("csgo_dir_override", ""))
+        accounts = detect_steam_accounts(steam_path)
+        user_cfg_dir = detect_active_user_cfg_dir(steam_path)
+        vid_info = read_cs2_video_info(user_cfg_dir)
+        mon_w, mon_h = get_monitor_resolution()
+        deps = get_dependency_status()
+        gpu_enc = self.get_gpu_encoder()
+
+        replay_count = 0
+        if csgo_dir:
+            rdir = os.path.join(csgo_dir, "replays")
+            if os.path.isdir(rdir):
+                replay_count = len([f for f in glob.glob(os.path.join(rdir, "*.dem")) if not os.path.basename(f).startswith("_clip_tmp")])
+
+        warnings = []
+        app_state = read_steam_app_state(csgo_dir, steam_path)
+        branches = detect_cs2_beta_branches(steam_path)
+        builds = inspect_cs2_builds(csgo_dir, self.settings.get("extra_cs2_builds") or [])
+
+        if not steam_path:
+            warnings.append("Steam installation was not detected automatically.")
+        if not csgo_dir:
+            warnings.append("CS2 installation was not detected. Use 'Locate CS2 Folder' in Setup.")
+        if app_state.get("beta_key"):
+            warnings.append(f"CS2 is currently on Steam Beta '{app_state['beta_key']}' — switch Betas back to 'None' in Steam before playing matchmaking.")
+        if vid_info.get("readonly"):
+            warnings.append("Your cs2_video.txt is Read-Only — CS2 Clipper will safely preserve and restore its Read-Only lock.")
+        if vid_info.get("aspect_mismatch"):
+            warnings.append(
+                f"CS2 video config uses {vid_info['width']}x{vid_info['height']} ({vid_info['aspect']}) with "
+                f"{vid_info['aspect_mode_label']} — CS2 Clipper will automatically enforce {vid_info['expected_aspect_label']} during recording."
+            )
+        if vid_info.get("aspect") == "21:9" and self.settings.get("stretch") == "1920x1080":
+            warnings.append("Ultrawide (21:9) CS2 resolution detected — consider setting Output Resolution to 'Native (No Stretch)' in Settings.")
+        if self.recovered_backup:
+            warnings.append("Recovered & restored your original CS2 config files from an interrupted previous session.")
+
+        return {
+            "app_name": APP_NAME,
+            "version": __version__,
+            "steam_path": steam_path,
+            "csgo_dir": csgo_dir,
+            "cs2_protocol": app_state.get("protocol") or read_cs2_protocol_version(csgo_dir),
+            "steam_app_state": app_state,
+            "beta_branches": branches,
+            "cs2_builds": builds,
+            "steam_running": is_process_running("steam.exe"),
+            "cs2_running": is_process_running("cs2.exe"),
+            "accounts": accounts,
+            "video_info": vid_info,
+            "monitor": {"width": mon_w, "height": mon_h},
+            "gpu_names": self.gpu_names,
+            "gpu_encoder": gpu_enc,
+            "replay_count": replay_count,
+            "extra_demos": list(self.extra_demos),
+            "deps": deps,
+            "warnings": warnings,
+            "settings": self.settings,
+            "default_settings": DEFAULT_SETTINGS,
+            "variants": VARIANT_DEFINITIONS,
+        }
+
+    def start_dep_install(self, mode: str):
+        with self.lock:
+            if self.dep_install_state["running"]:
+                raise RuntimeError("Dependency installation is already in progress.")
+            self.dep_install_state = {"running": True, "pct": 0, "message": "Preparing...", "error": None, "done": False}
+
+        def worker():
+            try:
+                def cb(pct, msg):
+                    with self.lock:
+                        self.dep_install_state["pct"] = pct
+                        self.dep_install_state["message"] = msg
+                if mode == "blur":
+                    install_blur_suite(cb)
+                else:
+                    install_ffmpeg_only(cb)
+                self.get_gpu_encoder(force_refresh=True)
+                with self.lock:
+                    self.dep_install_state["running"] = False
+                    self.dep_install_state["done"] = True
+                    self.dep_install_state["pct"] = 100
+            except Exception as e:
+                with self.lock:
+                    self.dep_install_state["running"] = False
+                    self.dep_install_state["error"] = str(e)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def start_discord_copy(self, name: str, mb: float):
+        out_dir = self.get_output_dir()
+        fp = _safe_clip_path(out_dir, name)
+        if not os.path.isfile(fp):
+            raise FileNotFoundError("Clip file not found.")
+        target_mb = max(2.0, min(500.0, float(mb)))
+
+        with self.lock:
+            if self.discord_state["running"]:
+                raise RuntimeError("A Discord compression job is already running.")
+            self.discord_state = {
+                "running": True,
+                "name": os.path.basename(fp),
+                "target_mb": target_mb,
+                "message": f"Starting 2-pass compression under {int(target_mb)} MB...",
+                "output_name": None,
+                "size_mb": None,
+                "error": None,
+            }
+
+        def worker():
+            try:
+                def cb(msg):
+                    with self.lock:
+                        self.discord_state["message"] = msg
+
+                disc_path = create_discord_copy(fp, target_mb=target_mb, progress_cb=cb)
+                sz_mb = round(os.path.getsize(disc_path) / (1024 * 1024), 2)
+                out_name = os.path.basename(disc_path)
+                with self.lock:
+                    self.discord_state.update({
+                        "running": False,
+                        "output_name": out_name,
+                        "size_mb": sz_mb,
+                        "message": f"Saved {out_name} ({sz_mb:.2f} MB)",
+                        "error": None,
+                    })
+            except Exception as e:
+                with self.lock:
+                    self.discord_state.update({
+                        "running": False,
+                        "error": str(e),
+                        "message": f"Error: {e}",
+                    })
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def start_scan(self, limit: int | None = None):
+        with self.lock:
+            if self.scan_state["running"]:
+                return
+            self.scan_state = {"running": True, "done": 0, "total": 0, "message": "Finding CS2 demos..."}
+
+        def worker():
+            try:
+                steam_path = find_steam_path()
+                csgo_dir = find_csgo_dir(steam_path, self.settings.get("csgo_dir_override", ""))
+                lim = int(limit) if limit is not None else int(self.settings.get("scan_limit", 20))
+                demo_paths = list_replay_files(csgo_dir, self.extra_demos, limit=lim)
+                with self.lock:
+                    self.scan_state["total"] = len(demo_paths)
+
+                def cb(done, total, msg):
+                    with self.lock:
+                        self.scan_state["done"] = done
+                        self.scan_state["total"] = total
+                        self.scan_state["message"] = msg
+
+                parsed, errs = scan_demos(demo_paths, progress_cb=cb)
+                with self.lock:
+                    self.parsed_demos = parsed
+                    self.scan_errors = errs
+                    self.scan_state = {
+                        "running": False,
+                        "done": len(demo_paths),
+                        "total": len(demo_paths),
+                        "message": f"Scanned {len(parsed)} demo(s)",
+                    }
+            except Exception as e:
+                with self.lock:
+                    self.scan_state = {"running": False, "done": 0, "total": 0, "message": f"Scan error: {e}"}
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def get_scan_results(self, player_query: str = "", min_kills: int | None = None) -> dict:
+        with self.lock:
+            demos = list(self.parsed_demos)
+            errs = list(self.scan_errors)
+            st = dict(self.scan_state)
+
+        steam_path = find_steam_path()
+        accounts = detect_steam_accounts(steam_path)
+        my_sids = {str(a["steamid64"]) for a in accounts}
+        primary_sid = str(accounts[0]["steamid64"]) if accounts else None
+        mk = int(min_kills if min_kills is not None else self.settings.get("min_kills", 3))
+
+        # Precompute per-player clip counts at current min_kills so the dropdown shows who has clips
+        all_hls = extract_highlights(
+            demos,
+            target_steamids=None,
+            player_query="__all__",
+            min_kills=mk,
+            lead_sec=float(self.settings.get("lead_sec", 4.5)),
+            tail_sec=float(self.settings.get("tail_sec", 4.0)),
+        )
+        clip_counts = {}
+        for h in all_hls:
+            sid_s = str(h["steamid64"])
+            clip_counts[sid_s] = clip_counts.get(sid_s, 0) + 1
+
+        # Collect ALL distinct human players seen across scanned demos (stringify steamid64 + preserve aliases)
+        player_counts = {}
+        for d in demos:
+            seen_in_demo = set()
+            for p in d["players"]:
+                sid_s = str(p["steamid64"])
+                if not sid_s or sid_s == "0" or p.get("fakeplayer"):
+                    continue
+                if sid_s in seen_in_demo:
+                    continue
+                seen_in_demo.add(sid_s)
+                p_aliases = list(p.get("aliases") or [p["name"]])
+                if sid_s not in player_counts:
+                    player_counts[sid_s] = {
+                        "steamid64": sid_s,
+                        "accountid": p.get("accountid", 0),
+                        "name": p["name"],
+                        "aliases": p_aliases,
+                        "matches": 0,
+                        "clips": clip_counts.get(sid_s, 0),
+                        "is_local": sid_s in my_sids,
+                        "is_primary": sid_s == primary_sid,
+                    }
+                else:
+                    for al in p_aliases:
+                        if al and al not in player_counts[sid_s]["aliases"]:
+                            player_counts[sid_s]["aliases"].append(al)
+                player_counts[sid_s]["matches"] += 1
+
+        # Also ensure any player who has a highlight (e.g. LAN/slot fallback) is always included
+        for h in all_hls:
+            sid_s = str(h["steamid64"])
+            if sid_s and sid_s not in player_counts:
+                player_counts[sid_s] = {
+                    "steamid64": sid_s,
+                    "accountid": h.get("accountid", 0),
+                    "name": h["player_name"],
+                    "aliases": list(h.get("player_aliases") or [h["player_name"]]),
+                    "matches": 1,
+                    "clips": clip_counts.get(sid_s, 0),
+                    "is_local": sid_s in my_sids,
+                    "is_primary": sid_s == primary_sid,
+                }
+
+        all_players = sorted(
+            player_counts.values(),
+            key=lambda x: (1 if x["is_primary"] else 0, 1 if x["is_local"] else 0, x["clips"], x["matches"], x["name"].lower()),
+            reverse=True,
+        )
+
+        # Default target: primary Steam account if present in any demo, else all local accounts, else everyone
+        eff_query = (player_query or "").strip()
+        if eff_query == "__all__":
+            highlights = all_hls
+        elif eff_query:
+            q_low = eff_query.lower()
+            q_norm = normalize_name(eff_query)
+
+            def _hl_matches(h):
+                if q_low == str(h["steamid64"]) or q_low == str(h["accountid"]):
+                    return True
+                names = set(h.get("player_aliases") or [h["player_name"]])
+                p_rec = player_counts.get(str(h["steamid64"]))
+                if p_rec:
+                    names.update(p_rec.get("aliases") or [])
+                for nm in names:
+                    if q_low in nm.lower() or (q_norm and q_norm in normalize_name(nm)):
+                        return True
+                return False
+
+            highlights = [h for h in all_hls if _hl_matches(h)]
+        elif primary_sid and primary_sid in player_counts:
+            highlights = [h for h in all_hls if str(h["steamid64"]) == primary_sid]
+        elif my_sids & set(player_counts.keys()):
+            highlights = [h for h in all_hls if str(h["steamid64"]) in my_sids]
+        else:
+            highlights = all_hls
+
+        # Annotate each returned highlight with its exact build / Steam Beta requirement
+        csgo_dir = find_csgo_dir(steam_path, self.settings.get("csgo_dir_override", ""))
+        app_st = read_steam_app_state(csgo_dir, steam_path)
+        branches = detect_cs2_beta_branches(steam_path)
+        builds = inspect_cs2_builds(csgo_dir, self.settings.get("extra_cs2_builds") or [])
+        for h in highlights:
+            h["build_req"] = resolve_demo_build_requirement(
+                h.get("demo_protocol"),
+                app_st.get("protocol"),
+                app_st.get("beta_key", ""),
+                branches,
+                builds,
+            )
+
+        demo_summaries = [
+            {
+                "demo_name": d["demo_name"],
+                "demo_path": d["demo_path"],
+                "map": d["map"],
+                "map_display": d["map_display"],
+                "mtime_str": d["mtime_str"],
+                "rounds": len(d["rounds"]),
+                "size_mb": round(d.get("file_size", 0) / (1024 * 1024), 1),
+            }
+            for d in demos
+        ]
+
+        return {
+            "scan": st,
+            "demos": demo_summaries,
+            "errors": errs,
+            "players": all_players,
+            "default_player": primary_sid if (primary_sid and primary_sid in player_counts) else "__all__",
+            "highlights": highlights,
+        }
+
+    def list_rendered_clips(self) -> list[dict]:
+        out_dir = self.get_output_dir()
+        if not os.path.isdir(out_dir):
+            return []
+        clips = []
+        for fp in glob.glob(os.path.join(out_dir, "*.mp4")):
+            try:
+                st = os.stat(fp)
+                fn = os.path.basename(fp)
+                clips.append({
+                    "name": fn,
+                    "path": fp,
+                    "size_mb": round(st.st_size / (1024 * 1024), 2),
+                    "mtime": st.st_mtime,
+                    "mtime_str": time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime)),
+                    "url": "/api/video?name=" + urllib.parse.quote(fn),
+                })
+            except OSError:
+                continue
+        clips.sort(key=lambda c: c["mtime"], reverse=True)
+        return clips
+
+    def register_archived_build(self, csgo_dir: str):
+        """Thread-safely register an archived CS2 build folder into persistent settings."""
+        resolved = find_csgo_dir(override=csgo_dir)
+        if not resolved:
+            return
+        with self.lock:
+            cur_list = list(self.settings.get("extra_cs2_builds") or [])
+            if not any(d.lower() == resolved.lower() for d in cur_list):
+                cur_list.append(resolved)
+                self.settings = save_settings({"extra_cs2_builds": cur_list})
+
+    def get_builds_catalog(self, archive_root_override: str = "") -> dict:
+        steam_path = find_steam_path()
+        csgo_dir = find_csgo_dir(steam_path, self.settings.get("csgo_dir_override", ""))
+        root = (
+            archive_root_override.strip()
+            or (self.settings.get("builds_archive_dir") or "").strip()
+            or get_default_archive_dir(csgo_dir)
+        )
+        return get_branch_catalog(
+            main_csgo_dir=csgo_dir,
+            steam_path=steam_path,
+            extra_builds=self.settings.get("extra_cs2_builds") or [],
+            archive_root=root,
+        )
+
+
+def _native_file_dialog(mode: str, initial_dir: str = "") -> str | list[str] | None:
+    """Open native Windows file/folder chooser via pure ctypes (no tkinter)."""
+    if mode == "folder":
+        return pick_folder("Select Clip Output Folder", initial_dir or os.path.expanduser("~"))
+    if mode == "archive_root":
+        return pick_folder("Select Multi-Build Archive Root Folder (NTFS Drive Recommended)", initial_dir or "C:\\")
+    if mode in ("csgo", "extra_build"):
+        title = (
+            "Select Archived CS2 Build Folder (game/csgo or root)"
+            if mode == "extra_build"
+            else "Select CS2 'game/csgo' or 'Counter-Strike Global Offensive' Folder"
+        )
+        return pick_folder(title, initial_dir or r"C:\Program Files (x86)\Steam")
+    if mode == "demo":
+        return pick_demo_files(
+            "Select CS2 Demo File(s) (.dem, .dem.gz, .dem.bz2, .zip)",
+            initial_dir or os.path.expanduser("~/Downloads"),
+        )
+    return None
+
+
+def _parse_byte_range(rng_header: str, fsize: int) -> tuple[int, int] | None:
+    """Parse an HTTP Range: bytes=... header strictly per RFC 9110. Returns (start, end) or None if unsatisfiable."""
+    if not rng_header or not rng_header.startswith("bytes=") or fsize <= 0:
+        return None
+    spec = rng_header[6:].split(",")[0].strip()
+    if "-" not in spec:
+        return None
+    start_s, end_s = spec.split("-", 1)
+    start_s, end_s = start_s.strip(), end_s.strip()
+    try:
+        if not start_s and not end_s:
+            return None
+        if not start_s:
+            # Suffix byte range: last N bytes
+            suffix = int(end_s)
+            if suffix <= 0:
+                return None
+            start = max(0, fsize - suffix)
+            end = fsize - 1
+        else:
+            start = int(start_s)
+            end = int(end_s) if end_s else (fsize - 1)
+    except ValueError:
+        return None
+    if start < 0 or start >= fsize or end < start:
+        return None
+    return start, min(end, fsize - 1)
+
+
+def make_handler(ctrl: AppController):
+    web_root = os.path.join(get_bundle_root(), "web")
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            pass  # Keep console clean
+
+        def _send_json(self, obj, code=200):
+            body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _read_json(self) -> dict:
+            n = int(self.headers.get("Content-Length") or 0)
+            if n <= 0:
+                return {}
+            raw = self.rfile.read(n)
+            return json.loads(raw.decode("utf-8"))
+
+        def _is_authorized_post(self, path: str, body: dict) -> bool:
+            """Guard all mutating POST routes with per-launch session token + localhost Origin check."""
+            origin = (self.headers.get("Origin") or "").strip()
+            if origin:
+                parsed_orig = urllib.parse.urlparse(origin)
+                if parsed_orig.scheme != "http" or parsed_orig.hostname not in ("127.0.0.1", "localhost"):
+                    return False
+                if parsed_orig.port and parsed_orig.port != self.server.server_address[1]:
+                    return False
+
+            tok = (self.headers.get("X-CS2C-Token") or "").strip()
+            if tok and secrets.compare_digest(tok, ctrl.api_token):
+                return True
+            # navigator.sendBeacon('/api/closing', ...) cannot attach custom HTTP headers
+            if path == "/api/closing":
+                btok = str(body.get("token") or "")
+                if btok and secrets.compare_digest(btok, ctrl.api_token):
+                    return True
+            return False
+
+        def _serve_static(self, rel_path: str):
+            safe = os.path.normpath(os.path.join(web_root, rel_path.lstrip("/")))
+            if not safe.startswith(os.path.normpath(web_root)) or not os.path.isfile(safe):
+                self.send_error(404)
+                return
+            ctype, _ = mimetypes.guess_type(safe)
+            with open(safe, "rb") as f:
+                raw = f.read()
+            if rel_path.lstrip("/") == "index.html":
+                html = raw.decode("utf-8")
+                meta = f'  <meta name="cs2c-token" content="{ctrl.api_token}" />\n</head>'
+                html = html.replace("</head>", meta, 1)
+                data = html.encode("utf-8")
+            else:
+                data = raw
+            self.send_response(200)
+            ct = ctype or ("image/x-icon" if safe.endswith(".ico") else "application/octet-stream")
+            if ct.startswith("text/") or ct in ("application/javascript", "application/json"):
+                ct = f"{ct}; charset=utf-8"
+            self.send_header("Content-Type", ct)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store" if rel_path.lstrip("/") == "index.html" else "no-cache")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _serve_video(self, query_dict: dict):
+            name = (query_dict.get("name") or [""])[0]
+            try:
+                fp = _safe_clip_path(ctrl.get_output_dir(), name)
+            except ValueError:
+                self.send_error(400)
+                return
+            if not os.path.isfile(fp):
+                self.send_error(404)
+                return
+            fsize = os.path.getsize(fp)
+            if fsize <= 0:
+                self.send_response(200)
+                self.send_header("Content-Type", "video/mp4")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+
+            rng = self.headers.get("Range")
+            start, end = 0, fsize - 1
+            status = 200
+            if rng:
+                parsed_rng = _parse_byte_range(rng, fsize)
+                if parsed_rng is None:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{fsize}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                start, end = parsed_rng
+                status = 206
+
+            length = end - start + 1
+            self.send_response(status)
+            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(length))
+            if status == 206:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{fsize}")
+            self.end_headers()
+            try:
+                with open(fp, "rb") as f:
+                    f.seek(start)
+                    rem = length
+                    while rem > 0:
+                        chunk = f.read(min(256 * 1024, rem))
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                        rem -= len(chunk)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                pass
+
+        def do_GET(self):
+            parsed = urllib.parse.urlparse(self.path)
+            path = parsed.path
+            qs = urllib.parse.parse_qs(parsed.query)
+            try:
+                if path == "/api/ping":
+                    return self._send_json({"ok": True, "version": __version__})
+                if path in ("/", "/index.html"):
+                    ctrl.closing_at = None
+                    return self._serve_static("index.html")
+                if path in ("/styles.css", "/app.js", "/favicon.ico"):
+                    return self._serve_static(path.lstrip("/"))
+                if path == "/api/video":
+                    return self._serve_video(qs)
+                if path == "/api/status":
+                    ctrl.closing_at = None
+                    return self._send_json(ctrl.get_status())
+                if path == "/api/deps/plan":
+                    return self._send_json(get_install_plan())
+                if path == "/api/deps/progress":
+                    with ctrl.lock:
+                        return self._send_json(dict(ctrl.dep_install_state))
+                if path == "/api/scan/status":
+                    pq = (qs.get("player") or [""])[0]
+                    mk_s = (qs.get("min_kills") or [None])[0]
+                    mk = int(mk_s) if mk_s and mk_s.isdigit() else None
+                    return self._send_json(ctrl.get_scan_results(player_query=pq, min_kills=mk))
+                if path == "/api/render/status":
+                    return self._send_json(ctrl.render_mgr.get_state())
+                if path == "/api/builds/catalog":
+                    ar = (qs.get("archive_root") or [""])[0]
+                    return self._send_json(ctrl.get_builds_catalog(archive_root_override=ar))
+                if path == "/api/builds/archive/status":
+                    return self._send_json(ctrl.archive_mgr.get_state())
+                if path == "/api/clips":
+                    return self._send_json({"output_dir": ctrl.get_output_dir(), "clips": ctrl.list_rendered_clips()})
+                if path == "/api/clips/discord/status":
+                    with ctrl.lock:
+                        return self._send_json(dict(ctrl.discord_state))
+                self.send_error(404)
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, 500)
+
+        def do_POST(self):
+            parsed = urllib.parse.urlparse(self.path)
+            path = parsed.path
+            try:
+                body = self._read_json()
+                if not self._is_authorized_post(path, body):
+                    return self._send_json({"ok": False, "error": "Unauthorized request (invalid session token)."}, 403)
+
+                if path == "/api/heartbeat":
+                    ctrl.last_heartbeat = time.time()
+                    ctrl.closing_at = None
+                    ctrl.has_client = True
+                    return self._send_json({"ok": True})
+
+                if path == "/api/closing":
+                    ctrl.closing_at = time.time()
+                    return self._send_json({"ok": True})
+
+                if path == "/api/deps/install":
+                    mode = body.get("mode", "blur")
+                    ctrl.start_dep_install(mode)
+                    return self._send_json({"ok": True})
+
+                if path == "/api/scan":
+                    ctrl.start_scan(limit=body.get("limit"))
+                    return self._send_json({"ok": True})
+
+                if path == "/api/settings":
+                    ctrl.settings = save_settings(body)
+                    return self._send_json({"ok": True, "settings": ctrl.settings})
+
+                if path == "/api/settings/reset":
+                    ctrl.settings = reset_settings(preserve_paths=True)
+                    return self._send_json({"ok": True, "settings": ctrl.settings})
+
+                if path == "/api/browse":
+                    mode = body.get("mode", "folder")
+                    res = _native_file_dialog(mode, body.get("initial_dir", ""))
+                    if mode == "demo" and isinstance(res, list) and res:
+                        added = []
+                        extracted_count = 0
+                        extract_errors = []
+                        existing_low = {p.lower() for p in ctrl.extra_demos}
+                        for fp in res:
+                            try:
+                                dems = extract_demo_if_compressed(fp)
+                                if not fp.lower().endswith(".dem"):
+                                    extracted_count += len(dems)
+                                for d in dems:
+                                    if d.lower() not in existing_low:
+                                        ctrl.extra_demos.append(d)
+                                        existing_low.add(d.lower())
+                                        added.append(d)
+                            except Exception as ex:
+                                extract_errors.append(f"{os.path.basename(fp)}: {ex}")
+                        if added:
+                            ctrl.settings = save_settings({"extra_demos": list(ctrl.extra_demos)})
+                            ctrl.start_scan()
+                        elif not extract_errors:
+                            ctrl.start_scan()
+                        return self._send_json({
+                            "ok": True,
+                            "result": added or res,
+                            "added_count": len(added),
+                            "extracted_count": extracted_count,
+                            "errors": extract_errors,
+                            "settings": ctrl.settings,
+                        })
+                    elif mode == "csgo" and isinstance(res, str) and res:
+                        ctrl.settings = save_settings({"csgo_dir_override": res})
+                    elif mode == "extra_build" and isinstance(res, str) and res:
+                        resolved = find_csgo_dir(override=res)
+                        if not resolved:
+                            return self._send_json({"ok": False, "error": "Selected folder does not contain a valid CS2 installation (game/bin/win64/cs2.exe)."}, 400)
+                        cur_list = list(ctrl.settings.get("extra_cs2_builds") or [])
+                        if not any(d.lower() == resolved.lower() for d in cur_list):
+                            cur_list.append(resolved)
+                            ctrl.settings = save_settings({"extra_cs2_builds": cur_list})
+                    elif mode == "folder" and isinstance(res, str) and res:
+                        ctrl.settings = save_settings({"output_dir": res})
+                    elif mode == "archive_root" and isinstance(res, str) and res:
+                        ctrl.settings = save_settings({"builds_archive_dir": os.path.normpath(res)})
+                    return self._send_json({"ok": True, "result": res, "settings": ctrl.settings})
+
+                if path == "/api/builds/remove":
+                    rem = (body.get("csgo_dir") or "").lower()
+                    cur_list = [d for d in (ctrl.settings.get("extra_cs2_builds") or []) if d.lower() != rem]
+                    ctrl.settings = save_settings({"extra_cs2_builds": cur_list})
+                    return self._send_json({"ok": True, "settings": ctrl.settings})
+
+                if path == "/api/builds/delete":
+                    target_csgo = body.get("csgo_dir") or ""
+                    steam_path = find_steam_path()
+                    main_csgo = find_csgo_dir(steam_path, ctrl.settings.get("csgo_dir_override", ""))
+                    ar = (body.get("archive_root") or ctrl.settings.get("builds_archive_dir") or "").strip() or None
+                    res = delete_archived_build(target_csgo, ar, main_csgo)
+                    rem = target_csgo.lower()
+                    cur_list = [d for d in (ctrl.settings.get("extra_cs2_builds") or []) if d.lower() != rem]
+                    ctrl.settings = save_settings({"extra_cs2_builds": cur_list})
+                    return self._send_json({"ok": True, "deleted": res["deleted"], "settings": ctrl.settings})
+
+                if path == "/api/builds/scan-root":
+                    ar = (body.get("archive_root") or ctrl.settings.get("builds_archive_dir") or "").strip()
+                    if not ar:
+                        return self._send_json({"ok": False, "error": "Select an Archive Root folder first."}, 400)
+                    ctrl.settings = save_settings({"builds_archive_dir": os.path.normpath(ar)})
+                    steam_path = find_steam_path()
+                    main_csgo = find_csgo_dir(steam_path, ctrl.settings.get("csgo_dir_override", ""))
+                    found = scan_archive_root(ar, main_csgo)
+                    added = 0
+                    cur_list = list(ctrl.settings.get("extra_cs2_builds") or [])
+                    low_set = {d.lower() for d in cur_list}
+                    for b in found:
+                        if b["csgo_dir"].lower() not in low_set:
+                            cur_list.append(b["csgo_dir"])
+                            low_set.add(b["csgo_dir"].lower())
+                            added += 1
+                    if added:
+                        ctrl.settings = save_settings({"extra_cs2_builds": cur_list})
+                    return self._send_json({"ok": True, "found": len(found), "added": added, "settings": ctrl.settings})
+
+                if path == "/api/builds/estimate":
+                    est = estimate_archive_space(
+                        selected_count=int(body.get("selected_count", 0)),
+                        existing_in_root_count=int(body.get("existing_in_root_count", 0)),
+                        supports_hardlinks=bool(body.get("supports_hardlinks", True)),
+                        mode=str(body.get("mode", "guided")),
+                        seed_from_local=bool(body.get("seed_from_local", True)),
+                    )
+                    return self._send_json({"ok": True, **est})
+
+                if path == "/api/builds/archive/start":
+                    mode = str(body.get("mode", "guided"))
+                    ar = (body.get("archive_root") or ctrl.settings.get("builds_archive_dir") or "").strip()
+                    branches = body.get("branches") or []
+                    seed_local = bool(body.get("seed_from_local", True))
+                    if ar:
+                        ctrl.settings = save_settings({"builds_archive_dir": os.path.normpath(ar)})
+                    if mode == "current":
+                        ctrl.archive_mgr.start_archive_current(ar, ctrl.settings, ctrl.register_archived_build)
+                    elif mode == "depotdownloader":
+                        ctrl.archive_mgr.start_depot_archive(branches, ar, ctrl.settings, seed_local, ctrl.register_archived_build)
+                    else:
+                        ctrl.archive_mgr.start_guided_archive(branches, ar, ctrl.settings, ctrl.register_archived_build)
+                    return self._send_json({"ok": True})
+
+                if path == "/api/builds/archive/cancel":
+                    ctrl.archive_mgr.cancel()
+                    return self._send_json({"ok": True})
+
+                if path == "/api/builds/archive/skip":
+                    ctrl.archive_mgr.skip_current()
+                    return self._send_json({"ok": True})
+
+                if path == "/api/builds/open-folder":
+                    p = (body.get("path") or "").strip()
+                    if p and os.path.isdir(p):
+                        subprocess.Popen(["explorer", os.path.normpath(p)])
+                        return self._send_json({"ok": True})
+                    return self._send_json({"ok": False, "error": "Folder does not exist yet."}, 404)
+
+                if path == "/api/steam/open-cs2":
+                    os.startfile("steam://nav/games/details/730")
+                    return self._send_json({"ok": True})
+
+                if path == "/api/render/plan":
+                    items = body.get("items") or []
+                    if not items:
+                        return self._send_json({"ok": False, "error": "Select at least one multikill."}, 400)
+                    plan = build_render_plan(items, ctrl.settings)
+                    return self._send_json({
+                        "ok": True,
+                        "needs_switch": plan["needs_switch"],
+                        "initial_beta": plan["initial_beta"],
+                        "initial_display": plan["initial_display"],
+                        "will_need_restore": plan["will_need_restore"],
+                        "groups": plan["groups"],
+                    })
+
+                if path == "/api/render/start":
+                    items = body.get("items") or []
+                    if not items:
+                        return self._send_json({"ok": False, "error": "Select at least one multikill to render."}, 400)
+                    allow_close = bool(body.get("allow_close_cs2", False))
+                    ctrl.render_mgr.start_batch(items, ctrl.settings, allow_close_cs2=allow_close)
+                    return self._send_json({"ok": True})
+
+                if path == "/api/render/skip-build":
+                    ctrl.render_mgr.skip_current_build()
+                    return self._send_json({"ok": True})
+
+                if path == "/api/render/cancel":
+                    ctrl.render_mgr.cancel()
+                    return self._send_json({"ok": True})
+
+                if path == "/api/clips/discord":
+                    name = body.get("name", "")
+                    mb = float(body.get("mb", 10))
+                    ctrl.start_discord_copy(name, mb)
+                    return self._send_json({"ok": True, "started": True})
+
+                if path == "/api/clips/copy":
+                    fp = _safe_clip_path(ctrl.get_output_dir(), body.get("name", ""))
+                    if not os.path.isfile(fp):
+                        return self._send_json({"ok": False, "error": "Clip file not found."}, 404)
+                    copy_file_to_clipboard(fp)
+                    return self._send_json({"ok": True, "name": os.path.basename(fp)})
+
+                if path == "/api/clips/delete":
+                    fp = _safe_clip_path(ctrl.get_output_dir(), body.get("name", ""))
+                    if not os.path.isfile(fp):
+                        return self._send_json({"ok": False, "error": "Clip file not found."}, 404)
+                    os.remove(fp)
+                    return self._send_json({"ok": True, "deleted": os.path.basename(fp)})
+
+                if path == "/api/clips/open-folder":
+                    name = (body.get("name") or "").strip()
+                    out_dir = ctrl.get_output_dir()
+                    os.makedirs(out_dir, exist_ok=True)
+                    if name:
+                        fp = _safe_clip_path(out_dir, name)
+                        if os.path.isfile(fp):
+                            subprocess.Popen(["explorer", f"/select,{fp}"])
+                            return self._send_json({"ok": True})
+                    subprocess.Popen(["explorer", os.path.normpath(out_dir)])
+                    return self._send_json({"ok": True})
+
+                if path == "/api/shutdown":
+                    ctrl.shutdown_requested.set()
+                    return self._send_json({"ok": True})
+
+                self.send_error(404)
+            except FileNotFoundError as e:
+                self._send_json({"ok": False, "error": str(e)}, 404)
+            except Exception as e:
+                err_msg = str(e)
+                code = 409 if err_msg == "CS2_RUNNING" else 400
+                self._send_json({"ok": False, "error": err_msg}, code)
+
+    return Handler
+
+
+def start_server(port: int = 0) -> tuple[ThreadingHTTPServer, AppController, int]:
+    ctrl = AppController()
+    httpd = ThreadingHTTPServer(("127.0.0.1", port), make_handler(ctrl))
+    actual_port = httpd.server_address[1]
+    return httpd, ctrl, actual_port

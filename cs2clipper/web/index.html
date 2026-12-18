@@ -1,0 +1,574 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CS2 Clipper</title>
+  <link rel="icon" href="/favicon.ico" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="app-title">CS2 Clipper</span>
+        <nav class="tabs">
+          <button class="tab active" data-tab="highlights">Demos (<span id="tab-hl-count">0</span>)</button>
+          <button class="tab" data-tab="clips">Exports (<span id="tab-clips-count">0</span>)</button>
+          <button class="tab" data-tab="settings">Settings</button>
+        </nav>
+      </div>
+      <div class="topbar-right">
+        <span class="meta-text" id="env-summary">Checking environment...</span>
+        <span class="sep">|</span>
+        <span class="meta-text" id="gpu-badge">Encoder: ...</span>
+        <button class="btn btn-sm" id="btn-open-setup">Setup: <span id="deps-label">...</span></button>
+      </div>
+    </header>
+
+    <div id="warnings-bar" class="warnings-bar hidden"></div>
+
+    <main class="main">
+      <!-- DEMOS / HIGHLIGHTS VIEW -->
+      <section id="view-highlights" class="view active">
+        <div class="bar">
+          <div class="bar-group">
+            <button class="btn btn-primary" id="btn-scan">Scan Demos</button>
+            <button class="btn" id="btn-add-demo">+ .dem</button>
+            <select id="sel-scan-limit" class="select" title="Recent demos to scan">
+              <option value="10">10 demos</option>
+              <option value="20" selected>20 demos</option>
+              <option value="35">35 demos</option>
+              <option value="60">60 demos</option>
+              <option value="0">All demos</option>
+            </select>
+          </div>
+
+          <div class="bar-group">
+            <div class="field-inline">Player
+              <div class="player-picker" id="player-picker">
+                <button type="button" id="btn-player-picker" class="select select-player player-trigger" title="Filter and pick any player across scanned demos">
+                  <span id="player-picker-label">Auto (You)</span>
+                  <span class="caret">&#9662;</span>
+                </button>
+                <div id="player-popover" class="player-popover hidden">
+                  <input id="inp-player-filter" class="input player-filter-input" type="text" placeholder="Filter players / aliases..." autocomplete="off" />
+                  <div id="player-options" class="player-options"></div>
+                </div>
+              </div>
+            </div>
+            <label class="field-inline">Min
+              <select id="sel-min-kills" class="select">
+                <option value="3" selected>3K+</option>
+                <option value="4">4K+</option>
+                <option value="5">5K</option>
+                <option value="2">2K+</option>
+                <option value="1">1K+</option>
+              </select>
+            </label>
+            <label class="field-inline">Filter
+              <select id="sel-filter" class="select">
+                <option value="all">All</option>
+                <option value="ace">Aces</option>
+                <option value="4k">4K+</option>
+                <option value="clutch">Clutches</option>
+                <option value="special">Smoke / Wall / Blind</option>
+              </select>
+            </label>
+            <label class="field-inline">Sort
+              <select id="sel-sort" class="select">
+                <option value="score">Score</option>
+                <option value="recent">Recent</option>
+                <option value="kills">Kills</option>
+                <option value="fastest">Fastest</option>
+              </select>
+            </label>
+            <input id="inp-search" class="input input-search" type="text" placeholder="Search..." />
+            <span id="scan-err-note" class="meta-text scan-err-note hidden"></span>
+          </div>
+
+          <div class="bar-group">
+            <button class="btn btn-sm" id="btn-select-top5">Top 5</button>
+            <button class="btn btn-sm" id="btn-select-top5-vars">Top 5 + Variants</button>
+            <button class="btn btn-sm" id="btn-clear-sel">Clear</button>
+          </div>
+        </div>
+
+        <div id="scan-progress" class="progress-row hidden">
+          <div class="progress-track"><div class="progress-fill" id="scan-bar"></div></div>
+          <span class="meta-text" id="scan-msg">Scanning...</span>
+        </div>
+
+        <div id="highlights-empty" class="empty-box hidden">
+          <div id="empty-text">No demos scanned yet.</div>
+          <div class="bar-group" id="empty-actions">
+            <button class="btn btn-primary" id="btn-scan-empty">Scan Demos</button>
+          </div>
+        </div>
+
+        <div id="highlights-table-wrap" class="table-wrap hidden">
+          <table class="hl-table">
+            <thead>
+              <tr>
+                <th class="col-chk"><input type="checkbox" id="chk-all" title="Select all visible" /></th>
+                <th class="col-match">Match</th>
+                <th class="col-kills">Kills</th>
+                <th class="col-player">Player</th>
+                <th class="col-info">Weapons / Tags</th>
+                <th class="col-span">Clip</th>
+                <th class="col-vars">Variants</th>
+                <th class="col-act"></th>
+              </tr>
+            </thead>
+            <tbody id="highlights-list"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- EXPORTS VIEW -->
+      <section id="view-clips" class="view">
+        <div class="bar">
+          <span class="meta-text mono" id="clips-folder-path"></span>
+          <div class="bar-group">
+            <button class="btn btn-sm" id="btn-refresh-clips">Refresh</button>
+            <button class="btn btn-sm" id="btn-open-output-folder">Open Folder</button>
+          </div>
+        </div>
+
+        <div class="clips-split">
+          <div class="clips-list" id="clips-list"></div>
+          <div class="clips-preview">
+            <div id="player-placeholder" class="empty-box">Select a clip on the left to preview.</div>
+            <div id="player-wrap" class="hidden">
+              <video id="clip-video" controls playsinline></video>
+              <div class="player-bar">
+                <div>
+                  <div class="mono" id="player-title"></div>
+                  <div class="meta-text" id="player-info"></div>
+                </div>
+                <div class="bar-group">
+                  <button class="btn btn-sm btn-primary" id="btn-discord-10">Discord 10 MB</button>
+                  <button class="btn btn-sm" id="btn-discord-25">25 MB</button>
+                  <button class="btn btn-sm" id="btn-copy-clip" title="Copy MP4 file to Windows clipboard (Ctrl+V directly into Discord or Explorer)">Copy File</button>
+                  <button class="btn btn-sm" id="btn-reveal-clip">Explorer</button>
+                  <button class="btn btn-sm btn-danger" id="btn-delete-clip" title="Delete clip from disk">Delete</button>
+                </div>
+              </div>
+              <div id="discord-status" class="meta-text hidden"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SETTINGS VIEW -->
+      <section id="view-settings" class="view">
+        <div class="bar">
+          <span class="meta-text">Default preset: live-accurate maxed fast (120→600→60 FPS, 2x MSAA, GPU encode). Original CS2 configs are backed up and restored.</span>
+          <div class="bar-group">
+            <button class="btn btn-sm" id="btn-reset-settings">Reset Defaults</button>
+            <button class="btn btn-sm btn-primary" id="btn-save-settings">Save</button>
+          </div>
+        </div>
+
+        <div class="settings-grid">
+          <fieldset class="box">
+            <legend>Video &amp; Performance</legend>
+            <div class="form-row">
+              <label>Graphics</label>
+              <select id="cfg-graphics_preset" class="select">
+                <option value="max-fast">Maxed Fast (2x MSAA, High Particles) [Default]</option>
+                <option value="max-ultra">Maxed Ultra (4x MSAA, Very High Particles)</option>
+                <option value="user">Keep My CS2 Settings (Low VRAM / Laptop)</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>Capture FPS</label>
+              <select id="cfg-fps" class="select">
+                <option value="120">120 FPS [Default]</option>
+                <option value="60">60 FPS (Faster)</option>
+                <option value="30">30 FPS (Fastest / Lightweight)</option>
+                <option value="240">240 FPS</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>Output FPS</label>
+              <select id="cfg-blur_output_fps" class="select">
+                <option value="60">60 FPS [Default]</option>
+                <option value="30">30 FPS (Stable Playback / Smaller Files)</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>Capture Res</label>
+              <select id="cfg-render_res" class="select">
+                <option value="auto">Auto (From CS2 Video Config) [Default]</option>
+                <option value="1280x1024">1280x1024 (5:4)</option>
+                <option value="1280x960">1280x960 (4:3)</option>
+                <option value="1440x1080">1440x1080 (4:3)</option>
+                <option value="1920x1080">1920x1080 (16:9)</option>
+                <option value="2560x1440">2560x1440 (16:9)</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>Output Res</label>
+              <select id="cfg-stretch" class="select">
+                <option value="1920x1080">1920x1080 (Stretch/Fit) [Default]</option>
+                <option value="2560x1440">2560x1440</option>
+                <option value="none">Native (No Stretch)</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>Quality CRF/QP (<span id="val-quality">16</span>)</label>
+              <input id="cfg-quality" type="range" min="12" max="24" step="1" value="16" />
+            </div>
+            <div class="form-row">
+              <label>Auto Discord Copy</label>
+              <select id="cfg-discord_mb" class="select">
+                <option value="0">Off</option>
+                <option value="10">Under 10 MB</option>
+                <option value="25">Under 25 MB</option>
+              </select>
+            </div>
+            <label class="chk-row"><input type="checkbox" id="cfg-gpu_encode" /> Hardware GPU encoding (NVENC / AMF / QSV)</label>
+            <label class="chk-row"><input type="checkbox" id="cfg-background_cs2" /> Keep CS2 behind open windows while recording</label>
+          </fieldset>
+
+          <fieldset class="box">
+            <legend>Motion Blur (blur-cli) &amp; Trim</legend>
+            <label class="chk-row"><input type="checkbox" id="cfg-blur" /> Enable motion blur</label>
+            <div class="form-row">
+              <label>Blur amount (<span id="val-blur_amount">0.49</span>)</label>
+              <input id="cfg-blur_amount" type="range" min="0" max="1.2" step="0.01" value="0.49" />
+            </div>
+            <div class="form-row">
+              <label>SVP Interp FPS</label>
+              <select id="cfg-blur_interp_fps" class="select">
+                <option value="600">600 FPS [Default]</option>
+                <option value="1200">1200 FPS</option>
+                <option value="480">480 FPS</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>SVP Block Size</label>
+              <select id="cfg-blur_block_size" class="select">
+                <option value="16">16 [Default]</option>
+                <option value="8">8</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>Weighting</label>
+              <select id="cfg-blur_weighting" class="select">
+                <option value="equal">Equal [Default]</option>
+                <option value="gaussian">Gaussian</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>Lead / Tail (sec)</label>
+              <div class="split-2">
+                <input id="cfg-lead_sec" class="input" type="number" min="1" max="15" step="0.5" />
+                <input id="cfg-tail_sec" class="input" type="number" min="1" max="12" step="0.5" />
+              </div>
+            </div>
+          </fieldset>
+
+          <fieldset class="box">
+            <legend>HUD &amp; Radar</legend>
+            <div class="form-row">
+              <label>Radar</label>
+              <select id="cfg-radar" class="select">
+                <option value="live">Live round rotating [Default]</option>
+                <option value="off">Off</option>
+                <option value="spectator">Spectator square (all players)</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>HUD</label>
+              <select id="cfg-hud" class="select">
+                <option value="alive-count">Alive count only [Default]</option>
+                <option value="full">Full spectator HUD</option>
+                <option value="killfeed-only">Killfeed only</option>
+                <option value="none">None</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>Teammate Overhead</label>
+              <select id="cfg-overhead_mode" class="select">
+                <option value="2">Pips + Names [Default]</option>
+                <option value="1">Pips only</option>
+                <option value="3">Pips + Names + Equip</option>
+                <option value="0">Off</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>Flash opacity (<span id="val-flash_opacity">1.00</span>)</label>
+              <input id="cfg-flash_opacity" type="range" min="0" max="1" step="0.05" value="1" />
+            </div>
+            <div class="chk-grid">
+              <label class="chk-row"><input type="checkbox" id="cfg-trueview" /> TrueView</label>
+              <label class="chk-row"><input type="checkbox" id="cfg-show_trueview_badge" /> TrueView badge</label>
+              <label class="chk-row"><input type="checkbox" id="cfg-xray" /> X-Ray</label>
+              <label class="chk-row"><input type="checkbox" id="cfg-win_panel" /> Win/MVP banner</label>
+              <label class="chk-row"><input type="checkbox" id="cfg-real_names" /> Real names</label>
+              <label class="chk-row"><input type="checkbox" id="cfg-real_avatars" /> Real avatars</label>
+              <label class="chk-row"><input type="checkbox" id="cfg-match_crosshair" /> Demo crosshair</label>
+              <label class="chk-row"><input type="checkbox" id="cfg-show_loadout" /> Show loadout</label>
+              <label class="chk-row"><input type="checkbox" id="cfg-show_chat" /> Text chat</label>
+              <label class="chk-row"><input type="checkbox" id="cfg-mute_music" /> Mute music</label>
+            </div>
+          </fieldset>
+
+          <fieldset class="box">
+            <legend>Paths</legend>
+            <div class="form-row">
+              <label>Output Folder</label>
+              <div class="path-row">
+                <input id="cfg-output_dir" class="input" type="text" readonly />
+                <button class="btn btn-sm" id="btn-browse-out">Browse</button>
+              </div>
+            </div>
+            <div class="form-row">
+              <label>CS2 Folder Override (optional)</label>
+              <div class="path-row">
+                <input id="cfg-csgo_dir_override" class="input" type="text" placeholder="Auto-detected from Steam" />
+                <button class="btn btn-sm" id="btn-browse-csgo">Browse</button>
+              </div>
+            </div>
+            <div class="form-row form-col">
+              <div class="bar-group" style="justify-content:space-between;width:100%;">
+                <label>Extra Archived CS2 Builds (optional — skips Steam beta switching)</label>
+                <div class="bar-group">
+                  <button class="btn btn-sm btn-primary" id="btn-open-builds-mgr">Install / Archive Builds</button>
+                  <button class="btn btn-sm" id="btn-add-extra-build">+ Add Folder</button>
+                </div>
+              </div>
+              <div id="extra-builds-list" class="extra-builds-list"></div>
+            </div>
+          </fieldset>
+        </div>
+      </section>
+    </main>
+
+    <!-- Flat Bottom Render Strip -->
+    <footer id="render-bar" class="render-bar hidden">
+      <div id="render-bar-idle" class="render-idle">
+        <span id="sel-summary-title"></span>
+        <span class="meta-text" id="sel-summary-sub"></span>
+        <button class="btn btn-primary" id="btn-render-start">Render Selected</button>
+      </div>
+
+      <div id="render-bar-active" class="render-active hidden">
+        <div id="render-build-wait" class="build-wait-box hidden">
+          <div class="build-wait-info">
+            <strong id="bw-title">Action required: Switch Steam Beta</strong>
+            <div class="meta-text" id="bw-steps"></div>
+            <div class="meta-text mono" id="bw-steam-status"></div>
+          </div>
+          <div class="bar-group">
+            <button class="btn btn-sm btn-primary" id="btn-bw-open-steam">Open CS2 in Steam</button>
+            <button class="btn btn-sm" id="btn-bw-skip">Skip Build</button>
+          </div>
+        </div>
+        <div class="render-top">
+          <div class="render-title-wrap">
+            <strong id="render-cur-label">Rendering...</strong>
+            <span class="meta-text" id="render-status-line"></span>
+          </div>
+          <div class="bar-group">
+            <button class="btn btn-sm" id="btn-toggle-logs">Log</button>
+            <button class="btn btn-sm btn-danger" id="btn-render-cancel">Cancel</button>
+          </div>
+        </div>
+        <div class="progress-track"><div class="progress-fill" id="render-progress-bar"></div></div>
+        <div class="job-list" id="render-job-pills"></div>
+        <pre id="render-logs" class="render-logs hidden"></pre>
+      </div>
+    </footer>
+  </div>
+
+  <!-- SETUP MODAL -->
+  <div id="modal-setup" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-box">
+      <div class="modal-head">
+        <strong>Setup &amp; Dependencies</strong>
+        <button class="btn btn-sm" id="btn-close-setup">Close</button>
+      </div>
+      <div class="meta-text mb8">Downloads official GitHub releases over HTTPS with SHA-256 verification into <code>%LOCALAPPDATA%\CS2Clipper\deps</code>. Installing <strong>blur + FFmpeg</strong> also installs VC++ Redistributable (requires a Windows UAC admin prompt); <strong>FFmpeg only</strong> needs no admin rights.</div>
+
+      <table class="dep-table">
+        <thead>
+          <tr><th>Component</th><th>Status / Location</th><th>Action</th></tr>
+        </thead>
+        <tbody id="dep-list"></tbody>
+      </table>
+
+      <div id="dep-install-box" class="progress-row hidden">
+        <div class="progress-track"><div class="progress-fill" id="dep-bar"></div></div>
+        <span class="meta-text" id="dep-progress-msg">Starting...</span>
+      </div>
+
+      <div class="modal-foot">
+        <button class="btn btn-sm" id="btn-recheck-deps">Re-check</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- BUILD SWITCH WARNING MODAL -->
+  <div id="modal-build-warn" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-box">
+      <div class="modal-head"><strong>Steam Build Switch Required</strong></div>
+      <p class="meta-text">One or more selected clips come from a different CS2 build than your currently installed client. CS2 Clipper will group clips by build and pause so you can switch Steam Beta branches safely:</p>
+      <div id="build-warn-plan" class="build-plan-list"></div>
+      <div class="warn-note">
+        <strong>Before continuing:</strong>
+        <ul>
+          <li>Switching CS2 Steam Beta branches downloads a delta update (typically 1–5 GB) through Steam.</li>
+          <li>You cannot queue live CS2 matchmaking until you switch Betas back to <code>None</code>.</li>
+          <li>CS2 Clipper never edits Steam files or asks for your Steam login — it watches Steam automatically and resumes rendering as soon as each update finishes.</li>
+        </ul>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-sm" id="btn-bw-modal-archive" style="margin-right:auto;">Install / Archive Old Builds...</button>
+        <button class="btn btn-sm" id="btn-bw-modal-cancel">Cancel</button>
+        <button class="btn btn-sm btn-primary" id="btn-bw-modal-confirm">Continue with Guided Switch</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MULTI-BUILD ARCHIVER / INSTALLER MODAL -->
+  <div id="modal-builds" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-box modal-wide">
+      <div class="modal-head">
+        <strong>Install / Archive Old CS2 Builds</strong>
+        <button class="btn btn-sm" id="btn-close-builds">Close</button>
+      </div>
+      <div class="meta-text mb8">
+        Keep multiple CS2 checkpoint builds side-by-side so older demos render immediately without switching Steam Betas. On NTFS drives, identical VPK files (&ge;1 MB) across archived builds are SHA-256 verified and hardlinked automatically (cutting extra builds from ~66 GB down to ~4–12 GB each; never hardlinked to your live Steam CS2 folder).
+      </div>
+
+      <!-- Setup view (hidden while an archive job is actively running) -->
+      <div id="ba-config-view">
+        <div class="form-row">
+          <label>Archive Folder</label>
+          <div class="path-row" style="width:78%;">
+            <input id="ba-root-input" class="input mono" type="text" placeholder="D:\CS2_Builds" />
+            <button class="btn btn-sm" id="btn-ba-browse">Browse</button>
+            <button class="btn btn-sm" id="btn-ba-scan-root" title="Register any valid CS2 build folders already inside this directory">Scan Existing</button>
+          </div>
+        </div>
+        <div id="ba-disk-info" class="meta-text mono mb8">Checking drive...</div>
+
+        <div class="ba-modes mb8">
+          <label class="ba-mode-card">
+            <input type="radio" name="ba-mode" value="guided" checked />
+            <div>
+              <strong>Guided Steam Snapshot (No Steam Login)</strong>
+              <div class="meta-text">Prompts you to select each Beta in Steam (~1–5 GB delta download), then auto-snapshots with inline NTFS hardlink dedup. Lowest peak disk usage; zero third-party login.</div>
+            </div>
+          </label>
+          <label class="ba-mode-card">
+            <input type="radio" name="ba-mode" value="depotdownloader" />
+            <div>
+              <strong>Hands-Off Batch Download (SteamRE/DepotDownloader + 1x QR Scan)</strong>
+              <div class="meta-text">Downloads all selected builds unattended without touching your live Steam CS2 install. Scans a Steam Mobile App QR code once via official open-source <code>SteamRE/DepotDownloader</code> (~32 MB), then deduplicates via NTFS hardlinks.</div>
+              <label class="chk-row" id="ba-seed-wrap" style="margin-top:4px;">
+                <input type="checkbox" id="ba-seed-local" checked />
+                Pre-seed each branch from local CS2 copy (cuts download from ~66 GB to ~3–8 GB/branch; needs ~66 GB temp buffer before dedup reclaims it)
+              </label>
+            </div>
+          </label>
+        </div>
+
+        <div class="bar" style="padding:6px 8px;">
+          <div class="bar-group">
+            <button class="btn btn-sm" id="btn-ba-sel-major">Select Major Checkpoints</button>
+            <button class="btn btn-sm" id="btn-ba-sel-missing">Select All Missing</button>
+            <button class="btn btn-sm" id="btn-ba-sel-none">Clear</button>
+          </div>
+          <button class="btn btn-sm" id="btn-ba-archive-cur" title="Snapshot whatever CS2 version is currently installed in Steam right now">Archive Current Build Now</button>
+        </div>
+
+        <table class="dep-table">
+          <thead>
+            <tr>
+              <th style="width:28px;"></th>
+              <th>Branch</th>
+              <th>Era / Protocol</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="ba-branch-list"></tbody>
+        </table>
+
+        <div id="ba-estimate-box" class="warn-note"></div>
+
+        <div class="modal-foot">
+          <button class="btn btn-sm" id="btn-ba-cancel-modal">Close</button>
+          <button class="btn btn-sm btn-primary" id="btn-ba-start">Start Archiving Selected</button>
+        </div>
+      </div>
+
+      <!-- Active progress view -->
+      <div id="ba-active-view" class="hidden">
+        <div id="ba-steam-wait" class="build-wait-box hidden mb8">
+          <div class="build-wait-info">
+            <strong id="ba-sw-title">Switch Steam Beta</strong>
+            <div class="meta-text" id="ba-sw-steps"></div>
+            <div class="meta-text mono" id="ba-sw-status"></div>
+          </div>
+          <div class="bar-group">
+            <button class="btn btn-sm btn-primary" id="btn-ba-open-steam">Open CS2 in Steam</button>
+            <button class="btn btn-sm" id="btn-ba-skip">Skip Branch</button>
+          </div>
+        </div>
+
+        <div id="ba-qr-box" class="ba-qr-box hidden mb8">
+          <canvas id="ba-qr-canvas" width="220" height="220"></canvas>
+          <div class="ba-qr-text">
+            <strong>Steam Mobile App Sign-In (Once Per Batch)</strong>
+            <div class="meta-text" id="ba-qr-msg">Open the Steam Mobile App on your phone, tap the QR scanner icon, and approve sign-in.</div>
+            <div class="meta-text">Provided directly by official <code>SteamRE/DepotDownloader</code>. CS2 Clipper never sees your password or session token.</div>
+          </div>
+        </div>
+
+        <div class="render-top mb8">
+          <div class="render-title-wrap">
+            <strong id="ba-cur-title">Working...</strong>
+            <span class="meta-text" id="ba-cur-stats"></span>
+          </div>
+          <div class="bar-group">
+            <button class="btn btn-sm" id="btn-ba-toggle-logs">Log</button>
+            <button class="btn btn-sm btn-danger" id="btn-ba-abort">Cancel</button>
+          </div>
+        </div>
+        <div class="progress-track mb8"><div class="progress-fill" id="ba-progress-bar"></div></div>
+        <div class="meta-text mono mb8" id="ba-status-line"></div>
+        <div class="job-list mb8" id="ba-item-pills"></div>
+        <pre id="ba-logs" class="render-logs"></pre>
+
+        <div class="modal-foot hidden" id="ba-done-foot">
+          <button class="btn btn-sm btn-primary" id="btn-ba-back">Back to Build List</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- CS2 RUNNING MODAL -->
+  <div id="modal-cs2" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-box modal-sm">
+      <div class="modal-head"><strong>CS2 is running</strong></div>
+      <p class="meta-text">CS2 only allows one instance at a time. Close the running CS2 process to start rendering? Your configs will be restored automatically.</p>
+      <div class="modal-foot">
+        <button class="btn btn-sm" id="btn-cs2-cancel">Cancel</button>
+        <button class="btn btn-sm btn-primary" id="btn-cs2-close-and-go">Close CS2 &amp; Render</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

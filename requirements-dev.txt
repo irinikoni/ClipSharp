@@ -1,0 +1,4 @@
+# Runtime requires ZERO third-party pip packages (100% Python 3.11+ standard library).
+# These packages are only needed to build the standalone Windows .exe:
+pyinstaller>=6.10
+pefile>=2023.2.7

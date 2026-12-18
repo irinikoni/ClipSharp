@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cs2-clipper"
+version = "1.1.0"
+description = "Lightweight Windows desktop app for scanning CS2 demos and rendering smooth POV highlight clips."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.11"
+# Zero runtime pip dependencies — runs strictly on the Python standard library + Windows APIs.
+dependencies = []
+
+[project.optional-dependencies]
+build = [
+    "pyinstaller>=6.10",
+    "pefile>=2023.2.7",
+]
+
+[project.scripts]
+cs2-clipper = "main:main"

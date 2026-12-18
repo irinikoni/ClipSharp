@@ -1,0 +1,32 @@
+name: Bug report
+description: Report a parsing, recording, or UI issue in CS2 Clipper
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: CS2 Clipper version
+      placeholder: "e.g. 1.1.0"
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: System & GPU
+      description: Windows version, GPU model, and whether blur-cli or FFmpeg-only is installed.
+      placeholder: "e.g. Windows 11, RX 6600, blur + FFmpeg installed"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the issue clearly and include steps to reproduce.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Render / Archiver log output (if applicable)
+      description: Click "Log" in the bottom bar and paste relevant lines here.
+      render: text
