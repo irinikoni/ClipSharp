@@ -34,6 +34,7 @@
         <div class="bar">
           <div class="bar-group">
             <button class="btn btn-primary" id="btn-scan">Scan Demos</button>
+            <button class="btn" id="btn-sync-demos" title="Sign in with Steam QR, inspect your recent match stats, and download only the demos you want">Sync Steam</button>
             <button class="btn" id="btn-add-demo">+ .dem</button>
             <select id="sel-scan-limit" class="select" title="Recent demos to scan">
               <option value="10">10 demos</option>
@@ -567,6 +568,113 @@
 
         <div class="modal-foot hidden" id="ba-done-foot">
           <button class="btn btn-sm btn-primary" id="btn-ba-back">Back to Build List</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- STEAM SYNC / SELECTIVE DEMO DOWNLOADER MODAL -->
+  <div id="modal-sync" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-box modal-xl">
+      <div class="modal-head">
+        <strong>Sync Recent CS2 Demos from Steam</strong>
+        <button class="btn btn-sm" id="btn-close-sync">Close</button>
+      </div>
+
+      <!-- Not signed in view -->
+      <div id="sync-login-view">
+        <div class="meta-text mb8">
+          Inspect your recent Premier, Competitive, and Wingman match scoreboards directly from Steam and download only the demos worth clipping.
+        </div>
+        <div class="warn-note mb8">
+          <strong>Privacy &amp; Safety:</strong>
+          <ul>
+            <li>Uses official Steam Mobile App QR sign-in — <strong>no password</strong> and <strong>no Steam API key</strong> required.</li>
+            <li>The QR code is generated 100% locally offline (never sent to any third-party site).</li>
+            <li>Read-only web fetch from <code>steamcommunity.com</code> — never launches CS2 or interferes with live matchmaking.</li>
+            <li>Saved session token is encrypted on disk with Windows DPAPI (locked to your Windows account) and can be cleared anytime via <strong>Sign Out</strong>.</li>
+          </ul>
+        </div>
+        <div class="bar-group mb8">
+          <button class="btn btn-primary" id="btn-sync-qr-start">Sign In with Steam QR</button>
+          <button class="btn hidden" id="btn-sync-qr-cancel">Cancel QR</button>
+        </div>
+        <div id="sync-qr-box" class="ba-qr-box hidden mb8">
+          <canvas id="sync-qr-canvas" width="220" height="220"></canvas>
+          <div class="ba-qr-text">
+            <strong>Scan with Steam Mobile App</strong>
+            <div class="meta-text" id="sync-qr-msg">Requesting Steam QR code...</div>
+            <div class="meta-text">Rendered offline locally. Connects only to <code>api.steampowered.com</code> and <code>steamcommunity.com</code>.</div>
+          </div>
+        </div>
+        <div id="sync-login-err" class="meta-text st-err hidden"></div>
+      </div>
+
+      <!-- Signed in selective match picker view -->
+      <div id="sync-matches-view" class="hidden">
+        <div class="bar" style="padding:6px 8px;">
+          <div class="bar-group">
+            <span class="meta-text">Steam: <strong id="sync-account-name" style="color:var(--text);"></strong></span>
+            <span class="sep">|</span>
+            <label class="field-inline"><input type="checkbox" id="chk-sync-tab-premier" checked /> Premier</label>
+            <label class="field-inline"><input type="checkbox" id="chk-sync-tab-competitive" checked /> Competitive</label>
+            <label class="field-inline"><input type="checkbox" id="chk-sync-tab-wingman" checked /> Wingman</label>
+            <select id="sel-sync-pages" class="select" title="Pages to fetch per mode">
+              <option value="1">Latest (~8/mode)</option>
+              <option value="2" selected>Recent (~16/mode)</option>
+              <option value="3">Deep (~24/mode)</option>
+            </select>
+          </div>
+          <div class="bar-group">
+            <button class="btn btn-sm btn-primary" id="btn-sync-refresh">Refresh Matches</button>
+            <button class="btn btn-sm" id="btn-sync-signout">Sign Out</button>
+          </div>
+        </div>
+
+        <div class="bar" style="padding:6px 8px;">
+          <div class="bar-group">
+            <button class="btn btn-sm" id="btn-sync-sel-good" title="Select new downloadable games where you had 16+ kills, 1.3+ KD, or 3+ MVPs (8+ kills in Wingman)">Select Good Games</button>
+            <button class="btn btn-sm" id="btn-sync-sel-wins" title="Select new downloadable wins">Select Wins</button>
+            <button class="btn btn-sm" id="btn-sync-sel-new" title="Select all new downloadable matches">Select All New</button>
+            <button class="btn btn-sm" id="btn-sync-sel-clear">Clear</button>
+            <label class="field-inline"><input type="checkbox" id="chk-sync-only-good" /> Good only</label>
+            <label class="field-inline"><input type="checkbox" id="chk-sync-hide-dl" /> Hide downloaded</label>
+          </div>
+          <input id="inp-sync-search" class="input input-search" type="text" placeholder="Filter map / player..." />
+        </div>
+
+        <div id="sync-fetch-status" class="meta-text mb8"></div>
+
+        <div class="sync-table-wrap mb8">
+          <table class="dep-table sync-table">
+            <thead>
+              <tr>
+                <th style="width:28px;"></th>
+                <th style="width:104px;">Date</th>
+                <th style="width:136px;">Map / Mode</th>
+                <th style="width:82px;">Score</th>
+                <th style="width:200px;">Your Stats (K-A-D)</th>
+                <th>Players</th>
+                <th style="width:88px;">Status</th>
+              </tr>
+            </thead>
+            <tbody id="sync-match-list"></tbody>
+          </table>
+        </div>
+
+        <div id="sync-dl-box" class="progress-row hidden">
+          <div class="progress-track"><div class="progress-fill" id="sync-dl-bar"></div></div>
+          <span class="meta-text mono" id="sync-dl-status">Downloading...</span>
+          <button class="btn btn-sm btn-danger hidden" id="btn-sync-dl-cancel">Cancel</button>
+        </div>
+
+        <div class="modal-foot" style="justify-content:space-between;align-items:center;">
+          <span class="meta-text" id="sync-sel-note">Select matches to download into replays/.</span>
+          <div class="bar-group">
+            <button class="btn btn-sm" id="btn-sync-close-foot">Close</button>
+            <button class="btn btn-sm btn-primary" id="btn-sync-download" disabled>Download Selected (0)</button>
+          </div>
         </div>
       </div>
     </div>

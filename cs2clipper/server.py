@@ -65,6 +65,7 @@ from .recorder import (
     generate_clip_thumbnail,
     lossless_trim_clip,
 )
+from .steam_sync import SteamSyncManager, collect_existing_demo_names
 from .win_native import (
     copy_file_to_clipboard,
     extract_demo_if_compressed,
@@ -196,6 +197,7 @@ class AppController:
         }
         self.render_mgr = RenderManager()
         self.archive_mgr = BuildArchiveManager()
+        self.steam_sync = SteamSyncManager()
         self.gpu_names = detect_gpu_names()
         self.gpu_enc_cache = None
         self.started_at = time.time()
@@ -607,6 +609,39 @@ class AppController:
             archive_root=root,
         )
 
+    def _existing_demo_names(self) -> set[str]:
+        csgo_dir = find_csgo_dir(find_steam_path(), self.settings.get("csgo_dir_override", ""))
+        return collect_existing_demo_names(csgo_dir, self.extra_demos)
+
+    def get_sync_status(self) -> dict:
+        return self.steam_sync.get_state(existing_demo_names=self._existing_demo_names())
+
+    def start_sync_fetch(self, tabs: list[str] | None = None, pages: int = 2) -> None:
+        self.steam_sync.start_fetch_matches(
+            tabs=tabs,
+            pages_per_tab=pages,
+            existing_demo_names_fn=self._existing_demo_names,
+        )
+
+    def start_sync_download(self, match_ids: list[str]) -> int:
+        csgo_dir = find_csgo_dir(find_steam_path(), self.settings.get("csgo_dir_override", ""))
+
+        def _on_complete(completed_paths: list[str], using_replays: bool):
+            if not using_replays and completed_paths:
+                with self.lock:
+                    existing_low = {p.lower() for p in self.extra_demos}
+                    changed = False
+                    for p in completed_paths:
+                        if p.lower() not in existing_low:
+                            self.extra_demos.append(p)
+                            existing_low.add(p.lower())
+                            changed = True
+                    if changed:
+                        self.settings = save_settings({"extra_demos": list(self.extra_demos)})
+            self.start_scan()
+
+        return self.steam_sync.start_download(match_ids, csgo_dir, on_complete=_on_complete)
+
 
 def _native_file_dialog(mode: str, initial_dir: str = "") -> str | list[str] | None:
     """Open native Windows file/folder chooser via pure ctypes (no tkinter)."""
@@ -808,6 +843,8 @@ def make_handler(ctrl: AppController):
                 self.send_header("Cache-Control", "public, max-age=86400")
                 self.end_headers()
                 self.wfile.write(data)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                pass
             except OSError:
                 self.send_error(404)
 
@@ -927,6 +964,8 @@ def make_handler(ctrl: AppController):
                 if path == "/api/clips/discord/status":
                     with ctrl.lock:
                         return self._send_json(dict(ctrl.discord_state))
+                if path == "/api/sync/status":
+                    return self._send_json(ctrl.get_sync_status())
                 self.send_error(404)
             except Exception as e:
                 self._send_json({"ok": False, "error": str(e)}, 500)
@@ -1097,6 +1136,33 @@ def make_handler(ctrl: AppController):
 
                 if path == "/api/steam/open-cs2":
                     os.startfile("steam://nav/games/details/730")
+                    return self._send_json({"ok": True})
+
+                if path == "/api/sync/qr/start":
+                    ctrl.steam_sync.start_qr_login(on_signed_in=lambda: ctrl.start_sync_fetch())
+                    return self._send_json({"ok": True})
+
+                if path == "/api/sync/qr/cancel":
+                    ctrl.steam_sync.cancel_qr_login()
+                    return self._send_json({"ok": True})
+
+                if path == "/api/sync/signout":
+                    ctrl.steam_sync.sign_out()
+                    return self._send_json({"ok": True})
+
+                if path == "/api/sync/fetch":
+                    ctrl.start_sync_fetch(
+                        tabs=body.get("tabs"),
+                        pages=int(body.get("pages", 2)),
+                    )
+                    return self._send_json({"ok": True})
+
+                if path == "/api/sync/download":
+                    cnt = ctrl.start_sync_download(body.get("match_ids") or [])
+                    return self._send_json({"ok": True, "count": cnt})
+
+                if path == "/api/sync/download/cancel":
+                    ctrl.steam_sync.cancel_download()
                     return self._send_json({"ok": True})
 
                 if path == "/api/render/plan":

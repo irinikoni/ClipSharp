@@ -32,6 +32,14 @@ const state = {
   buildsCatalog: null,
   baSelected: new Set(),
   baLastQrKey: "",
+  syncData: null,
+  syncSelected: new Set(),
+  syncPolling: null,
+  syncLastQrKey: "",
+  syncSearch: "",
+  syncOnlyGood: false,
+  syncHideDl: false,
+  wasSyncDownloading: false,
   wasRendering: false,
 };
 
@@ -463,7 +471,7 @@ function renderHighlights() {
     wrap.classList.add("hidden");
     empty.classList.remove("hidden");
     $("empty-text").textContent = "No demos scanned yet.";
-    $("empty-actions").innerHTML = `<button class="btn btn-primary" onclick="triggerScan()">Scan Demos</button>`;
+    $("empty-actions").innerHTML = `<button class="btn btn-primary" onclick="triggerScan()">Scan Demos</button><button class="btn" onclick="openSyncModal()">Sync Steam Demos</button>`;
     updateRenderBar();
     return;
   }
@@ -662,6 +670,294 @@ function updateRenderBar() {
   $("sel-summary-title").textContent = `${hlCount} selected (${clipCount} clip${clipCount === 1 ? "" : "s"})`;
   const mins = Math.max(1, Math.round(estSec / 60));
   $("sel-summary-sub").textContent = `~${mins} min -> ${state.status?.settings?.output_dir || ""}`;
+}
+
+/* ==================== STEAM SYNC / SELECTIVE DEMO DOWNLOADER ==================== */
+function getSyncSelectedTabs() {
+  const tabs = [];
+  if ($("chk-sync-tab-premier")?.checked) tabs.push("premier");
+  if ($("chk-sync-tab-competitive")?.checked) tabs.push("competitive");
+  if ($("chk-sync-tab-wingman")?.checked) tabs.push("wingman");
+  return tabs.length ? tabs : ["premier", "competitive"];
+}
+
+async function openSyncModal() {
+  $("modal-sync").classList.remove("hidden");
+  state.syncLastQrKey = "";
+  const st = await pollSyncOnce();
+  if (st && st.signed_in && (!st.matches || !st.matches.length) && !st.fetch?.running) {
+    await triggerSyncFetch();
+  }
+}
+window.openSyncModal = openSyncModal;
+
+function closeSyncModal() {
+  $("modal-sync").classList.add("hidden");
+  clearInterval(state.syncPolling);
+  state.syncPolling = null;
+}
+
+function ensureSyncPolling() {
+  if (!state.syncPolling) {
+    state.syncPolling = setInterval(pollSyncOnce, 700);
+  }
+}
+
+async function triggerSyncFetch() {
+  try {
+    const tabs = getSyncSelectedTabs();
+    const pages = parseInt($("sel-sync-pages").value || "2", 10);
+    await api("/api/sync/fetch", {
+      method: "POST",
+      body: JSON.stringify({ tabs, pages }),
+    });
+    ensureSyncPolling();
+    pollSyncOnce();
+  } catch (e) {
+    toast(e.message, 5000);
+  }
+}
+
+async function startSyncQr() {
+  try {
+    state.syncLastQrKey = "";
+    await api("/api/sync/qr/start", { method: "POST", body: "{}" });
+    ensureSyncPolling();
+    pollSyncOnce();
+  } catch (e) {
+    toast(e.message, 5000);
+  }
+}
+
+async function cancelSyncQr() {
+  await api("/api/sync/qr/cancel", { method: "POST", body: "{}" }).catch(() => {});
+  pollSyncOnce();
+}
+
+async function signOutSync() {
+  if (!window.confirm("Sign out of Steam Demo Sync and delete the locally encrypted session token?")) return;
+  await api("/api/sync/signout", { method: "POST", body: "{}" });
+  state.syncSelected.clear();
+  state.syncLastQrKey = "";
+  toast("Signed out of Steam Sync.");
+  pollSyncOnce();
+}
+
+async function startSyncDownload() {
+  const ids = Array.from(state.syncSelected);
+  if (!ids.length) return;
+  try {
+    await api("/api/sync/download", {
+      method: "POST",
+      body: JSON.stringify({ match_ids: ids }),
+    });
+    state.wasSyncDownloading = true;
+    ensureSyncPolling();
+    pollSyncOnce();
+  } catch (e) {
+    toast(e.message, 5000);
+  }
+}
+
+function getFilteredSyncMatches() {
+  const all = state.syncData?.matches || [];
+  const qRaw = state.syncSearch.trim();
+  const qLow = qRaw.toLowerCase();
+  const qNorm = normText(qRaw);
+  return all.filter((m) => {
+    if (state.syncOnlyGood && !m.good_game) return false;
+    if (state.syncHideDl && m.already_downloaded) return false;
+    if (qRaw) {
+      const pNames = (m.players || []).map((p) => p.name).join(" ");
+      const hay = `${m.map_display} ${m.mode} ${m.date_local} ${m.score_str} ${m.result} ${pNames}`;
+      if (!hay.toLowerCase().includes(qLow) && !(qNorm && normText(hay).includes(qNorm))) return false;
+    }
+    return true;
+  });
+}
+
+function renderSyncMatches() {
+  const list = getFilteredSyncMatches();
+  const tbody = $("sync-match-list");
+  const dlRunning = Boolean(state.syncData?.download?.running);
+
+  // Prune any selected match that is now already downloaded or expired
+  const validMap = new Map((state.syncData?.matches || []).map((m) => [m.match_id, m]));
+  for (const mid of Array.from(state.syncSelected)) {
+    const rec = validMap.get(mid);
+    if (!rec || rec.expired || rec.already_downloaded) {
+      state.syncSelected.delete(mid);
+    }
+  }
+
+  if (!list.length) {
+    const msg = state.syncData?.fetch?.running
+      ? "Loading recent CS2 matches from Steam..."
+      : (state.syncData?.matches?.length
+          ? "No matches fit the current filter."
+          : "No recent matches found yet. Click 'Refresh Matches'.");
+    tbody.innerHTML = `<tr><td colspan="7" class="meta-text" style="text-align:center;padding:18px;">${esc(msg)}</td></tr>`;
+  } else {
+    tbody.innerHTML = list.map((m) => {
+      const canDl = !m.expired && !m.already_downloaded;
+      const checked = canDl && state.syncSelected.has(m.match_id);
+      const resCls = m.result === "W" ? "win" : m.result === "L" ? "loss" : m.result === "T" ? "tie" : "";
+      const resHtml = m.result
+        ? `<span class="res-tag ${resCls}">${esc(m.result)}</span><span class="mono">${esc(m.score_str)}</span>`
+        : `<span class="mono meta-text">${esc(m.score_str || "-")}</span>`;
+
+      let statsHtml = `<span class="meta-text">-</span>`;
+      if (m.my_stats) {
+        const s = m.my_stats;
+        const stCls = m.good_game ? "stat-good" : (s.kd < 0.85 ? "stat-rough" : "");
+        const mvpTxt = s.mvps > 0 ? ` · ${s.mvps}★` : "";
+        const hsTxt = s.hsp > 0 ? ` · ${s.hsp}%` : "";
+        statsHtml = `<span class="mono ${stCls}">${s.kills}-${s.assists}-${s.deaths}</span> <span class="meta-text mono">(${s.kd.toFixed(2)}${mvpTxt}${hsTxt})</span>`;
+      }
+
+      const others = (m.players || []).filter((p) => !p.is_me);
+      const previewPlayers = others.slice(0, 4).map((p) => p.name).join(", ") + (others.length > 4 ? ` +${others.length - 4}` : "");
+      const fullRoster = (m.players || [])
+        .map((p) => `${p.is_me ? "* " : ""}${p.name} (${p.kills}-${p.deaths})`)
+        .join("\n");
+
+      let statusHtml = `<span class="st-miss">New</span>`;
+      if (m.already_downloaded) statusHtml = `<span class="st-ok">Downloaded</span>`;
+      else if (m.expired) statusHtml = `<span class="meta-text" title="Valve removes match demos after ~30 days">Expired</span>`;
+
+      return `
+        <tr class="sync-row ${checked ? "selected" : ""} ${canDl ? "" : "disabled"}" data-sync-row="${esc(m.match_id)}">
+          <td><input type="checkbox" data-sync-chk="${esc(m.match_id)}" ${checked ? "checked" : ""} ${canDl && !dlRunning ? "" : "disabled"} /></td>
+          <td class="mono meta-text">${esc((m.date_local || "").slice(5))}</td>
+          <td><strong>${esc(m.map_display)}</strong> <span class="meta-text">${esc(m.mode)}</span></td>
+          <td>${resHtml}</td>
+          <td>${statsHtml}</td>
+          <td class="sync-players-cell" title="${esc(fullRoster)}">${esc(previewPlayers)}</td>
+          <td>${statusHtml}</td>
+        </tr>
+      `;
+    }).join("");
+  }
+
+  const selCnt = state.syncSelected.size;
+  const dlBtn = $("btn-sync-download");
+  dlBtn.disabled = dlRunning || selCnt === 0;
+  dlBtn.textContent = dlRunning ? "Downloading..." : `Download Selected (${selCnt})`;
+  $("sync-sel-note").textContent = selCnt > 0
+    ? `${selCnt} match${selCnt === 1 ? "" : "es"} selected -> saves into replays/ & auto-scans`
+    : "Check the matches you want to download (skip rough games).";
+}
+
+async function pollSyncOnce() {
+  try {
+    const st = await api("/api/sync/status");
+    state.syncData = st;
+
+    const loginView = $("sync-login-view");
+    const matchView = $("sync-matches-view");
+
+    if (!st.signed_in) {
+      loginView.classList.remove("hidden");
+      matchView.classList.add("hidden");
+
+      const auth = st.auth || {};
+      const qrActive = Boolean(auth.active);
+      $("btn-sync-qr-start").disabled = qrActive;
+      $("btn-sync-qr-cancel").classList.toggle("hidden", !qrActive);
+
+      const qrBox = $("sync-qr-box");
+      if (auth.qr_matrix && auth.qr_matrix.length) {
+        qrBox.classList.remove("hidden");
+        $("sync-qr-msg").textContent = auth.message || "Scan with the Steam Mobile App.";
+        const qk = auth.qr_matrix.join("");
+        if (qk !== state.syncLastQrKey) {
+          state.syncLastQrKey = qk;
+          drawQrCanvas(auth.qr_matrix, "sync-qr-canvas");
+        }
+      } else {
+        qrBox.classList.add("hidden");
+      }
+
+      const errEl = $("sync-login-err");
+      if (auth.error) {
+        errEl.className = "meta-text st-err";
+        errEl.textContent = auth.error;
+        errEl.classList.remove("hidden");
+      } else if (auth.active && (!auth.qr_matrix || !auth.qr_matrix.length)) {
+        errEl.className = "meta-text";
+        errEl.textContent = auth.message || "Contacting Steam...";
+        errEl.classList.remove("hidden");
+      } else {
+        errEl.classList.add("hidden");
+      }
+
+      if (!qrActive && state.syncPolling) {
+        clearInterval(state.syncPolling);
+        state.syncPolling = null;
+      }
+      return st;
+    }
+
+    // Signed in view
+    loginView.classList.add("hidden");
+    matchView.classList.remove("hidden");
+    $("sync-account-name").textContent = st.account_name || st.steamid64 || "Signed In";
+
+    const fetchSt = st.fetch || {};
+    $("btn-sync-refresh").disabled = Boolean(fetchSt.running);
+    const fsEl = $("sync-fetch-status");
+    if (fetchSt.error) {
+      fsEl.className = "meta-text st-err mb8";
+      fsEl.textContent = fetchSt.error;
+    } else {
+      fsEl.className = "meta-text mb8";
+      fsEl.textContent = fetchSt.message || "";
+    }
+
+    const dl = st.download || {};
+    const dlBox = $("sync-dl-box");
+    const dlCancel = $("btn-sync-dl-cancel");
+    if (dl.running || (dl.status_line && (dl.completed_files?.length || dl.failed?.length || dl.error))) {
+      dlBox.classList.remove("hidden");
+      const overallPct = dl.running
+        ? Math.round((((dl.done || 0) + (dl.file_pct || 0) / 100) / Math.max(1, dl.total || 1)) * 100)
+        : 100;
+      $("sync-dl-bar").style.width = `${Math.min(100, overallPct)}%`;
+      const mbTxt = dl.running && dl.total_mb > 0 ? ` (${dl.downloaded_mb}/${dl.total_mb} MB)` : "";
+      $("sync-dl-status").textContent = `${dl.status_line || ""}${mbTxt}`;
+      dlCancel.classList.toggle("hidden", !dl.running);
+    } else {
+      dlBox.classList.add("hidden");
+    }
+
+    renderSyncMatches();
+
+    if (state.wasSyncDownloading && !dl.running) {
+      state.wasSyncDownloading = false;
+      const doneCnt = (dl.completed_files || []).length;
+      if (doneCnt > 0) {
+        toast(`Downloaded ${doneCnt} demo(s) — scanning for highlights...`, 4000);
+        await refreshStatus();
+        clearInterval(state.scanPolling);
+        $("scan-progress").classList.remove("hidden");
+        state.scanPolling = setInterval(pollScanStatus, 450);
+        pollScanStatus();
+      } else if (dl.failed?.length) {
+        toast(`Download failed: ${dl.failed[0]}`, 6000);
+      }
+    }
+
+    const stillBusy = Boolean(fetchSt.running || dl.running || st.auth?.active);
+    if (!stillBusy && state.syncPolling) {
+      clearInterval(state.syncPolling);
+      state.syncPolling = null;
+    }
+    return st;
+  } catch (e) {
+    clearInterval(state.syncPolling);
+    state.syncPolling = null;
+    return null;
+  }
 }
 
 /* ==================== RENDERING & GUIDED BUILD SWITCH ==================== */
@@ -878,8 +1174,8 @@ function updateBaEstimate() {
     : `Archive ${count} Build${count === 1 ? "" : "s"} (Guided Steam)`;
 }
 
-function drawQrCanvas(matrix) {
-  const canvas = $("ba-qr-canvas");
+function drawQrCanvas(matrix, canvasId = "ba-qr-canvas") {
+  const canvas = $(canvasId);
   if (!canvas || !matrix || !matrix.length) return;
   const rows = matrix.length;
   const cols = matrix[0].length;
@@ -1456,6 +1752,70 @@ function bindEvents() {
   $("btn-recheck-deps").addEventListener("click", async () => { await refreshStatus(); renderDepsModal(); toast("Re-checked."); });
 
   $("btn-scan").addEventListener("click", triggerScan);
+  $("btn-sync-demos").addEventListener("click", openSyncModal);
+  $("btn-close-sync").addEventListener("click", closeSyncModal);
+  $("btn-sync-close-foot").addEventListener("click", closeSyncModal);
+  $("btn-sync-qr-start").addEventListener("click", startSyncQr);
+  $("btn-sync-qr-cancel").addEventListener("click", cancelSyncQr);
+  $("btn-sync-signout").addEventListener("click", signOutSync);
+  $("btn-sync-refresh").addEventListener("click", triggerSyncFetch);
+  $("btn-sync-download").addEventListener("click", startSyncDownload);
+  $("btn-sync-dl-cancel").addEventListener("click", () => {
+    api("/api/sync/download/cancel", { method: "POST", body: "{}" }).catch(() => {});
+    toast("Cancelling demo download...");
+  });
+  $("btn-sync-sel-good").addEventListener("click", () => {
+    state.syncSelected.clear();
+    for (const m of getFilteredSyncMatches()) {
+      if (!m.expired && !m.already_downloaded && m.good_game) state.syncSelected.add(m.match_id);
+    }
+    renderSyncMatches();
+  });
+  $("btn-sync-sel-wins").addEventListener("click", () => {
+    state.syncSelected.clear();
+    for (const m of getFilteredSyncMatches()) {
+      if (!m.expired && !m.already_downloaded && m.result === "W") state.syncSelected.add(m.match_id);
+    }
+    renderSyncMatches();
+  });
+  $("btn-sync-sel-new").addEventListener("click", () => {
+    state.syncSelected.clear();
+    for (const m of getFilteredSyncMatches()) {
+      if (!m.expired && !m.already_downloaded) state.syncSelected.add(m.match_id);
+    }
+    renderSyncMatches();
+  });
+  $("btn-sync-sel-clear").addEventListener("click", () => {
+    state.syncSelected.clear();
+    renderSyncMatches();
+  });
+  $("chk-sync-only-good").addEventListener("change", (e) => {
+    state.syncOnlyGood = e.target.checked;
+    renderSyncMatches();
+  });
+  $("chk-sync-hide-dl").addEventListener("change", (e) => {
+    state.syncHideDl = e.target.checked;
+    renderSyncMatches();
+  });
+  $("inp-sync-search").addEventListener("input", (e) => {
+    state.syncSearch = e.target.value;
+    renderSyncMatches();
+  });
+  $("sync-match-list").addEventListener("click", (e) => {
+    if (state.syncData?.download?.running) return;
+    const row = e.target.closest("[data-sync-row]");
+    if (!row || row.classList.contains("disabled")) return;
+    const mid = row.dataset.syncRow;
+    const chk = e.target.closest("[data-sync-chk]");
+    if (chk) {
+      if (chk.checked) state.syncSelected.add(mid);
+      else state.syncSelected.delete(mid);
+    } else {
+      if (state.syncSelected.has(mid)) state.syncSelected.delete(mid);
+      else state.syncSelected.add(mid);
+    }
+    renderSyncMatches();
+  });
   $("btn-add-demo").addEventListener("click", async () => {
     try {
       const res = await api("/api/browse", { method: "POST", body: JSON.stringify({ mode: "demo" }) });

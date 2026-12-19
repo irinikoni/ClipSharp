@@ -27,7 +27,7 @@
 2. Double-click **`CS2Clipper.exe`**. On a fresh PC, the **Setup** modal opens automatically to install recording tools over HTTPS with SHA-256 verification:
    - **Recommended — `blur + FFmpeg + VC++`:** Installs [`f0e/blur`](https://github.com/f0e/blur/releases) (`blur-cli`, portable VapourSynth/SVP, FFmpeg, and VC++ Redistributable; triggers one Windows UAC prompt).
    - **Lightweight — `FFmpeg only`:** No admin rights required; crisp 60/30 FPS clips without motion blur.
-3. Click **Scan Demos** to parse your CS2 `replays/` folder, or click **`+ .dem`** / **drag & drop** Valve, FACEIT, or ESEA demos (`.dem`, `.dem.gz`, `.dem.bz2`, and `.zip` auto-extract automatically).
+3. Click **Sync Steam** to sign in via Steam Mobile App QR, review your recent Premier / Competitive / Wingman scoreboards, and download only the matches you played well in — or click **Scan Demos** / **`+ .dem`** / **drag & drop** Valve, FACEIT, or ESEA demos (`.dem`, `.dem.gz`, `.dem.bz2`, and `.zip` auto-extract automatically).
 4. Pick any player with the searchable **Player** dropdown, optionally switch **Min** to `2K+ (Clutches/Special)`, check the rounds you want, toggle extra **Variants** (including **`Tight`** dead-gap auto-cut) or tweak per-clip **Lead / Tail** trim under **Kills**, and click **Render Selected**.
 5. Preview clips in **Exports** (with thumbnails, sibling variant A/B switching, and lossless **Quick Trim**), hit **Discord 10 MB** / **25 MB** for strict 2-pass compression, and click **Copy File** to paste the MP4 straight into Discord (`Ctrl+V`).
 
@@ -35,6 +35,7 @@
 
 ## Key Features
 
+- **Selective Steam Demo Sync:** Read-only Steam Mobile QR sign-in (rendered 100% locally offline, zero passwords/API keys, DPAPI-encrypted session with one-click Sign Out) lets you browse your recent Premier, Competitive, and Wingman scoreboards (`W/L`, `K-A-D`, KD, MVPs, HS%, lobby players), filter or click **Select Good Games**, and download + auto-extract only the matches worth clipping directly into `replays/`.
 - **Fast Source 2 `.dem` Parser:** Multi-core Snappy parser tracking full `userinfo` string tables (`CreateStringTable` + `UpdateStringTable` bit-streams), name changes, Unicode/stylized aliases, teamkill exclusion, accurate T/CT `1vX` clutch verification, and compact per-round action ticks (`weapon_fire`, `player_hurt`, `player_blind`, utility, bomb) across Valve MM, Premier, FACEIT, and ESEA demos.
 - **Smart Action-Based Trim & Dead-Gap Auto-Cut (`Tight`):** Automatically tightens quiet angle holds while preserving active skirmish context, and stitches active segments cleanly across `>18s` dead gaps in spread-out Aces without relaunching CS2.
 - **Live-Accurate Default Preset:** `120 FPS` capture → `600 FPS` SVP → `60 FPS` (`49%` equal motion blur), maxed fast visuals (2× MSAA, High particles), live rotating radar, alive-count top bar, TrueView ON, demo crosshair, optional EBU R128 loudness normalization, and automatic GPU encoding (**NVIDIA NVENC**, **AMD AMF**, or **Intel QuickSync**, with CPU `libx264` fallback).
@@ -108,7 +109,7 @@ pip install -r requirements-dev.txt
 python build_exe.py
 ```
 
-Pushing a version tag (`git tag v2.0.0 && git push --tags`) triggers [`.github/workflows/release.yml`](.github/workflows/release.yml) on `windows-latest` to test, build, hash, and publish a GitHub Release automatically.
+Pushing a version tag (`git tag v2.1.0 && git push --tags`) triggers [`.github/workflows/release.yml`](.github/workflows/release.yml) on `windows-latest` to test, build, hash, and publish a GitHub Release automatically.
 
 ---
 

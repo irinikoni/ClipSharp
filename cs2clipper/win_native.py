@@ -566,3 +566,93 @@ def notify_windows(title: str, message: str, duration_s: float = 5.5) -> None:
 
     threading.Thread(target=_worker, daemon=True).start()
 
+
+# ==================== WINDOWS DPAPI SECRET STORAGE ====================
+
+CRYPTPROTECT_UI_FORBIDDEN = 0x1
+_DPAPI_ENTROPY = b"CS2Clipper.SteamSync.v1"
+
+
+class _DATA_BLOB(ctypes.Structure):
+    _fields_ = [
+        ("cbData", wintypes.DWORD),
+        ("pbData", ctypes.POINTER(ctypes.c_ubyte)),
+    ]
+
+
+def _make_blob(raw: bytes) -> tuple[_DATA_BLOB, ctypes.Array]:
+    buf = (ctypes.c_ubyte * len(raw)).from_buffer_copy(raw) if raw else (ctypes.c_ubyte * 1)()
+    blob = _DATA_BLOB(len(raw), ctypes.cast(buf, ctypes.POINTER(ctypes.c_ubyte)))
+    return blob, buf
+
+
+def dpapi_encrypt(plaintext: bytes, entropy: bytes = _DPAPI_ENTROPY) -> bytes:
+    """Encrypt bytes using Windows DPAPI (CryptProtectData) tied to the current Windows user."""
+    crypt32 = ctypes.windll.crypt32
+    kernel32 = ctypes.windll.kernel32
+    crypt32.CryptProtectData.argtypes = [
+        ctypes.POINTER(_DATA_BLOB), wintypes.LPCWSTR, ctypes.POINTER(_DATA_BLOB),
+        ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(_DATA_BLOB),
+    ]
+    crypt32.CryptProtectData.restype = wintypes.BOOL
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel32.LocalFree.restype = ctypes.c_void_p
+
+    in_blob, _in_buf = _make_blob(plaintext)
+    ent_blob, _ent_buf = _make_blob(entropy)
+    out_blob = _DATA_BLOB()
+
+    ok = crypt32.CryptProtectData(
+        ctypes.byref(in_blob),
+        "CS2Clipper",
+        ctypes.byref(ent_blob) if entropy else None,
+        None,
+        None,
+        CRYPTPROTECT_UI_FORBIDDEN,
+        ctypes.byref(out_blob),
+    )
+    if not ok:
+        raise RuntimeError("Windows DPAPI CryptProtectData failed.")
+    try:
+        return ctypes.string_at(out_blob.pbData, out_blob.cbData)
+    finally:
+        if out_blob.pbData:
+            kernel32.LocalFree(out_blob.pbData)
+
+
+def dpapi_decrypt(ciphertext: bytes, entropy: bytes = _DPAPI_ENTROPY) -> bytes:
+    """Decrypt bytes previously encrypted with dpapi_encrypt for the current Windows user."""
+    if not ciphertext:
+        raise ValueError("Empty encrypted payload.")
+    crypt32 = ctypes.windll.crypt32
+    kernel32 = ctypes.windll.kernel32
+    crypt32.CryptUnprotectData.argtypes = [
+        ctypes.POINTER(_DATA_BLOB), ctypes.c_void_p, ctypes.POINTER(_DATA_BLOB),
+        ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(_DATA_BLOB),
+    ]
+    crypt32.CryptUnprotectData.restype = wintypes.BOOL
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel32.LocalFree.restype = ctypes.c_void_p
+
+    in_blob, _in_buf = _make_blob(ciphertext)
+    ent_blob, _ent_buf = _make_blob(entropy)
+    out_blob = _DATA_BLOB()
+
+    ok = crypt32.CryptUnprotectData(
+        ctypes.byref(in_blob),
+        None,
+        ctypes.byref(ent_blob) if entropy else None,
+        None,
+        None,
+        CRYPTPROTECT_UI_FORBIDDEN,
+        ctypes.byref(out_blob),
+    )
+    if not ok:
+        raise RuntimeError("Windows DPAPI CryptUnprotectData failed (wrong user or corrupted token).")
+    try:
+        return ctypes.string_at(out_blob.pbData, out_blob.cbData)
+    finally:
+        if out_blob.pbData:
+            kernel32.LocalFree(out_blob.pbData)
+
+

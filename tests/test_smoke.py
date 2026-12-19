@@ -44,8 +44,10 @@ class TestPackageIntegrity(unittest.TestCase):
         import cs2clipper.demo_scanner
         import cs2clipper.dependencies
         import cs2clipper.presets
+        import cs2clipper.qr_encode
         import cs2clipper.recorder
         import cs2clipper.server
+        import cs2clipper.steam_sync
         import cs2clipper.win_native
 
         self.assertNotIn("tkinter", sys.modules)
@@ -95,6 +97,17 @@ class TestWinNative(unittest.TestCase):
                     self.assertEqual(f.read(), fake_dem)
             with self.assertRaises(ValueError):
                 wn.extract_demo_if_compressed(bad_p)
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows-only DPAPI test")
+    def test_dpapi_encrypt_decrypt_roundtrip(self):
+        from cs2clipper import win_native as wn
+
+        secret = b'{"steamid64":"76561198000000001","refresh_token":"demo_tok"}'
+        enc = wn.dpapi_encrypt(secret)
+        self.assertNotEqual(enc, secret)
+        self.assertEqual(wn.dpapi_decrypt(enc), secret)
+        with self.assertRaises(RuntimeError):
+            wn.dpapi_decrypt(enc, entropy=b"wrong_entropy")
 
 
 class TestPresetsAndConfigSafety(unittest.TestCase):
@@ -334,6 +347,176 @@ class TestDemoScannerLogic(unittest.TestCase):
         self.assertTrue(by_r[5]["is_value_2k"])
 
 
+class TestSteamSyncAndQr(unittest.TestCase):
+    def test_qr_encoder_iso18004_roundtrip(self):
+        from cs2clipper.qr_encode import (
+            _GF_EXP,
+            _VERSION_SPECS_M,
+            _build_base_grid,
+            _gf_mul,
+            _mask_bit,
+            encode_qr_matrix,
+        )
+
+        for sample in (
+            "hi",
+            "https://s.team/q/1/1815140945089598387",
+            "https://s.team/q/1/1815140945089598387?pad=1234567890",
+            "Z" * 106,
+        ):
+            mat = encode_qr_matrix(sample)
+            size = len(mat)
+            ver = (size - 17) // 4
+            total_cw, data_cw, ec_per_block, num_blocks, align_c = _VERSION_SPECS_M[ver]
+            grid = [[1 if ch == "1" else 0 for ch in row] for row in mat]
+            # Verify dark module & format copies match
+            self.assertEqual(grid[size - 8][8], 1)
+            c1 = [(8, 0), (8, 1), (8, 2), (8, 3), (8, 4), (8, 5), (8, 7), (8, 8), (7, 8), (5, 8), (4, 8), (3, 8), (2, 8), (1, 8), (0, 8)]
+            c2 = [(size - 1, 8), (size - 2, 8), (size - 3, 8), (size - 4, 8), (size - 5, 8), (size - 6, 8), (size - 7, 8),
+                  (8, size - 8), (8, size - 7), (8, size - 6), (8, size - 5), (8, size - 4), (8, size - 3), (8, size - 2), (8, size - 1)]
+            f1 = f2 = 0
+            for r, c in c1:
+                f1 = (f1 << 1) | grid[r][c]
+            for r, c in c2:
+                f2 = (f2 << 1) | grid[r][c]
+            self.assertEqual(f1, f2)
+            unmasked = f1 ^ 0x5412
+            mask = (unmasked >> 10) & 0x7
+
+            # Extract & unmask data bits -> RS syndrome == 0 -> exact UTF-8 decode
+            _, is_func = _build_base_grid(ver, align_c)
+            bits = []
+            up = True
+            col = size - 1
+            while col > 0:
+                if col == 6:
+                    col -= 1
+                for r in (range(size - 1, -1, -1) if up else range(size)):
+                    for c in (col, col - 1):
+                        if not is_func[r][c]:
+                            bits.append(grid[r][c] ^ (1 if _mask_bit(mask, r, c) else 0))
+                up = not up
+                col -= 2
+
+            cws = [sum(bits[i * 8 + k] << (7 - k) for k in range(8)) for i in range(total_cw)]
+            blk_len = data_cw // num_blocks
+            d_blks = [[] for _ in range(num_blocks)]
+            e_blks = [[] for _ in range(num_blocks)]
+            idx = 0
+            for _ in range(blk_len):
+                for b in range(num_blocks):
+                    d_blks[b].append(cws[idx])
+                    idx += 1
+            for _ in range(ec_per_block):
+                for b in range(num_blocks):
+                    e_blks[b].append(cws[idx])
+                    idx += 1
+
+            for b in range(num_blocks):
+                full = d_blks[b] + e_blks[b]
+                for p in range(ec_per_block):
+                    acc = 0
+                    for coef in full:
+                        acc = _gf_mul(acc, _GF_EXP[p]) ^ coef
+                    self.assertEqual(acc, 0)
+
+            flat = [x for blk in d_blks for x in blk]
+            dbits = [(byte >> s) & 1 for byte in flat for s in range(7, -1, -1)]
+            n_len = sum(dbits[4 + k] << (7 - k) for k in range(8))
+            raw = bytes(sum(dbits[12 + i * 8 + k] << (7 - k) for k in range(8)) for i in range(n_len))
+            self.assertEqual(raw.decode("utf-8"), sample)
+
+    def test_gcpd_match_history_parser_and_selective_flags(self):
+        from cs2clipper.steam_sync import parse_gcpd_match_history
+
+        my_sid = str(76561197960265728 + 1001)
+        fixture_html = f"""
+        <table class="generic_kv_table csgo_scoreboard_root"><tbody>
+          <tr>
+            <td><table class="csgo_scoreboard_inner_left"><tbody>
+              <tr><td>Premier Mirage</td></tr>
+              <tr><td>2026-12-18 22:14:05 GMT</td></tr>
+              <tr><td>Match Duration: 38:15</td></tr>
+              <tr><td><a href="http://replay142.valve.net/730/003860194927073821011_1869343885.dem.bz2">Download GOTV Replay</a></td></tr>
+            </tbody></table></td>
+            <td><table class="csgo_scoreboard_inner_right"><tbody>
+              <tr><th>Player Name</th><th>Ping</th><th>K</th><th>A</th><th>D</th><th>★</th><th>HSP</th><th>Score</th></tr>
+              <tr><td><a class="linkTitle" href="https://steamcommunity.com/profiles/{my_sid}" data-miniprofile="1001">kestrel</a></td><td>21</td><td>26</td><td>4</td><td>11</td><td>★3</td><td>58%</td><td>64</td></tr>
+              <tr><td><a class="linkTitle" href="https://steamcommunity.com/id/teammate1" data-miniprofile="2002">TeammateOne</a></td><td>28</td><td>19</td><td>6</td><td>13</td><td>★</td><td>47%</td><td>48</td></tr>
+              <tr><td colspan="8" class="csgo_scoreboard_score">13 : 9</td></tr>
+              <tr><td><a class="linkTitle" href="https://steamcommunity.com/profiles/76561198000003003" data-miniprofile="3003">EnemyA</a></td><td>35</td><td>14</td><td>2</td><td>17</td><td></td><td>30%</td><td>34</td></tr>
+            </tbody></table></td>
+          </tr>
+          <tr>
+            <td><table class="csgo_scoreboard_inner_left"><tbody>
+              <tr><td>Premier Inferno</td></tr>
+              <tr><td>2026-12-17 19:00:00 GMT</td></tr>
+              <tr><td><a href="http://replay185.valve.net/730/003859999999999999999_1111111111.dem.bz2">Download GOTV Replay</a></td></tr>
+            </tbody></table></td>
+            <td><table class="csgo_scoreboard_inner_right"><tbody>
+              <tr><th>Player Name</th><th>Ping</th><th>K</th><th>A</th><th>D</th><th>★</th><th>HSP</th><th>Score</th></tr>
+              <tr><td><a class="linkTitle" href="https://steamcommunity.com/profiles/76561198000003003" data-miniprofile="3003">EnemyA</a></td><td>25</td><td>24</td><td>3</td><td>9</td><td>4</td><td>55%</td><td>58</td></tr>
+              <tr><td colspan="8" class="csgo_scoreboard_score">13 : 5</td></tr>
+              <tr><td><a class="linkTitle" href="https://steamcommunity.com/id/customvanity" data-miniprofile="1001">kestrel</a></td><td>22</td><td>6</td><td>1</td><td>16</td><td></td><td>17%</td><td>14</td></tr>
+            </tbody></table></td>
+          </tr>
+          <tr>
+            <td><table class="csgo_scoreboard_inner_left"><tbody>
+              <tr><td>Competitive Dust II</td></tr>
+              <tr><td>2026-10-01 12:00:00 GMT</td></tr>
+            </tbody></table></td>
+            <td><table class="csgo_scoreboard_inner_right"><tbody>
+              <tr><th>Player Name</th><th>Ping</th><th>K</th><th>A</th><th>D</th><th>★</th><th>HSP</th><th>Score</th></tr>
+              <tr><td><a class="linkTitle" data-miniprofile="1001">kestrel</a></td><td>20</td><td>20</td><td>2</td><td>15</td><td>2</td><td>45%</td><td>45</td></tr>
+              <tr><td colspan="8" class="csgo_scoreboard_score">12 : 12</td></tr>
+              <tr><td><a class="linkTitle" data-miniprofile="4004">EnemyB</a></td><td>20</td><td>18</td><td>4</td><td>16</td><td>2</td><td>40%</td><td>42</td></tr>
+            </tbody></table></td>
+          </tr>
+        </tbody></table>
+        """
+
+        existing = {"match730_003859999999999999999_1111111111_185.dem"}
+        matches = parse_gcpd_match_history(
+            fixture_html,
+            default_mode="Premier",
+            my_steamid64=my_sid,
+            existing_demo_names=existing,
+        )
+        self.assertEqual(len(matches), 3)
+
+        m1, m2, m3 = matches
+        # Match 1: Good game Win, downloadable & not yet on disk
+        self.assertEqual(m1["map_display"], "Mirage")
+        self.assertEqual(m1["mode"], "Premier")
+        self.assertEqual(m1["result"], "W")
+        self.assertEqual(m1["score_str"], "13 - 9")
+        self.assertEqual(m1["my_stats"]["kills"], 26)
+        self.assertEqual(m1["my_stats"]["mvps"], 3)
+        self.assertEqual(m1["my_stats"]["hsp"], 58)
+        self.assertTrue(m1["good_game"])
+        self.assertFalse(m1["expired"])
+        self.assertFalse(m1["already_downloaded"])
+        self.assertEqual(m1["suggested_filename"], "match730_003860194927073821011_1869343885_142.dem")
+        self.assertIn("TeammateOne", [p["name"] for p in m1["players"]])
+
+        # Match 2: Rough game Loss (user on bottom team via data-miniprofile vanity URL), already downloaded
+        self.assertEqual(m2["map_display"], "Inferno")
+        self.assertEqual(m2["result"], "L")
+        self.assertEqual(m2["score_str"], "5 - 13")
+        self.assertEqual(m2["my_stats"]["kills"], 6)
+        self.assertFalse(m2["good_game"])
+        self.assertFalse(m2["expired"])
+        self.assertTrue(m2["already_downloaded"])
+
+        # Match 3: Tie, expired (>30 days, no GOTV URL)
+        self.assertEqual(m3["mode"], "Competitive")
+        self.assertEqual(m3["map_display"], "Dust II")
+        self.assertEqual(m3["result"], "T")
+        self.assertEqual(m3["score_str"], "12 - 12")
+        self.assertTrue(m3["expired"])
+        self.assertIsNone(m3["demo_url"])
+
+
 class TestHttpServerSecurity(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="cs2c_unit_srv_")
@@ -448,6 +631,20 @@ class TestHttpServerSecurity(unittest.TestCase):
             up_res = json.loads(resp.read())
             self.assertTrue(up_res["ok"])
             self.assertEqual(up_res["total_count"], 1)
+
+        # Steam Sync endpoints: GET status + CSRF protection on POST routes
+        code, raw, _ = _http(self.base, "/api/sync/status")
+        self.assertEqual(code, 200)
+        sync_st = json.loads(raw)
+        self.assertFalse(sync_st["signed_in"])
+        self.assertEqual(sync_st["matches"], [])
+
+        code, _, _ = _http(self.base, "/api/sync/fetch", "POST", {})
+        self.assertEqual(code, 403)
+
+        code, raw, _ = _http(self.base, "/api/sync/signout", "POST", {}, {"X-CS2C-Token": tok})
+        self.assertEqual(code, 200)
+        self.assertTrue(json.loads(raw)["ok"])
 
 
 if __name__ == "__main__":

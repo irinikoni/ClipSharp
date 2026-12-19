@@ -131,6 +131,7 @@ def run_app(port: int = 0, no_browser: bool = False):
                 or ctrl.dep_install_state["running"]
                 or ctrl.archive_mgr.get_state()["running"]
                 or ctrl.discord_state["running"]
+                or ctrl.steam_sync.is_downloading()
             )
             if busy:
                 ctrl.closing_at = None

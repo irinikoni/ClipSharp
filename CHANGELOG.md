@@ -2,6 +2,14 @@
 
 All notable changes to **CS2 Clipper** are documented in this file.
 
+## [2.1.0] - 2026-12-19
+
+### Added
+- **Selective Steam Demo Sync (`Sync Steam`):** Sign in once via official Steam Mobile App QR code (rendered 100% locally offline via pure-Python ISO/IEC 18004 QR encoder — no password, no Steam API key, Windows DPAPI-encrypted session with one-click Sign Out), browse your recent **Premier**, **Competitive**, and **Wingman** scoreboards (`W/L/T`, score, your `K-A-D`, KD, MVPs, HS%, and lobby players), use **`Select Good Games`** / **`Select Wins`** / **`Good only`** / player search filters to skip rough games, and download + auto-extract only the demos you want straight into `replays/` (preserving original match timestamps & auto-scanning on finish).
+
+### Fixed
+- **Thumbnail Disconnect Handling:** Silently ignore client socket resets (`ConnectionResetError` / `BrokenPipeError`) while streaming cached clip thumbnails.
+
 ## [2.0.0] - 2026-12-18
 
 Lightweight architecture merge combining the best ideas from community C#/.NET rewrites directly into the ~8 MB single-file portable build:
