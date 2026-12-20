@@ -16,6 +16,20 @@
 
 No Python, no Node, no `.NET` runtime needed on your PC. Everything runs inside one standalone Win64 executable backed by embedded Microsoft Edge WebView2, bundled offline fonts (`Barlow`, `Barlow Condensed`, `JetBrains Mono`), and 53 official CS2 Panorama SVG weapon/equipment icons.
 
+<p align="center">
+  <img src="docs/screenshots/demos.png" alt="CS2 Clipper Demos view with official CS2 weapon icons, highlight badges, and protocol tags" width="100%" />
+</p>
+
+<details>
+  <summary><strong>More screenshots (Coach, Spray Pattern &amp; Settings)</strong></summary>
+  <p><strong>Coach</strong></p>
+  <img src="docs/screenshots/coach.png" alt="CS2 Clipper Coach view with 6 pillars, Focus Drills, dot-plot trends, and weapon stats" width="100%" />
+  <p><strong>Spray Pattern</strong></p>
+  <img src="docs/screenshots/spray.png" alt="CS2 Clipper Spray Pattern visualizer comparing actual pull-down path against ideal CS2 pattern" width="100%" />
+  <p><strong>Settings</strong></p>
+  <img src="docs/screenshots/settings.png" alt="CS2 Clipper Settings view" width="100%" />
+</details>
+
 ---
 
 ## Quick Start
