@@ -630,8 +630,9 @@ function renderCoachDetailTable() {
   body.innerHTML = weapons.map((w) => {
     const hasSpray = Array.isArray(w.spray_pattern) && w.spray_pattern.length > 0;
     const wIco = typeof csWeaponIcon === "function" ? csWeaponIcon(w.weapon) : "";
-    return `<tr${hasSpray ? ` class="spray-wpn-row" data-jump-spray="${esc(w.weapon)}" title="Click to inspect ${esc(w.weapon)} spray pattern"` : ""}>
-    <td><span class="wpn-chip mono">${wIco}<strong>${esc(w.weapon)}</strong></span></td>
+    const wName = typeof csWeaponName === "function" ? csWeaponName(w.weapon) : w.weapon;
+    return `<tr${hasSpray ? ` class="spray-wpn-row" data-jump-spray="${esc(w.weapon)}" title="Click to inspect ${esc(wName)} spray pattern"` : ""}>
+    <td><span class="wpn-chip mono">${wIco}<strong>${esc(wName)}</strong></span></td>
     <td class="mono num cell-bar" ${inlineBarStyle(w.kills, maxKills, "rgba(245, 158, 11, 0.16)")}>${w.kills}</td>
     <td class="mono num">${w.shots}</td>
     <td class="mono num cell-bar" ${inlineBarStyle(w.accuracy_pct, 100, "rgba(16, 185, 129, 0.13)")}>${w.accuracy_pct.toFixed(1)}%</td>

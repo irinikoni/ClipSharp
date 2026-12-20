@@ -133,7 +133,7 @@ function renderCoachSpray() {
   const pills = weaponIds.map((id) => {
     const hasData = userWeapons.some((w) => w.weapon === id);
     const hasRef = Boolean(IDEAL_SPRAY_PATTERNS[id]);
-    const label = IDEAL_SPRAY_PATTERNS[id]?.label || id;
+    const label = IDEAL_SPRAY_PATTERNS[id]?.label || (typeof csWeaponName === "function" ? csWeaponName(id) : id);
     const wIco = typeof csWeaponIcon === "function" ? csWeaponIcon(id) : "";
     return `<button class="spray-pill${id === selId ? " active" : ""}" data-spray-wpn="${esc(id)}" title="${hasData ? "Your demo data" : "Ideal reference only"}${hasRef ? " · ideal pattern available" : ""}">${wIco}<span>${esc(label)}${!hasData && hasRef ? " ★" : ""}</span></button>`;
   }).join("");
@@ -176,7 +176,7 @@ function renderCoachSpray() {
       : `<div class="meta-text" style="padding:8px;">Scan a demo in Demos to see your spray data.</div>`;
 
   const totalSamples = pts[0]?.samples || 0;
-  const displayName = idealRef?.label || selId.toUpperCase();
+  const displayName = idealRef?.label || (typeof csWeaponName === "function" ? csWeaponName(selId) : selId.toUpperCase());
   const idealToggle = idealRef && pts.length
     ? `<button class="btn btn-sm${showIdeal ? " btn-sib-active" : ""}" id="btn-spray-toggle-ideal" type="button">Ideal</button>` +
       `<button class="btn btn-sm${state.coachSprayFullMag ? " btn-sib-active" : ""}" id="btn-spray-full-mag" type="button" title="Toggle 1–${maxUserBullet} vs full mag (1–${idealRef.pts.length})">${state.coachSprayFullMag ? `1–${idealRef.pts.length}` : `1–${maxUserBullet}`}</button>`

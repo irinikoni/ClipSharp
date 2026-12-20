@@ -654,17 +654,57 @@ public sealed class DemoAnalyzer
         return char.ToUpperInvariant(s[0]) + s[1..];
     }
 
-    private static string PrettyWeapon(string w) => w.ToLowerInvariant() switch
+    public static string PrettyWeapon(string w)
     {
-        "deagle" => "Deagle",
-        "taser" => "Zeus",
-        "knife" or "knife_t" => "Knife",
-        "ssg08" => "Scout",
-        "ak47" => "AK-47",
-        "m4a1_silencer" => "M4A1-S",
-        "m4a1" => "M4A4",
-        "usp_silencer" => "USP-S",
-        "awp" => "AWP",
-        _ => w,
-    };
+        var key = w.Trim().ToLowerInvariant();
+        if (key.StartsWith("weapon_", StringComparison.Ordinal)) key = key[7..];
+        return key switch
+        {
+            "ak47" => "AK-47",
+            "m4a1_silencer" or "m4a1_silencer_off" => "M4A1-S",
+            "m4a1" => "M4A4",
+            "awp" => "AWP",
+            "ssg08" => "SSG 08",
+            "famas" => "FAMAS",
+            "galilar" => "Galil AR",
+            "aug" => "AUG",
+            "sg556" => "SG 553",
+            "g3sg1" => "G3SG1",
+            "scar20" => "SCAR-20",
+            "deagle" => "Desert Eagle",
+            "glock" => "Glock-18",
+            "usp_silencer" or "usp_silencer_off" => "USP-S",
+            "hkp2000" or "p2000" => "P2000",
+            "p250" => "P250",
+            "fiveseven" => "Five-SeveN",
+            "tec9" => "Tec-9",
+            "cz75a" => "CZ75-Auto",
+            "elite" => "Dual Berettas",
+            "revolver" => "R8 Revolver",
+            "mp9" => "MP9",
+            "mac10" => "MAC-10",
+            "mp7" => "MP7",
+            "mp5sd" => "MP5-SD",
+            "ump45" => "UMP-45",
+            "p90" => "P90",
+            "bizon" => "PP-Bizon",
+            "mag7" => "MAG-7",
+            "nova" => "Nova",
+            "xm1014" => "XM1014",
+            "sawedoff" => "Sawed-Off",
+            "m249" => "M249",
+            "negev" => "Negev",
+            "taser" => "Zeus x27",
+            "hegrenade" => "HE Grenade",
+            "flashbang" => "Flashbang",
+            "smokegrenade" => "Smoke Grenade",
+            "molotov" => "Molotov",
+            "incgrenade" => "Incendiary",
+            "inferno" => "Fire",
+            "decoy" => "Decoy",
+            "c4" or "planted_c4" => "C4",
+            var k when k.Contains("knife", StringComparison.Ordinal) || k.Contains("bayonet", StringComparison.Ordinal) || k.Contains("karambit", StringComparison.Ordinal) => "Knife",
+            _ => w,
+        };
+    }
 }

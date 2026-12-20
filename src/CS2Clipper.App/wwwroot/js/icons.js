@@ -98,6 +98,71 @@ function csTagIcon(tag) {
   return "";
 }
 
+const CS2_WEAPON_NAMES = {
+  ak47: "AK-47",
+  m4a1: "M4A4",
+  m4a1_silencer: "M4A1-S",
+  m4a1_silencer_off: "M4A1-S",
+  awp: "AWP",
+  ssg08: "SSG 08",
+  scout: "SSG 08",
+  famas: "FAMAS",
+  galilar: "Galil AR",
+  aug: "AUG",
+  sg556: "SG 553",
+  g3sg1: "G3SG1",
+  scar20: "SCAR-20",
+  deagle: "Desert Eagle",
+  glock: "Glock-18",
+  usp_silencer: "USP-S",
+  usp_silencer_off: "USP-S",
+  hkp2000: "P2000",
+  p2000: "P2000",
+  p250: "P250",
+  fiveseven: "Five-SeveN",
+  tec9: "Tec-9",
+  cz75a: "CZ75-Auto",
+  elite: "Dual Berettas",
+  revolver: "R8 Revolver",
+  mp9: "MP9",
+  mac10: "MAC-10",
+  mp7: "MP7",
+  mp5sd: "MP5-SD",
+  ump45: "UMP-45",
+  p90: "P90",
+  bizon: "PP-Bizon",
+  mag7: "MAG-7",
+  nova: "Nova",
+  xm1014: "XM1014",
+  sawedoff: "Sawed-Off",
+  m249: "M249",
+  negev: "Negev",
+  taser: "Zeus x27",
+  zeus: "Zeus x27",
+  hegrenade: "HE Grenade",
+  flashbang: "Flashbang",
+  smokegrenade: "Smoke Grenade",
+  molotov: "Molotov",
+  incgrenade: "Incendiary",
+  inferno: "Fire",
+  decoy: "Decoy",
+  c4: "C4",
+  planted_c4: "C4",
+  knife: "Knife",
+};
+
+function csWeaponName(name) {
+  const raw = String(name || "").trim();
+  const key = raw.toLowerCase().replace(/^weapon_/, "");
+  if (CS2_WEAPON_NAMES[key]) return CS2_WEAPON_NAMES[key];
+  const compact = key.replace(/[^a-z0-9]/g, "");
+  if (CS2_WEAPON_NAMES[compact]) return CS2_WEAPON_NAMES[compact];
+  const alias = CS2_WEAPON_ALIASES[compact] || CS2_WEAPON_ALIASES[key];
+  if (alias && CS2_WEAPON_NAMES[alias]) return CS2_WEAPON_NAMES[alias];
+  if (key.includes("knife") || key.includes("bayonet") || key.includes("karambit")) return "Knife";
+  return raw;
+}
+
 function csPillarIcon(id) {
   const k = String(id || "").toLowerCase();
   if (k === "aim") return csMaskSpan("crosshair", "cs-mask cs-mask-sq");

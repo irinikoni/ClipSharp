@@ -209,7 +209,8 @@ function renderHighlights() {
       : `<span class="meta-text">(${h.hs_count}/${h.kills_count} HS)</span>`;
     const weaponsHtml = `<span class="wpn-list">${h.weapons.map((w) => {
       const ico = typeof csWeaponIcon === "function" ? csWeaponIcon(w) : "";
-      return `<span class="wpn-chip">${ico}<span>${esc(w)}</span></span>`;
+      const lbl = typeof csWeaponName === "function" ? csWeaponName(w) : w;
+      return `<span class="wpn-chip">${ico}<span>${esc(lbl)}</span></span>`;
     }).join("")}</span>`;
     const activeLabels = isSel
       ? varShort.filter(([vid]) => chosen.has(vid)).map(([, lbl]) => lbl)
@@ -256,8 +257,9 @@ function renderHighlights() {
         }).join("");
         const weapon = killField(k, "weapon", "Weapon") || "";
         const wIco = typeof csWeaponIcon === "function" ? csWeaponIcon(weapon) : "";
+        const wName = typeof csWeaponName === "function" ? csWeaponName(weapon) : weapon;
         const victim = killField(k, "victim", "Victim") || "";
-        return `<div class="tl-line"><span class="tl-gap">${esc(g)}</span><span class="tl-wpn">${wIco}<span>${esc(weapon)}</span></span><span class="tl-arr">→</span><span>${esc(victim)}</span><span class="tl-tags">${tagHtml}</span></div>`;
+        return `<div class="tl-line"><span class="tl-gap">${esc(g)}</span><span class="tl-wpn">${wIco}<span>${esc(wName)}</span></span><span class="tl-arr">→</span><span>${esc(victim)}</span><span class="tl-tags">${tagHtml}</span></div>`;
       }).join("");
       rows.push(`<tr class="tl-row-wrap"><td colspan="${hidePlayer ? 7 : 8}"><div class="tl-grid">${tlLines}</div></td></tr>`);
     }

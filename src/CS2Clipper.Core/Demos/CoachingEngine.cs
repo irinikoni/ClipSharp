@@ -478,7 +478,7 @@ public static class CoachingEngine
         }
 
         return byW.Values
-            .Where(w => w.Shots >= 10 || w.Kills >= 2)
+            .Where(w => w.Shots > 0 || w.Kills > 0 || w.Damage > 0)
             .Select(w =>
             {
                 List<CoachSprayBulletSummary>? pattern = null;
@@ -509,7 +509,6 @@ public static class CoachingEngine
             })
             .OrderByDescending(w => w.Kills)
             .ThenByDescending(w => w.Shots)
-            .Take(10)
             .ToList();
     }
 
