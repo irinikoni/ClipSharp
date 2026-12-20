@@ -1,6 +1,6 @@
-# Changelog - CS2 Clipper
+# Changelog - ClipSharp
 
-All notable changes across the full evolution of **CS2 Clipper**, from the initial Python v1.0 / v1.1.0 builds through the C# / .NET 10 rewrite, architecture merge, and Native AOT release.
+All notable changes across the full evolution of **ClipSharp**, from the initial Python v1.0 / v1.1.0 builds through the C# / .NET 10 rewrite, architecture merge, and Native AOT release.
 
 ---
 
@@ -29,7 +29,7 @@ All notable changes across the full evolution of **CS2 Clipper**, from the initi
 - **Hype Moments:** server-side sliding-window detection for local/toggled players, individual effort renders with auto-cut disabled, and explicit Regular, Aura, and tick-aligned split-screen Collage compositions. The Hype tab supports player selection and bounded window/kill thresholds; browser-supplied identities and paths are re-resolved server-side inside the output folder.
 - Versioned, SHA-256-bound hidden timeline sidecars for Collage. Range captures account for the recorder's normalized render frames and 0.5s safety trim; legacy captures retain measured seek/preroll origins. Missing, stale, mismatched, or older-formula metadata fails closed with a re-render instruction.
 - Automatic nearest-Legacy-Pack delta acquisition for incompatible renders and Archive Packs. The app pins exact Steam depot manifests, shows reuse/disk estimates, waits for explicit confirmation, downloads only missing/changed chunks through official self-contained DepotDownloader 3.4.0, verifies every target hash and protocol, and atomically publishes the snapshot before sequential render resume.
-- Persistent saved-account/anonymous Steam authorization with an on-screen QR fallback; no Steam password is accepted. CS2 Clipper tries every saved Windows Steam login before showing QR, remembers the proven account across app closes and CS2Clipper.exe updates, and reads only public login names-not DepotDownloader's refresh token. The optional per-user downloader's package and executable SHA-256 hashes are pinned, while the main app remains Native AOT with no SteamKit2/protobuf-net dependency. Its QR refresh token is stored separately in DepotDownloader's Windows isolated storage and is not revoked by CS2 Clipper's Steam logout.
+- Persistent saved-account/anonymous Steam authorization with an on-screen QR fallback; no Steam password is accepted. ClipSharp tries every saved Windows Steam login before showing QR, remembers the proven account across app closes and ClipSharp.exe updates, and reads only public login names-not DepotDownloader's refresh token. The optional per-user downloader's package and executable SHA-256 hashes are pinned, while the main app remains Native AOT with no SteamKit2/protobuf-net dependency. Its QR refresh token is stored separately in DepotDownloader's Windows isolated storage and is not revoked by ClipSharp's Steam logout.
 - Safe reuse guards: verified unchanged non-readonly files only are hardlinked; changed/readonly files are independent copies; mutable/user-config paths are excluded; symlinks and reparse points are rejected; Steam idle state is checked before staging and publish; cleanup checks inode link counts and never follows reparse points.
 - Auto Delta and Guided actions in Archive Packs, plus confirmation, progress, QR, cancellation, final-pass downloaded-byte reporting, and guided fallback UI. Automatic acquisition added two IPC routes; Hype detection/composition added two more, bringing the current router to 46 methods.
 
@@ -42,7 +42,7 @@ All notable changes across the full evolution of **CS2 Clipper**, from the initi
 - Fixed DepotDownloader account/depot error classification: depot-specific denials, including an exit-zero `2347777` denial after 12 successful depot manifests, are no longer mislabeled as rejected logins or hidden inside unrelated manifest tails. QR account names are saved as soon as emitted, matching Windows Steam login names can reuse DepotDownloader's own token, and required depot denials fail closed with the exact account/depot plus guided fallback.
 - Auto Delta no longer derails into QR login on optional depot denials (commit `daf9db8`): a `not available from this account` line is fatal only when that depot was explicitly pinned via `-depot` (download mode); in manifest-only mode DepotDownloader's graceful skip is reported as information, and the live install's `InstalledDepots` confirms such depots are not part of the account's CS2. Every invocation - real process or test double - now shares one `AnalyzeProcessOutput` path, so the behavior is regression-tested end to end.
 - Fixed automatic delta acquisition failing payload verification on Valve's size-0 placeholder manifest entries (commit `e851f2b`): depot 2347779 ships `game/csgo/import_scripts/utils/__init__.py` as size 0 with an all-zeros SHA-1 sentinel instead of the real empty-file hash, which no content can ever match. The manifest parser normalizes the sentinel to the canonical empty-file SHA-1 (`da39a3ee…`), so real empty files from the base build or live install are exact reuse matches and verify; corrupt non-empty entries still fail closed.
-- Made DepotDownloader sign-in persistent across app closes and CS2Clipper.exe updates: every saved Windows Steam account is tried before QR, the successful account is preferred on the next launch, and depot-access failures no longer erase a valid saved login. Fresh-backend restart/update simulations and QR-fallback ordering are covered by regression tests.
+- Made DepotDownloader sign-in persistent across app closes and ClipSharp.exe updates: every saved Windows Steam account is tried before QR, the successful account is preferred on the next launch, and depot-access failures no longer erase a valid saved login. Fresh-backend restart/update simulations and QR-fallback ordering are covered by regression tests.
 - Fixed incomplete guided/delta snapshots: guided mode now enumerates the entire dedicated CS2 root rather than only `game/`, includes static `csgo_lv` and top-level content, copies CSGO configs and runtime signatures independently, and rejects versioned snapshots missing a nonempty `game/csgo/cfg/user_keys_default.vcfg`. Automatic planning includes required game configs and low-violence content while never hardlinking mutable files.
 - Automatic acquisition now repairs prior incomplete snapshots instead of ignoring their existing payloads. Routing still rejects incomplete trees, but acquisition may read them as hash-verified repair sources; incomplete-base and default current-live fallback matches are always independent copies, never hardlinks. Exact local matches reduce the confirmed download to missing/changed data, every staged file is reverified before publication, the original incomplete folder is quarantined rather than deleted, and `fallback_reused_bytes` reports the live-copy portion separately in status/IPC and metadata.
 - Render cancellation/window close now terminates and waits for CS2 before config restoration; failed cleanup retains the backup instead of claiming success.
@@ -76,8 +76,8 @@ All notable changes across the full evolution of **CS2 Clipper**, from the initi
 - Documentation now describes the native GC client, guided snapshots, actual IPC count, App service ownership, and conditional publisher-digest verification.
 
 ### Verification
-- `dotnet build CS2Clipper.sln --nologo`: **0 warnings, 0 errors**.
-- `dotnet test CS2Clipper.sln --nologo`: **175/175 passed** - 133 Core regression tests plus 42 App tests, including live-first clip routing, verified-snapshot fallback with zero manifest/file downloader calls, incomplete-base/live-copy repair with quarantine preservation and exact fallback accounting, incomplete-snapshot rejection before confirmed acquisition, guided checkpoint planning, nearest-base delta planning, grouped depot arguments, base-preserving in-place writes, corrupt-download rejection, cancellation, Steam-idle guards, attempt idempotency, sequential render acquisition, missing/locked Steam manifest handling, Steam restore waits, override fallback, exact snapshot/`steam.inf` completion, full-root/config/`csgo_lv` payload coverage, independent runtime-file copies, QR lifecycle, depot-access/login classification, persistent multi-account reuse across restarts/updates, QR-fallback ordering, snapshot-gate contention, legacy seek retry timing, signon readiness/timeout, post-lock end-tick polling, and actual CS2 fatal-line detection regressions, plus public share-code vectors, CSDM identity/final-path handling, seed validation, HTTP 202/412 behavior, crawl-position persistence, and GC account correlation. Core tests run serially because the snapshot gate is process-wide.
+- `dotnet build ClipSharp.sln --nologo`: **0 warnings, 0 errors**.
+- `dotnet test ClipSharp.sln --nologo`: **175/175 passed** - 133 Core regression tests plus 42 App tests, including live-first clip routing, verified-snapshot fallback with zero manifest/file downloader calls, incomplete-base/live-copy repair with quarantine preservation and exact fallback accounting, incomplete-snapshot rejection before confirmed acquisition, guided checkpoint planning, nearest-base delta planning, grouped depot arguments, base-preserving in-place writes, corrupt-download rejection, cancellation, Steam-idle guards, attempt idempotency, sequential render acquisition, missing/locked Steam manifest handling, Steam restore waits, override fallback, exact snapshot/`steam.inf` completion, full-root/config/`csgo_lv` payload coverage, independent runtime-file copies, QR lifecycle, depot-access/login classification, persistent multi-account reuse across restarts/updates, QR-fallback ordering, snapshot-gate contention, legacy seek retry timing, signon readiness/timeout, post-lock end-tick polling, and actual CS2 fatal-line detection regressions, plus public share-code vectors, CSDM identity/final-path handling, seed validation, HTTP 202/412 behavior, crawl-position persistence, and GC account correlation. Core tests run serially because the snapshot gate is process-wide.
 - The final Hype Native AOT exe (23,913,984 bytes, SHA-256 `db0af6fab6484adca418a164e76f3519d07b40ed79d320576db6607d9a8dcff8`) passed real Mirage/14141 and Inferno/14202 self-tests. Actual installed-app UI verification covered 112 detected moments with all 88 players selected, stale-sidecar rejection, version-2 range origins 48098/48217 and legacy origins 43834.8/44154.52, individual renders, and Regular/Aura/Collage outputs. Every final MP4 full-decoded with exit 0; frame audits found no relative cell desync beyond the documented 50 ms legacy sampling bound.
 - The installed app's Sync Matches completed with 0 kept, 0 discarded, 0 expired and no error; no newer match required download. Actual older-match grabbing still requires a valid older same-account share code, and 1.41.6.7 remains gated on Steam Mobile QR approval.
 - At the service refactor, the router was compared with the pre-refactor bridge: **42/42 IPC methods preserved**, with no additions, removals, or reordering. Automatic acquisition subsequently added two routes and Hype added two more, bringing the current total to 46; all 43 distinct current JS calls map to existing routes.
@@ -111,14 +111,14 @@ Full handover document: **`handover.md`** (repo root) - architecture, file-by-fi
 ### Changed
 - **True Native AOT standalone executable (`21.47 MB`, `22,516,736 B`)** - **−82.3% size** vs v2.0.0 uncompressed (`121.57 MB`) and **−60.0%** vs v2.0.0 compressed (`53.69 MB`), with **startup/idle RAM down to `79.1 MB`** (vs `133.2 MB` / `226.3 MB`).
 - **Removed heavy/non-AOT dependencies:** `SteamKit2`, `protobuf-net` (`Reflection.Emit`), `QRCoder`, `WinForms`, and managed `Microsoft.Web.WebView2` wrapper (`0` remaining references).
-- **Replaced UI host with raw Win32 + WebView2 C-API COM (`CS2Clipper.App`):**
+- **Replaced UI host with raw Win32 + WebView2 C-API COM (`ClipSharp.App`):**
   - Added `WebView2Host.cs` using verified `WebView2.h` (`1.0.4402.50`) IIDs and vtable slots.
   - Rewrote `MainWindow.cs` (`CreateWindowExW`, `Shell_NotifyIconW` tray notifications, `WM_APP_DISPATCH` UI marshaling, SHA-256 content-stamped `wwwroot/` extraction).
   - Rewrote `NativeDialogs.cs` (`GetOpenFileNameW`, `SHBrowseForFolderW`, `OpenClipboard`, `MessageBoxW`).
   - Rewrote `TaskbarProgress.cs` (`CoCreateInstance` + raw `ITaskbarList3` vtable slots `3/9/10`).
-  - Added `NativeBootstrap.cs` to extract & preload embedded `WebView2Loader.dll` and `e_sqlite3.dll` into `%LOCALAPPDATA%\CS2Clipper\native\`.
+  - Added `NativeBootstrap.cs` to extract & preload embedded `WebView2Loader.dll` and `e_sqlite3.dll` into `%LOCALAPPDATA%\ClipSharp\native\`.
   - Added `app.manifest` (`PerMonitorV2` DPI awareness).
-- **Replaced `SteamKit2` + `protobuf-net` with minimal zero-reflection Steam client (`CS2Clipper.Core.Steam`):**
+- **Replaced `SteamKit2` + `protobuf-net` with minimal zero-reflection Steam client (`ClipSharp.Core.Steam`):**
   - Rewrote `SteamSessionManager.cs` to use HTTPS QR auth (`IAuthenticationService`) + raw `ClientWebSocket` CM + `EMsg.Multi` + CS2 GC (`9147 → 9139`).
   - Rewrote `Cs2GcMessages.cs` using `Google.Protobuf` `CodedOutputStream`/`CodedInputStream`.
   - Added pure-C# `QrSvgEncoder.cs` (Byte mode, ECC-L, Versions 1–6 → SVG data URI).
@@ -134,8 +134,8 @@ Full handover document: **`handover.md`** (repo root) - architecture, file-by-fi
 - Fixed `--selftest-demo` path handling when demo path contains spaces.
 
 ### Verified
-- `dotnet build CS2Clipper.sln --nologo`: `0 Warning(s), 0 Error(s)`
-- `dotnet test CS2Clipper.sln --nologo`: **`23/23 passed`** (+4 tests: `QrSvgEncoder`, `Google.Protobuf` GC codec round-trip, JWT `SteamId64` parsing, `CoreJsonContext`)
+- `dotnet build ClipSharp.sln --nologo`: `0 Warning(s), 0 Error(s)`
+- `dotnet test ClipSharp.sln --nologo`: **`23/23 passed`** (+4 tests: `QrSvgEncoder`, `Google.Protobuf` GC codec round-trip, JWT `SteamId64` parsing, `CoreJsonContext`)
 - `dotnet publish -c Release -r win-x64 -p:PublishAot=true`: `0 Warning(s), 0 Error(s)`
 - `node --check`: `app.js` and `proxy/worker.js` passed; `39/39` JS IPC methods mapped
 - Isolated `%TEMP%` smoke test: `SELFTEST_EXIT=0` (`de_inferno`, `11` players, `11` rounds, proto `14202`, `qrlen=7982`); GUI `RESPONDING=True`, `MEM_MB=79.1`, zero errors in `app.log`
@@ -152,14 +152,14 @@ Full handover document: **`handover.md`** (repo root) - architecture, file-by-fi
 - **Background CS2 recording** (`background_cs2`, `HWND_BOTTOM`, no minimize / no focus steal).
 - **Fatal error & hang kill-switches** (`NETWORK_DISCONNECT_REPLAY_INCOMPATIBLE`, `>3.5s` error kill, `>25s` post-playback kill, `>10s` post-VConsole-close kill), single retry on transient failure, `Output FPS` (`60`/`30`), `30 FPS` capture option, and automatic GPU→CPU `libx264` fallback.
 - **Strict 2-pass `libx264` Discord compression** (`995,000 * targetMb`, adaptive audio `64/96/128` kbps, smart `540p/720p/30fps` scaling, tight retry).
-- **Compressed demo ingestion** (`.dem.gz`, `.dem.bz2`, `.zip`) with `PBDEMS2` header check and atomic rename into `%LOCALAPPDATA%\CS2Clipper\extracted_demos\`.
+- **Compressed demo ingestion** (`.dem.gz`, `.dem.bz2`, `.zip`) with `PBDEMS2` header check and atomic rename into `%LOCALAPPDATA%\ClipSharp\extracted_demos\`.
 - **Player alias tracking** across matches for Demos search.
 - **Strict archived-build deletion guards** (`DeleteArchivedBuildSafe` protects live Steam CS2, Steam library folders, Archive Root, container dirs, and external folders).
 - **Single-instance window focusing**, `Reset(preservePaths: true)`, and `favicon.ico` embedded as EXE/window/tray icon.
 - *(Intentionally omitted `CF_HDROP` Copy File button per user preference.)*
 
 ### Added (Single-File Packaging & Size Reduction)
-- Embedded `wwwroot/` and `blueprints/*.json` into `CS2Clipper.exe` (`dist/CS2Clipper/` contains **only `CS2Clipper.exe`**).
+- Embedded `wwwroot/` and `blueprints/*.json` into `ClipSharp.exe` (`dist/ClipSharp/` contains **only `ClipSharp.exe`**).
 - Added `<SatelliteResourceLanguages>en</SatelliteResourceLanguages>` (`127.5 MB` → `121.57 MB`).
 - Verified `-p:EnableCompressionInSingleFile=true` reduced self-contained build from `121.57 MB` → `53.69 MB` (`56,295,371 B`).
 
@@ -201,7 +201,7 @@ Full handover document: **`handover.md`** (repo root) - architecture, file-by-fi
 ---
 
 ## [1.5.0] - 2026-12-18 (Initial C# / .NET 10 Rewrite)
-- Rewrote Python backend into native C# / .NET 10 (`CS2Clipper.Core` + `CS2Clipper.App`) with zero Python/`snappy.dll` sidecars.
+- Rewrote Python backend into native C# / .NET 10 (`ClipSharp.Core` + `ClipSharp.App`) with zero Python/`snappy.dll` sidecars.
 - Added `DemoFile.Game.Cs` `.dem` parsing, single `SteamKit2` QR session (GC demo fetch + CDN diff downloads), Cloudflare Worker proxy (`proxy/worker.js` + `wrangler.toml`), Leanest Value Gate, SQLite `matches.db`, Always-Ready SHA-1 CAS pool + 0-byte NTFS hardlinks + `nlink == 1` GC, DPAPI `secrets.dat`, crash-safe `cs2_video.txt` guard, and WebView2 virtual-host MP4 streaming.
 - Fixed initial port bugs (`BZip2Stream` typo, `DemoFile.Game.Cs` property names, GC `IExtensible`, `SteamContent` APIs, SQLite lock & read-only cleanup in tests).
 - Verified `8/8` unit tests and smoke-tested live local `de_inferno` `.dem` recording.
@@ -215,5 +215,5 @@ Full handover document: **`handover.md`** (repo root) - architecture, file-by-fi
 
 ---
 
-## [1.0.0] - Initial Baseline (Python Build - `CS2Clipper.exe`, `11.6 MB`)
-- Bundled Python 3.13, `snappy.dll`, localhost HTTP server + Chromium UI, `blur` (`f0e/blur`) & FFmpeg auto-install into `%LOCALAPPDATA%\CS2Clipper\deps\`, warmup filtering, VConsole2 capture, and safe `cs2_video.txt` backup/restore.
+## [1.0.0] - Initial Baseline (Python Build - `ClipSharp.exe`, `11.6 MB`)
+- Bundled Python 3.13, `snappy.dll`, localhost HTTP server + Chromium UI, `blur` (`f0e/blur`) & FFmpeg auto-install into `%LOCALAPPDATA%\ClipSharp\deps\`, warmup filtering, VConsole2 capture, and safe `cs2_video.txt` backup/restore.

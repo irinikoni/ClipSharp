@@ -1,4 +1,4 @@
-# CS2 Clipper — Design System (`MASTER.md`)
+# ClipSharp — Design System (`MASTER.md`)
 
 **Aesthetic Stance:** Industrial Utilitarian / Tactical HUD (Zero-dependency WebView2 Desktop App).  
 **Runtime:** Embedded Microsoft Edge WebView2 over C# Native AOT. 100% offline bundled fonts (`Barlow`, `Barlow Condensed`, `JetBrains Mono`).

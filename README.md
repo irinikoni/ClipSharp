@@ -1,6 +1,6 @@
 <div align="center">
-  <img src="docs/icon.png" alt="CS2 Clipper" width="64" height="64" />
-  <h1>CS2 Clipper</h1>
+  <img src="docs/icon.png" alt="ClipSharp" width="64" height="64" />
+  <h1>ClipSharp</h1>
   <p><strong>Native Windows app for CS2 demo scanning, POV clip rendering, and offline coaching.</strong></p>
   <p>
     <img src="https://img.shields.io/badge/platform-Windows%20x64-1f2937?style=flat-square&labelColor=0b0e14" alt="Platform" />
@@ -17,26 +17,26 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/demos.png" alt="CS2 Clipper Demos view with official CS2 weapon icons, highlight badges, and protocol tags" width="100%" />
+  <img src="docs/screenshots/demos.png" alt="ClipSharp Demos view with official CS2 weapon icons, highlight badges, and protocol tags" width="100%" />
 </p>
 
 <details>
   <summary><strong>More screenshots (Spray Pattern &amp; Settings)</strong></summary>
   <br />
   <p><strong>Spray Pattern &amp; Coach</strong></p>
-  <img src="docs/screenshots/spray.png" alt="CS2 Clipper Coach and Spray Pattern visualizer comparing actual pull-down path against ideal CS2 pattern" width="100%" />
+  <img src="docs/screenshots/spray.png" alt="ClipSharp Coach and Spray Pattern visualizer comparing actual pull-down path against ideal CS2 pattern" width="100%" />
   <br /><br />
   <p><strong>Settings</strong></p>
-  <img src="docs/screenshots/settings.png" alt="CS2 Clipper Settings view" width="100%" />
+  <img src="docs/screenshots/settings.png" alt="ClipSharp Settings view" width="100%" />
 </details>
 
 ---
 
 ## Quick Start
-1. Download **`CS2Clipper-Win64.zip`** (or **`CS2Clipper.exe`**) from the **Releases** page.
+1. Download **`ClipSharp-Win64.zip`** (or **`ClipSharp.exe`**) from the **Releases** page.
    - Fits in a ~10.9 MB ZIP with zero sidecar installers.
    - Unsigned builds trigger Windows SmartScreen once: click **More info -> Run anyway**, or verify `SHA256SUMS.txt` (see [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md)).
-2. Open **`CS2Clipper.exe`**. First launch opens the **Setup** modal to install recording tools over HTTPS into `%LOCALAPPDATA%\CS2Clipper\deps` (no admin needed for FFmpeg):
+2. Open **`ClipSharp.exe`**. First launch opens the **Setup** modal to install recording tools over HTTPS into `%LOCALAPPDATA%\ClipSharp\deps` (no admin needed for FFmpeg):
    - **`blur + FFmpeg` (recommended):** Installs [`f0e/blur`](https://github.com/f0e/blur/releases) (`blur-cli`, portable VapourSynth/SVP, FFmpeg, and VC++ Redistributable).
    - **`FFmpeg only`:** Lightweight 60/30 FPS output without motion blur.
 3. Click **Scan** for local demos, drag and drop `.dem` files (`.dem`, `.dem.gz`, `.dem.bz2`, and `.zip` auto-extract), or hit **Sync** to pull recent matchmaking matches via Steam QR sign-in.
@@ -52,7 +52,7 @@
 - **Steam Demo Sync & Value Gate:** Native WebSocket/GC client for QR sign-in and demo URL resolution (works with your own Web API key or the optional Cloudflare Worker proxy in `proxy/worker.js`). Keeps `3K+`, `1v2+` clutches, and high-score special `2K` rounds while saving stats from discarded demos before deleting the `.dem`.
 - **CS2 GSI & Discord Webhooks:** Local Game State Integration listener triggers match-end sync automatically when a game finishes, and finished clips can auto-post to a Discord webhook (`20/50/100 MB` limits).
 - **Hardware auto-tuning & low RAM:** Boots with `HardwareAutoTuner` (parallel scan sizing + NVENC/AMF/QSV detection), trims working-set memory after scans and when hidden to tray (`K32EmptyWorkingSet`), and switches WebView2 to low-memory mode when unfocused or minimized. Closing via `X` exits cleanly; the 4th titlebar button hides headless to the tray.
-- **Zero localhost HTTP server:** Serves UI assets (`app.cs2clipper.local`), MP4 range streaming (`videos.cs2clipper.local`), and thumbnails (`thumbs.cs2clipper.local`) through WebView2 virtual hosts with strict IPC origin verification and **56** source-generated JSON routes.
+- **Zero localhost HTTP server:** Serves UI assets (`app.clipsharp.local`), MP4 range streaming (`videos.cs2clipper.local`), and thumbnails (`thumbs.cs2clipper.local`) through WebView2 virtual hosts with strict IPC origin verification and **56** source-generated JSON routes.
 
 ---
 
@@ -72,20 +72,20 @@ Toggle any combination per highlight. **`Cine`**, **`0.5x`**, and **`Tight`** re
 ---
 
 ## Older Demos & Multi-Build Archive
-When Valve bumps the CS2 demo protocol, older `.dem` files need a matching Steam checkpoint build. CS2 Clipper checks each demo's protocol and picks the best available route automatically:
+When Valve bumps the CS2 demo protocol, older `.dem` files need a matching Steam checkpoint build. ClipSharp checks each demo's protocol and picks the best available route automatically:
 
 1. **Compatible active or archived build first:** Plays immediately if your live CS2 install or a verified snapshot folder matches the demo protocol.
 2. **Automatic delta snapshot (`Auto Delta`):** Picks the closest compatible build, plans a SHA-1-verified delta using the optional pinned `DepotDownloader 3.4.0` tool, reuses identical files via **0-byte NTFS hardlinks** (never hardlinks to your live Steam folder), and waits for confirmation before downloading a single byte.
 3. **Guided Steam snapshots:** No extra login needed. Guides you through Steam's `Properties -> Betas` switch and saves a verified local snapshot.
 
-> If QR login is used for DepotDownloader, its refresh token lives in DepotDownloader's own Windows isolated storage, separate from CS2 Clipper's Steam login. CS2 Clipper stores only the account name, never the token.
+> If QR login is used for DepotDownloader, its refresh token lives in DepotDownloader's own Windows isolated storage, separate from ClipSharp's Steam login. ClipSharp stores only the account name, never the token.
 
 ---
 
 ## Safety & Privacy
 - **100% local and offline by default:** No analytics, no telemetry, no crash uploads. The update checker in **Setup** only hits GitHub when you click **Check Updates**.
 - **DPAPI-encrypted secrets:** Steam refresh token, Match Auth Code, optional Web API key, and Discord webhook URL are encrypted to the current Windows user.
-- **Crash-safe CS2 config backups:** `cs2_video.txt` and temporary configs are backed up to `%LOCALAPPDATA%\CS2Clipper\config_backup\` (preserving Read-Only flags) and restored after every render or on next launch after a crash.
+- **Crash-safe CS2 config backups:** `cs2_video.txt` and temporary configs are backed up to `%LOCALAPPDATA%\ClipSharp\config_backup\` (preserving Read-Only flags) and restored after every render or on next launch after a crash.
 - **Offline playback only:** Launches CS2 with `-insecure` strictly for local demo playback. Never patches game binaries and never kills an active match without asking.
 
 ---
@@ -95,16 +95,16 @@ Requires **Windows 10/11 (x64)**, **.NET 10 SDK**, and **Visual Studio Build Too
 
 ```powershell
 # Run all 225 unit and regression tests (190 Core + 35 App)
-dotnet test CS2Clipper.sln --nologo -v minimal
+dotnet test ClipSharp.sln --nologo -v minimal
 
 # Run Debug build
-dotnet run --project src/CS2Clipper.App
+dotnet run --project src/ClipSharp.App
 
-# Publish standalone Native AOT binary (dist/CS2Clipper/CS2Clipper.exe)
-dotnet publish src/CS2Clipper.App/CS2Clipper.App.csproj -c Release -r win-x64 -p:PublishAot=true --nologo -o dist/CS2Clipper
+# Publish standalone Native AOT binary (dist/ClipSharp/ClipSharp.exe)
+dotnet publish src/ClipSharp.App/ClipSharp.App.csproj -c Release -r win-x64 -p:PublishAot=true --nologo -o dist/ClipSharp
 
 # Verify the compiled binary end-to-end against any local .dem
-.\dist\CS2Clipper\CS2Clipper.exe --selftest-demo path\to\match.dem
+.\dist\ClipSharp\ClipSharp.exe --selftest-demo path\to\match.dem
 ```
 
 Pushing a version tag (`git tag v2.1.0 && git push --tags`) runs [`.github/workflows/release.yml`](.github/workflows/release.yml) on `windows-latest` to check JS syntax, run tests, compile Native AOT, generate `SHA256SUMS.txt`, and publish the GitHub Release.

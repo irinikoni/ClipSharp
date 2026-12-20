@@ -1,6 +1,6 @@
-# CS2 Clipper v2.1.0 - Overall Architecture
+# ClipSharp v2.1.0 - Overall Architecture
 
-CS2 Clipper is a standalone Windows x64 desktop app compiled with **.NET 10 Native AOT** (`24.1 MiB`, `25,271,296 B`, single `.exe`, zero `.NET` or Python runtime required). It scans CS2 `.dem` replays, auto-fetches Valve Matchmaking demos using a **Leanest Value Gate**, runs offline Tier 1 + Tier 2 coaching analytics (including Spray Pattern overlays), keeps older CS2 checkpoint builds ready side-by-side via **0-byte NTFS hardlinks**, and captures/encodes high-FPS POV highlight clips via CS2's VConsole2 + FFmpeg / `blur-cli`.
+ClipSharp is a standalone Windows x64 desktop app compiled with **.NET 10 Native AOT** (`24.1 MiB`, `25,271,296 B`, single `.exe`, zero `.NET` or Python runtime required). It scans CS2 `.dem` replays, auto-fetches Valve Matchmaking demos using a **Leanest Value Gate**, runs offline Tier 1 + Tier 2 coaching analytics (including Spray Pattern overlays), keeps older CS2 checkpoint builds ready side-by-side via **0-byte NTFS hardlinks**, and captures/encodes high-FPS POV highlight clips via CS2's VConsole2 + FFmpeg / `blur-cli`.
 
 ---
 
@@ -9,11 +9,11 @@ CS2 Clipper is a standalone Windows x64 desktop app compiled with **.NET 10 Nati
 ```mermaid
 flowchart TD
     UI["WebView2 UI (wwwroot/)\nindex.html • app.js • styles.css"]
-    HOST["CS2Clipper.App (Raw Win32 + COM)\nMainWindow • WebView2Host • NativeDialogs\nNativeBootstrap • TaskbarProgress"]
+    HOST["ClipSharp.App (Raw Win32 + COM)\nMainWindow • WebView2Host • NativeDialogs\nNativeBootstrap • TaskbarProgress"]
     IPC["IpcBridge (thin JSON router)\n56 typed IPC methods • Origin-checked"]
     APPSVC["App Services\nAppServiceRegistry • Scan • Render • Archive\nSteam • Settings • Clips • Coach • GSI • Webhook"]
 
-    subgraph CORE["CS2Clipper.Core (Native AOT, Zero Reflection)"]
+    subgraph CORE["ClipSharp.Core (Native AOT, Zero Reflection)"]
         CFG["Config & Diagnostics\nAppSettings • SettingsStore • AppLog\nVariantDefinitions • CoreJsonContext"]
         STEAM["Steam & Auto-Fetch\nSteamSessionManager (HTTPS QR + WS CM/GC)\nCs2GcMessages (Google.Protobuf)\nQrSvgEncoder • ShareCodeCodec\nMatchFetcherService"]
         DEMO["Demos, Value Gate & Coach\nDemoAnalyzer (DemoFile.Game.Cs)\nCoachingTelemetry • CoachingEngine • WorkshopCatalog\nDemoTriageService (.dem/.gz/.bz2/.zip)\nValueGatePolicy"]
@@ -24,7 +24,7 @@ flowchart TD
     end
 
     EXT1["CS2 Client(s)\nLive + Archived Builds"]
-    EXT2["FFmpeg / blur-cli\n(%LOCALAPPDATA%\\CS2Clipper\\deps)"]
+    EXT2["FFmpeg / blur-cli\n(%LOCALAPPDATA%\\ClipSharp\\deps)"]
     EXT3["Steam Network\nAuth WebAPI • WS CM • GC 9147\nCloudflare Worker Proxy (optional)"]
     EXT4["Official DepotDownloader 3.4.0\nOptional per-user tool • pinned manifests/chunks"]
 
@@ -44,8 +44,8 @@ flowchart TD
 ## 2. Solution & Packaging Layout
 
 ```text
-CS2ClipperNet/
-├── CS2Clipper.sln
+ClipSharp/
+├── ClipSharp.sln
 ├── ARCHITECTURE.md
 ├── CHANGELOG.md
 ├── README.md
@@ -56,25 +56,25 @@ CS2ClipperNet/
 │   ├── worker.js
 │   └── wrangler.toml
 ├── src/
-│   ├── CS2Clipper.App/         # Win32 + WebView2 COM host + embedded assets (Native AOT)
+│   ├── ClipSharp.App/         # Win32 + WebView2 COM host + embedded assets (Native AOT)
 │   │   ├── Services/           # Composition root + scan/render/archive/Steam/Coach/GSI/webhook owners
 │   │   ├── IpcBridge.cs        # Thin JSON envelopes + 56-method router
 │   │   ├── MainWindow*.cs      # Split partial Win32 host + Tray/Taskbar/Assets
 │   │   ├── native/WebView2Loader.dll
 │   │   └── wwwroot/            # index.html, styles.css, js/*.js (8 files), fonts/*.woff2, favicon.ico
-│   └── CS2Clipper.Core/        # Pure core library (no WinForms / SteamKit2 / protobuf-net)
+│   └── ClipSharp.Core/        # Pure core library (no WinForms / SteamKit2 / protobuf-net)
 ├── tests/
-│   ├── CS2Clipper.Core.Tests/  # 190 xUnit unit & regression tests (serial: process-wide snapshot gate)
-│   └── CS2Clipper.App.Tests/   # 35 IPC protocol/DTO/settings/clip/render characterization tests
-└── dist/CS2Clipper/
-    └── CS2Clipper.exe          # Only file shipped (~23.9 MB raw / ~10.9 MB zip, Native AOT)
+│   ├── ClipSharp.Core.Tests/  # 190 xUnit unit & regression tests (serial: process-wide snapshot gate)
+│   └── ClipSharp.App.Tests/   # 35 IPC protocol/DTO/settings/clip/render characterization tests
+└── dist/ClipSharp/
+    └── ClipSharp.exe          # Only file shipped (~23.9 MB raw / ~10.9 MB zip, Native AOT)
 ```
 
 ### Embedded Single-File Resources
-`CS2Clipper.App.csproj` embeds:
-- `wwwroot/*` → extracted once per content SHA-256 stamp to `%LOCALAPPDATA%\CS2Clipper\wwwroot\`
+`ClipSharp.App.csproj` embeds:
+- `wwwroot/*` → extracted once per content SHA-256 stamp to `%LOCALAPPDATA%\ClipSharp\wwwroot\`
 - `blueprints/*.json` → loaded in-memory as fallback metadata (overridable by disk/remote HTTPS)
-- `native/WebView2Loader.dll` & `native/e_sqlite3.dll` → extracted & preloaded by `NativeBootstrap.Init()` into `%LOCALAPPDATA%\CS2Clipper\native\` before any WebView2 or SQLite call
+- `native/WebView2Loader.dll` & `native/e_sqlite3.dll` → extracted & preloaded by `NativeBootstrap.Init()` into `%LOCALAPPDATA%\ClipSharp\native\` before any WebView2 or SQLite call
 - `wwwroot/favicon.ico` → embedded PE `<ApplicationIcon>` and tray icon
 
 ### Runtime Dependencies (NuGet)
@@ -86,17 +86,17 @@ CS2ClipperNet/
 | `SharpCompress` `1.0.0` | `.dem.bz2` stream decompression | Trimmable |
 | `System.Security.Cryptography.ProtectedData` `10.0.16` | Windows DPAPI secret encryption | Bound to current Windows user |
 
-*(Zero `SteamKit2`, `protobuf-net`, `QRCoder`, `WinForms`, or managed `Microsoft.Web.WebView2` wrapper in the main app.)* Optional Auto Delta separately installs the official self-contained `DepotDownloader 3.4.0` under `%LOCALAPPDATA%\CS2Clipper\deps`; its zip and executable SHA-256 hashes are pinned, and it is not a NuGet dependency of either project.
+*(Zero `SteamKit2`, `protobuf-net`, `QRCoder`, `WinForms`, or managed `Microsoft.Web.WebView2` wrapper in the main app.)* Optional Auto Delta separately installs the official self-contained `DepotDownloader 3.4.0` under `%LOCALAPPDATA%\ClipSharp\deps`; its zip and executable SHA-256 hashes are pinned, and it is not a NuGet dependency of either project.
 
 ---
 
 ## 3. Core Subsystems
 
-### 3.1 Win32 Host & WebView2 COM Layer (`CS2Clipper.App`)
-- **`Program.cs`**: Runs `NativeBootstrap.Init()`, initializes OLE STA (`OleInitialize`), handles `--selftest-demo <path>` CLI verification, enforces single-instance mutex (`Local\CS2ClipperNet_SingleInstance`) focusing the existing window on relaunch, and calls `SafeConfigGuard.RecoverIfStale()`.
+### 3.1 Win32 Host & WebView2 COM Layer (`ClipSharp.App`)
+- **`Program.cs`**: Runs `NativeBootstrap.Init()`, initializes OLE STA (`OleInitialize`), handles `--selftest-demo <path>` CLI verification, enforces single-instance mutex (`Local\ClipSharp_SingleInstance`) focusing the existing window on relaunch, and calls `SafeConfigGuard.RecoverIfStale()`.
 - **`MainWindow.cs`**: Raw Win32 `CreateWindowExW` frameless window (`980x620` min size, persisted bounds, 4 top-bar controls: `Tray · Min · Max · Close`), `Shell_NotifyIconW` system tray balloon notifications, `WM_TIMER`-driven `TaskbarProgress` (`ITaskbarList3` via `CoCreateInstance` + vtable slots `3/9/10`), and a `ConcurrentQueue<Action>` + `WM_APP_DISPATCH` UI thread marshaler. `X` / `Alt+F4` always exits fully (prompting if a render is running); the dedicated **Minimize to Tray** button disposes WebView2 and trims working set via `HardwareAutoTuner.TrimWorkingSet()`.
 - **`WebView2Host.cs`**: Minimal unsafe COM wrapper over `WebView2Loader.dll` using verified `WebView2.h` (`1.0.4402.50`) IIDs & vtable slots, including `ICoreWebView2_19.put_MemoryUsageTargetLevel` (slot `120`) to drop WebView2 to low-memory mode on minimize/unfocus, plus lightweight `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` flags (extensions/sync/spellcheck/telemetry disabled, V8 old-space capped at `128 MB`, GPU decode intact). Exposes 3 virtual hosts (no open localhost HTTP port):
-  - `https://app.cs2clipper.local/` - UI assets (IPC origin strictly verified)
+  - `https://app.clipsharp.local/` - UI assets (IPC origin strictly verified)
   - `https://videos.cs2clipper.local/` - exported MP4 streaming with native range requests
   - `https://thumbs.cs2clipper.local/` - cached JPEG export thumbnails
   - Release builds disable DevTools and default context menus.
@@ -119,7 +119,7 @@ CS2ClipperNet/
    - Opens a raw `ClientWebSocket` to a Steam CM endpoint (`GetCMListForConnect/v1`), logs on with the refresh token (`EMsg 5514`), unpacks `EMsg.Multi` (`1`), sends `ClientGamesPlayed` (`742`) + `EMsgGCClientHello` (`4006`), waits for `EMsgGCClientWelcome` (`4004`), and requests `EMsgGCCStrike15_v2_MatchListRequestFullGameInfo` (`9147`) → `EMsgGCCStrike15_v2_MatchList` (`9139`).
    - On GC timeout (`null`), skips without marking `expired` so the next sync retries.
 4. **Compressed Ingestion & Triage (`DemoTriageService.cs` + `DemoAnalyzer.cs` + `ValueGatePolicy.cs`)**:
-   - Stream-extracts `.dem.bz2`, `.dem.gz`, and `.zip` into `%LOCALAPPDATA%\CS2Clipper\extracted_demos\`, validates the 7-byte `PBDEMS2` header, and atomically moves into place.
+   - Stream-extracts `.dem.bz2`, `.dem.gz`, and `.zip` into `%LOCALAPPDATA%\ClipSharp\extracted_demos\`, validates the 7-byte `PBDEMS2` header, and atomically moves into place.
    - `DemoAnalyzer` parses demos via `DemoFile.Game.Cs`, detects true server tickrate (`PacketEvents.SvcServerInfo.TickInterval` with `CsDemoParser.TickRate` fallback), handles `player_disconnect` in clutch tracking, tracks player aliases per `SteamId64`, and records action events (`WeaponFire`, `PlayerHurt`, `PlayerBlind`, grenades, bomb plant/defuse) for smart trimming.
    - **Leanest Value Gate**: Keeps matches with `3K+`, `1v2+` clutch win, or high-score special `2K` (`score >= 60`) in `archive\demos\<protocol>\`; immediately deletes low-value `.dem` blobs while recording metadata in `matches.db`.
 
@@ -128,7 +128,7 @@ CS2ClipperNet/
   - Scans **both** legacy `appcache\appinfo.vdf` and 2026 Steam sharded `appcache\appinfo\appinfo_*.vdf` (e.g. `appinfo_2e.vdf`) to list Valve's published CS2 checkpoint branches and release dates.
   - Reads live `appmanifest_730.acf` (`BetaKey`, `StateFlags`, download progress) and warns with an **Open CS2 in Steam** button if CS2 is left on a Beta branch.
 - **Automatic Nearest-Pack Delta (`GuidedSnapshotManager.Automatic.cs` + `DeltaAcquisitionPlanner.cs` + `DepotDownloaderBackend.cs`)**:
-  - Ranks eligible archived bases by protocol distance to the pinned target, then fetches exact branch manifests through official DepotDownloader 3.4.0. Anonymous access is attempted first; Steam QR authorization is shown only if required. The tool package and executable are SHA-256 pinned and installed per user on demand. Its QR refresh token is stored in DepotDownloader's own Windows isolated storage, separately from CS2 Clipper's DPAPI `secrets.dat` and Steam logout. `DepotConsoleReader` decodes each output line as strict UTF-8 with a CP437 fallback, preserving the tool's `0xDB` QR blocks and quiet-zone rows.
+  - Ranks eligible archived bases by protocol distance to the pinned target, then fetches exact branch manifests through official DepotDownloader 3.4.0. Anonymous access is attempted first; Steam QR authorization is shown only if required. The tool package and executable are SHA-256 pinned and installed per user on demand. Its QR refresh token is stored in DepotDownloader's own Windows isolated storage, separately from ClipSharp's DPAPI `secrets.dat` and Steam logout. `DepotConsoleReader` decodes each output line as strict UTF-8 with a CP437 fallback, preserving the tool's `0xDB` QR blocks and quiet-zone rows.
   - Prior incomplete live/branch snapshots remain excluded from routing but may be read as repair bases during automatic acquisition. Opt-in discovery is read-only and never migrates/marks them. `IsComplete=false` and the default current-live fallback always use independent copies, never hardlinks; exact live matches are accepted only after Steam idle checks, and every staged file is rehashed before publish. The original incomplete destination is quarantined rather than deleted, and `fallback_reused_bytes` reports the live-copy portion separately in status/IPC and metadata.
   - Shows the base pack, base/live reused bytes separately, changed/missing data, and additional disk before confirmation. **No game file-data download starts before explicit confirmation.** A missing base is labeled as a full-build fallback, never as a minimal delta.
   - Hash-compares every candidate reuse file. Only verified unchanged, non-readonly, non-reparse files from complete archived bases are hardlinked into isolated staging; incomplete-base, changed/readonly, config/signature, and live-fallback files are independent copies. Mutable cfg/replay/movie paths and user-config flags are excluded, symlinks are rejected, and Steam must be known idle before staging and again before publish.
@@ -170,7 +170,7 @@ CS2ClipperNet/
 
 ## 4. Local Storage & Logs
 
-All app data lives under `%LOCALAPPDATA%\CS2Clipper\`:
+All app data lives under `%LOCALAPPDATA%\ClipSharp\`:
 - `settings.json` - user settings (atomic temp-write; `Reset(preservePaths: true)` keeps paths/archive/proxy)
 - `secrets.dat` - DPAPI-encrypted Steam refresh token, Match Auth Code, optional Web API key
 - `matches.db` - SQLite WAL ledger (`accounts`, `matches`, `file_hash_cache`, `archive_packs`)
