@@ -1,20 +1,20 @@
-<p align="center">
+<div align="center">
   <img src="docs/icon.png" alt="CS2 Clipper" width="64" height="64" />
-</p>
-
-<h1 align="center">CS2 Clipper</h1>
-<p align="center"><strong>Native Windows desktop app for scanning Counter-Strike 2 demos, rendering smooth POV clips, and reviewing offline coaching stats.</strong></p>
+  <h1>CS2 Clipper</h1>
+  <p><strong>Native Windows app for CS2 demo scanning, POV clip rendering, and offline coaching.</strong></p>
+  <p>
+    <img src="https://img.shields.io/badge/platform-Windows%20x64-1f2937?style=flat-square&labelColor=0b0e14" alt="Platform" />
+    <img src="https://img.shields.io/badge/build-Native%20AOT-f59e0b?style=flat-square&labelColor=0b0e14" alt="Build" />
+    <img src="https://img.shields.io/badge/zip-~10.9%20MB-10b981?style=flat-square&labelColor=0b0e14" alt="ZIP Size" />
+    <img src="https://img.shields.io/badge/runtime-none-10b981?style=flat-square&labelColor=0b0e14" alt="Runtime" />
+    <img src="https://img.shields.io/badge/tests-225%20passing-38bdf8?style=flat-square&labelColor=0b0e14" alt="Tests" />
+    <img src="https://img.shields.io/badge/license-MIT-94a3b8?style=flat-square&labelColor=0b0e14" alt="License" />
+  </p>
+</div>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-1f2937?style=flat-square&labelColor=0b0e14" alt="Platform" />
-  <img src="https://img.shields.io/badge/build-Native%20AOT%20Win64-f59e0b?style=flat-square&labelColor=0b0e14" alt="Build" />
-  <img src="https://img.shields.io/badge/exe-~24.5%20MB%20%2F%20~10.9%20MB%20zip-10b981?style=flat-square&labelColor=0b0e14" alt="Size" />
-  <img src="https://img.shields.io/badge/runtime-none%20required-10b981?style=flat-square&labelColor=0b0e14" alt="Runtime" />
-  <img src="https://img.shields.io/badge/tests-225%20passing-38bdf8?style=flat-square&labelColor=0b0e14" alt="Tests" />
-  <img src="https://img.shields.io/badge/license-MIT-94a3b8?style=flat-square&labelColor=0b0e14" alt="License" />
+  No Python, Node, or .NET runtime required. One standalone Win64 executable with embedded WebView2, offline fonts, and 53 CS2 Panorama SVG icons.
 </p>
-
-No Python, no Node, no `.NET` runtime needed on your PC. Everything runs inside one standalone Win64 executable backed by embedded Microsoft Edge WebView2, bundled offline fonts (`Barlow`, `Barlow Condensed`, `JetBrains Mono`), and 53 official CS2 Panorama SVG weapon/equipment icons.
 
 <p align="center">
   <img src="docs/screenshots/demos.png" alt="CS2 Clipper Demos view with official CS2 weapon icons, highlight badges, and protocol tags" width="100%" />
@@ -22,8 +22,10 @@ No Python, no Node, no `.NET` runtime needed on your PC. Everything runs inside 
 
 <details>
   <summary><strong>More screenshots (Spray Pattern &amp; Settings)</strong></summary>
+  <br />
   <p><strong>Spray Pattern &amp; Coach</strong></p>
   <img src="docs/screenshots/spray.png" alt="CS2 Clipper Coach and Spray Pattern visualizer comparing actual pull-down path against ideal CS2 pattern" width="100%" />
+  <br /><br />
   <p><strong>Settings</strong></p>
   <img src="docs/screenshots/settings.png" alt="CS2 Clipper Settings view" width="100%" />
 </details>
