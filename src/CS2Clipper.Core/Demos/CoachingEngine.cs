@@ -292,21 +292,26 @@ public static class CoachingEngine
         double earlyCrouchPct = Math.Round(discSum.EarlyRifleShots > 0 ? discSum.EarlyCrouchShots * 100.0 / discSum.EarlyRifleShots : 0, 1);
         double selfBlindPct = discSum.SelfBlindDeaths * 100.0 / dDen;
 
-        // Side-adjusted H2 ADR delta: compare each match's H2 ADR against your own CT/T baseline ADR
-        double sideAdjSum = 0; int sideAdjRounds = 0;
+        // Symmetric side-adjusted H1 -> H2 ADR delta:
+        // subtracts your own CT/T baseline ADR from BOTH halves so starting side & map bias cancel out.
+        double sideAdjSum = 0; int sideAdjWeight = 0;
         foreach (var m in ordered)
         {
             var d = m.Discipline;
-            if (d == null || d.H2Rounds <= 0 || d.H2Side is not (2 or 3)) continue;
-            var baseline = d.H2Side == 3 ? sideCtDto?.Adr : sideTDto?.Adr;
-            if (baseline is > 0)
+            if (d == null || d.H1Rounds <= 0 || d.H2Rounds <= 0) continue;
+            if (d.H1Side is not (2 or 3) || d.H2Side is not (2 or 3)) continue;
+            var h1Base = d.H1Side == 3 ? sideCtDto?.Adr : sideTDto?.Adr;
+            var h2Base = d.H2Side == 3 ? sideCtDto?.Adr : sideTDto?.Adr;
+            if (h1Base is > 0 && h2Base is > 0)
             {
-                double mH2Adr = d.H2Damage / (double)d.H2Rounds;
-                sideAdjSum += (mH2Adr - baseline.Value) * d.H2Rounds;
-                sideAdjRounds += d.H2Rounds;
+                double mH1Diff = (d.H1Damage / (double)d.H1Rounds) - h1Base.Value;
+                double mH2Diff = (d.H2Damage / (double)d.H2Rounds) - h2Base.Value;
+                int w = Math.Min(d.H1Rounds, d.H2Rounds);
+                sideAdjSum += (mH2Diff - mH1Diff) * w;
+                sideAdjWeight += w;
             }
         }
-        double? sideAdjH2Delta = sideAdjRounds > 0 ? Math.Round(sideAdjSum / sideAdjRounds, 1) : null;
+        double? sideAdjH2Delta = sideAdjWeight > 0 ? Math.Round(sideAdjSum / sideAdjWeight, 1) : null;
 
         // Composite 0-100 Discipline score normalized by kills/deaths/rounds (fair across any match count)
         double rawDisc = 95.0

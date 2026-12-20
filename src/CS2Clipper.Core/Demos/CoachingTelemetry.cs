@@ -22,7 +22,14 @@ internal sealed class CoachingTelemetryAccumulator
     private readonly Dictionary<ulong, (int LastTick, int BulletIndex, string Weapon, bool ProperStrafe, float AnchorPitch, float AnchorYaw)> _burst = new();
     private readonly Dictionary<ulong, (int Tick, float ErrDeg, float PitchDeg)> _lastShotAim = new();
     private readonly Dictionary<(ulong Attacker, ulong Victim), int> _firstFireTick = new();
+    private readonly Dictionary<(ulong Viewer, ulong Enemy), int> _spottedStartTick = new();
     private readonly Dictionary<(ulong Attacker, ulong Victim), int> _lastHitTick = new();
+    private bool _roundInFreezeTime;
+    private int _lastVisSampleTick = -100;
+    private const double TtdMinMs = 40.0;
+    private const double TtdMaxMs = 2000.0;
+    private const double TtdMaxDistM = 65.0;
+    private const float TtdMaxFovDeg = 55f;
 
     // Per-round transient state
     private int _roundNum;
@@ -119,7 +126,10 @@ internal sealed class CoachingTelemetryAccumulator
         _burst.Clear();
         _lastShotAim.Clear();
         _firstFireTick.Clear();
+        _spottedStartTick.Clear();
         _lastHitTick.Clear();
+        _roundInFreezeTime = false;
+        _lastVisSampleTick = -100;
         _roundNum = 0;
         _lastTotalRounds = 0;
         ResetRoundState();
@@ -139,6 +149,9 @@ internal sealed class CoachingTelemetryAccumulator
         _lastReload.Clear();
         _selfBlindUntilTick.Clear();
         _roundBombPlanted = false;
+        _roundInFreezeTime = true;
+        _lastVisSampleTick = -100;
+        _spottedStartTick.Clear();
         _firstFireTick.Clear();
         _lastHitTick.Clear();
         _burst.Clear();
@@ -150,8 +163,85 @@ internal sealed class CoachingTelemetryAccumulator
         ResetRoundState();
     }
 
+    /// <summary>
+    /// Samples server-reported line-of-sight visibility (<c>EntitySpottedState.SpottedByMask</c>)
+    /// every ~4 ticks during active play for true Leetify-style visibility-to-first-damage TTD.
+    /// </summary>
+    public void OnVisibilityTick(IEnumerable<CCSPlayerController> playersEnum, int tick, double tickRate)
+    {
+        if (_roundInFreezeTime || tick - _lastVisSampleTick < 4) return;
+        _lastVisSampleTick = tick;
+        var players = playersEnum as IReadOnlyList<CCSPlayerController> ?? playersEnum.ToList();
+
+        int maxVisTicks = (int)Math.Ceiling(TtdMaxMs * Math.Max(1, tickRate) / 1000.0);
+        for (int i = 0; i < players.Count; i++)
+        {
+            var viewer = players[i];
+            if (viewer == null || viewer.SteamID == 0 || !viewer.PawnIsAlive) continue;
+            int vTeam = (int)viewer.TeamNum;
+            if (vTeam is not (2 or 3)) continue;
+            int vSlot = (int)viewer.EntityIndex.Value - 1;
+            if (vSlot is < 0 or >= 64) continue;
+            var vp = viewer.PlayerPawn;
+            if (vp == null) continue;
+            var vOrig = vp.Origin;
+            var vEye = vp.EyeAngles;
+            double vEyeZ = vOrig.Z + 64.0;
+            int word = vSlot >> 5;
+            uint bit = 1u << (vSlot & 31);
+
+            for (int j = 0; j < players.Count; j++)
+            {
+                if (i == j) continue;
+                var enemy = players[j];
+                if (enemy == null || enemy.SteamID == 0 || !enemy.PawnIsAlive) continue;
+                int eTeam = (int)enemy.TeamNum;
+                if (eTeam is not (2 or 3) || eTeam == vTeam) continue;
+                var ep = enemy.PlayerPawn;
+                if (ep == null) continue;
+
+                var mask = ep.EntitySpottedState?.SpottedByMask;
+                bool spotted = mask != null && word < mask.Length && (mask[word] & bit) != 0;
+                var pair = (viewer.SteamID, enemy.SteamID);
+                if (!spotted)
+                {
+                    _spottedStartTick.Remove(pair);
+                    continue;
+                }
+
+                // Require reasonable distance and forward FOV so radar spots behind you never start a fake TTD clock
+                var eOrig = ep.Origin;
+                double dx = eOrig.X - vOrig.X;
+                double dy = eOrig.Y - vOrig.Y;
+                double dz = (eOrig.Z + 58.0) - vEyeZ;
+                double horiz = Math.Sqrt(dx * dx + dy * dy);
+                double distM = horiz / UnitsPerMeter;
+                if (distM > TtdMaxDistM || horiz < 10.0)
+                {
+                    _spottedStartTick.Remove(pair);
+                    continue;
+                }
+
+                double targetYaw = Math.Atan2(dy, dx) * (180.0 / Math.PI);
+                double targetPitch = -Math.Atan2(dz, horiz) * (180.0 / Math.PI);
+                double dYaw = Math.Abs(NormalizeAngle(vEye.Yaw - targetYaw));
+                double dPitch = NormalizeAngle(targetPitch - vEye.Pitch);
+                float angle = (float)Math.Sqrt(dYaw * dYaw + dPitch * dPitch);
+                if (angle > TtdMaxFovDeg)
+                {
+                    _spottedStartTick.Remove(pair);
+                    continue;
+                }
+
+                if (!_spottedStartTick.TryGetValue(pair, out var existing) || tick - existing > maxVisTicks)
+                    _spottedStartTick[pair] = tick;
+            }
+        }
+    }
+
     public void OnRoundFreezeEnd(IEnumerable<CCSPlayerController> players)
     {
+        _roundInFreezeTime = false;
         _roundParticipants.Clear();
         _roundAlive.Clear();
         foreach (var p in players)
@@ -223,14 +313,14 @@ internal sealed class CoachingTelemetryAccumulator
                 if (side != null) side.KastRounds++;
             }
 
-            // Half 1 (rounds 1-12) vs Half 2 (rounds 13+), recording side for side-adjusted comparison
+            // Half 1 (rounds 1-12) vs Half 2 (rounds 13-24; excludes OT rounds 25+ so OT does not skew half comparisons)
             var disc = GetDisc(s);
-            if (_roundNum <= 12)
+            if (_roundNum is >= 1 and <= 12)
             {
                 disc.H1Rounds++;
                 if (hasTeam && team is 2 or 3) disc.H1Side = team;
             }
-            else
+            else if (_roundNum is >= 13 and <= 24)
             {
                 disc.H2Rounds++;
                 if (hasTeam && team is 2 or 3) disc.H2Side = team;
@@ -352,8 +442,8 @@ internal sealed class CoachingTelemetryAccumulator
         var clampedDmg = Math.Clamp(dmgHealth, 0, 100);
         s.TotalDamage += clampedDmg;
         var hDisc = GetDisc(s);
-        if (_roundNum <= 12) hDisc.H1Damage += clampedDmg;
-        else hDisc.H2Damage += clampedDmg;
+        if (_roundNum is >= 1 and <= 12) hDisc.H1Damage += clampedDmg;
+        else if (_roundNum is >= 13 and <= 24) hDisc.H2Damage += clampedDmg;
         if ((int)attacker.TeamNum is 2 or 3)
             GetSide(s, (int)attacker.TeamNum).Damage += clampedDmg;
         var vicEquip = GetEquipValue(victim);
@@ -407,15 +497,16 @@ internal sealed class CoachingTelemetryAccumulator
 
         if (freshEngagement)
         {
-            if (_firstFireTick.TryGetValue(pair, out var ft) && tick >= ft && (tick - ft) <= ttdMaxTicks)
+            // True Leetify-style TTD: server-reported visibility (SpottedByMask within FOV/range) -> first damage
+            if (_spottedStartTick.TryGetValue(pair, out var visTick) && tick >= visTick)
             {
-                double ttdMs = (tick - ft) * 1000.0 / Math.Max(1, tickRate);
-                // Exclude 0ms instant first-bullet hits from reaction/correction TTD so they don't deflate averages
-                if (ttdMs > 0 && ttdMs <= 1600)
+                double ttdMs = (tick - visTick) * 1000.0 / Math.Max(1, tickRate);
+                if (ttdMs >= TtdMinMs && ttdMs <= TtdMaxMs)
                 {
                     s.TtdMsSum += ttdMs;
                     s.TtdCount++;
                 }
+                _spottedStartTick.Remove(pair);
             }
             if (_lastShotAim.TryGetValue(sid, out var aim) && tick >= aim.Tick && (tick - aim.Tick) <= ttdMaxTicks)
             {
@@ -492,8 +583,8 @@ internal sealed class CoachingTelemetryAccumulator
             vs.Deaths++;
             var vTeam = (int)victim.TeamNum;
             var vDisc = GetDisc(vs);
-            if (_roundNum <= 12) vDisc.H1Deaths++;
-            else vDisc.H2Deaths++;
+            if (_roundNum is >= 1 and <= 12) vDisc.H1Deaths++;
+            else if (_roundNum is >= 13 and <= 24) vDisc.H2Deaths++;
             if (vTeam is 2 or 3) GetSide(vs, vTeam).Deaths++;
 
             // Player-advantage check BEFORE removing victim from _roundAlive
@@ -606,8 +697,8 @@ internal sealed class CoachingTelemetryAccumulator
         a.Kills++;
         _lastKillTick[asid] = tick;
         var aDisc = GetDisc(a);
-        if (_roundNum <= 12) aDisc.H1Kills++;
-        else aDisc.H2Kills++;
+        if (_roundNum is >= 1 and <= 12) aDisc.H1Kills++;
+        else if (_roundNum is >= 13 and <= 24) aDisc.H2Kills++;
         if (headshot) a.Headshots++;
         if (aTeam is 2 or 3)
         {

@@ -267,7 +267,13 @@ public sealed class DemoAnalyzer
 
         await using var fs = new FileStream(demoPath, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 128 * 1024, FileOptions.SequentialScan);
         var reader = DemoFileReader.Create(parser, fs);
-        await reader.ReadAllAsync(ct);
+        await reader.StartReadingAsync(ct);
+        while (await reader.MoveNextAsync(ct))
+        {
+            var curTick = parser.CurrentDemoTick.Value;
+            if (curTick % 4 == 0)
+                coach.OnVisibilityTick(parser.Players, curTick, tickRate);
+        }
 
         FlushRound();
 
