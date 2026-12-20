@@ -223,10 +223,18 @@ internal sealed class CoachingTelemetryAccumulator
                 if (side != null) side.KastRounds++;
             }
 
-            // Half 1 (rounds 1-12) vs Half 2 (rounds 13+)
+            // Half 1 (rounds 1-12) vs Half 2 (rounds 13+), recording side for side-adjusted comparison
             var disc = GetDisc(s);
-            if (_roundNum <= 12) disc.H1Rounds++;
-            else disc.H2Rounds++;
+            if (_roundNum <= 12)
+            {
+                disc.H1Rounds++;
+                if (hasTeam && team is 2 or 3) disc.H1Side = team;
+            }
+            else
+            {
+                disc.H2Rounds++;
+                if (hasTeam && team is 2 or 3) disc.H2Side = team;
+            }
 
             // Save discipline: survived a lost round when heavily outnumbered (<=2 alive vs >=3 enemies)
             if (hasTeam && team != winnerTeam && _roundAlive.Contains(sid))
@@ -402,7 +410,8 @@ internal sealed class CoachingTelemetryAccumulator
             if (_firstFireTick.TryGetValue(pair, out var ft) && tick >= ft && (tick - ft) <= ttdMaxTicks)
             {
                 double ttdMs = (tick - ft) * 1000.0 / Math.Max(1, tickRate);
-                if (ttdMs >= 0 && ttdMs <= 1600)
+                // Exclude 0ms instant first-bullet hits from reaction/correction TTD so they don't deflate averages
+                if (ttdMs > 0 && ttdMs <= 1600)
                 {
                     s.TtdMsSum += ttdMs;
                     s.TtdCount++;
@@ -717,10 +726,6 @@ internal sealed class CoachingTelemetryAccumulator
         {
             if (p.SteamID == 0 || p.SteamID == shooterSid || !p.PawnIsAlive || p.TeamNum == shooter.TeamNum) continue;
 
-            var pair = (shooterSid, p.SteamID);
-            if (!_firstFireTick.TryGetValue(pair, out var existing) || tick - existing > ttl)
-                _firstFireTick[pair] = tick;
-
             var vp = p.PlayerPawn;
             if (vp == null) continue;
             var vo = vp.Origin;
@@ -735,6 +740,13 @@ internal sealed class CoachingTelemetryAccumulator
             float dYaw = (float)Math.Abs(NormalizeAngle(eye.Yaw - targetYaw));
             float dPitch = (float)NormalizeAngle(targetPitch - eye.Pitch); // negative = aiming low
             float total = (float)Math.Sqrt(dYaw * dYaw + dPitch * dPitch);
+
+            if (total <= 22f)
+            {
+                var pair = (shooterSid, p.SteamID);
+                if (!_firstFireTick.TryGetValue(pair, out var existing) || tick - existing > ttl)
+                    _firstFireTick[pair] = tick;
+            }
 
             if (total < bestTotal)
             {

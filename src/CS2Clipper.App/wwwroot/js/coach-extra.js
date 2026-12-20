@@ -116,14 +116,16 @@ function renderCoachTradesAndClutch(r, wrap) {
 
 function renderCoachDiscipline(r, wrap) {
   const d = r.discipline || {};
+  const score = d.score ?? 0;
+  const sCls = score >= 80 ? "st-ok" : score < 50 ? "st-err" : "st-miss";
   const cards = [
-    ["Greedy Re-peeks", d.greedy_repeeks ?? 0, "1 enemy + fired back ≤3s after kill"],
+    ["Greedy Re-peeks", d.greedy_repeeks ?? 0, `${(d.greedy_repeeks_per_100k ?? 0).toFixed(1)} per 100 kills`],
     ["2v1 Swung After Kill", d.swung_after_kill ?? 0, "Multi-enemy swing / no shot back"],
-    ["Bad Reload Deaths", d.bad_reload_deaths ?? 0, "Reloaded w/ ≥10 bullets left"],
-    ["Caught w/ Util / Knife", `${d.caught_util_deaths ?? 0} / ${d.caught_knife_deaths ?? 0}`, `${d.caught_c4_deaths ?? 0} holding C4`],
+    ["Bad Reload Deaths", d.bad_reload_deaths ?? 0, `${(d.bad_reload_pct_of_deaths ?? 0).toFixed(1)}% of deaths (≥10 left)`],
+    ["Caught w/ Util / Knife", `${d.caught_util_deaths ?? 0} / ${d.caught_knife_deaths ?? 0}`, `${(d.caught_pct_of_deaths ?? 0).toFixed(1)}% of deaths · ${d.caught_c4_deaths ?? 0} C4`],
     ["Early Crouch %", `${(d.early_crouch_pct ?? 0).toFixed(0)}%`, "Bullets 1–2 crouched (rifles)"],
     ["Bullet-1 Hit, Lost", d.b1_hit_lost ?? 0, "Landed first hit but lost duel"],
-    ["Man-Up Throw Deaths", d.man_up_deaths ?? 0, "Died while team had advantage"],
+    ["Man-Up Throw Deaths", d.man_up_deaths ?? 0, `${(d.man_up_pct_of_deaths ?? 0).toFixed(1)}% of deaths (advantage)`],
     ["Post-Plant T / Saves", `${d.post_plant_t_deaths ?? 0} / ${d.saves ?? 0}`, "T post-plant / saved rifles"],
     ["Self-Flashes", d.self_flashes ?? 0, `${d.self_blind_deaths ?? 0} died self-blinded`],
   ];
@@ -138,11 +140,17 @@ function renderCoachDiscipline(r, wrap) {
 
   const h1Adr = d.h1_adr ?? 0, h2Adr = d.h2_adr ?? 0;
   const hDelta = h2Adr - h1Adr;
+  const sideAdjTxt = d.side_adj_h2_delta != null
+    ? ` · Side-adj: ${d.side_adj_h2_delta >= 0 ? "+" : ""}${d.side_adj_h2_delta.toFixed(1)}`
+    : "";
 
   wrap.innerHTML = `
     <div class="coach-extra-grid">
       <div class="ce-pane">
-        <div class="ce-head"><span class="section-title">Fight &amp; Round Discipline</span></div>
+        <div class="ce-head">
+          <span class="section-title">Fight &amp; Round Discipline</span>
+          <span class="meta-text mono">Score: <strong class="${sCls}">${score}/100</strong></span>
+        </div>
         <div class="ce-util-grid" style="grid-template-columns:repeat(3,minmax(0,1fr));">
           ${cards.map(([lbl, val, sub]) => `<div class="ce-kv"><span class="ce-k">${esc(lbl)}</span><span class="ce-v mono">${esc(val)}</span><span class="meta-text">${esc(sub)}</span></div>`).join("")}
         </div>
@@ -150,7 +158,7 @@ function renderCoachDiscipline(r, wrap) {
       <div class="ce-pane">
         <div class="ce-head">
           <span class="section-title">Halves &amp; Session Fatigue</span>
-          <span class="meta-text mono">H1→H2 ADR: ${hDelta >= 0 ? "+" : ""}${hDelta.toFixed(1)}</span>
+          <span class="meta-text mono">H1→H2 ADR: ${hDelta >= 0 ? "+" : ""}${hDelta.toFixed(1)}${sideAdjTxt}</span>
         </div>
         <div class="ce-kv-grid" style="margin-bottom:10px;">
           <div class="ce-kv"><span class="ce-k">Half 1 (R1–12)</span><span class="ce-v mono">${h1Adr.toFixed(1)} ADR</span><span class="meta-text">${(d.h1_kd ?? 0).toFixed(2)} K/D</span></div>

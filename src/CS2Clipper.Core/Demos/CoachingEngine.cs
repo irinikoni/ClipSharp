@@ -281,6 +281,44 @@ public static class CoachingEngine
                 Math.Round(kv.Value.AdrSum / kv.Value.Count, 1)))
             .ToList();
 
+        double h1Adr = discSum.H1Rounds > 0 ? discSum.H1Damage / (double)discSum.H1Rounds : 0;
+        double h2Adr = discSum.H2Rounds > 0 ? discSum.H2Damage / (double)discSum.H2Rounds : 0;
+        double dDen = Math.Max(1, agg.Deaths);
+        double kDen = Math.Max(1, agg.Kills);
+        double greedyPer100K = Math.Round(discSum.GreedyRepeeks * 100.0 / kDen, 1);
+        double badReloadPct = Math.Round(discSum.BadReloadDeaths * 100.0 / dDen, 1);
+        double caughtPct = Math.Round((discSum.CaughtUtilDeaths + discSum.CaughtKnifeDeaths + discSum.CaughtC4Deaths) * 100.0 / dDen, 1);
+        double manUpPct = Math.Round(discSum.ManUpDeaths * 100.0 / dDen, 1);
+        double earlyCrouchPct = Math.Round(discSum.EarlyRifleShots > 0 ? discSum.EarlyCrouchShots * 100.0 / discSum.EarlyRifleShots : 0, 1);
+        double selfBlindPct = discSum.SelfBlindDeaths * 100.0 / dDen;
+
+        // Side-adjusted H2 ADR delta: compare each match's H2 ADR against your own CT/T baseline ADR
+        double sideAdjSum = 0; int sideAdjRounds = 0;
+        foreach (var m in ordered)
+        {
+            var d = m.Discipline;
+            if (d == null || d.H2Rounds <= 0 || d.H2Side is not (2 or 3)) continue;
+            var baseline = d.H2Side == 3 ? sideCtDto?.Adr : sideTDto?.Adr;
+            if (baseline is > 0)
+            {
+                double mH2Adr = d.H2Damage / (double)d.H2Rounds;
+                sideAdjSum += (mH2Adr - baseline.Value) * d.H2Rounds;
+                sideAdjRounds += d.H2Rounds;
+            }
+        }
+        double? sideAdjH2Delta = sideAdjRounds > 0 ? Math.Round(sideAdjSum / sideAdjRounds, 1) : null;
+
+        // Composite 0-100 Discipline score normalized by kills/deaths/rounds (fair across any match count)
+        double rawDisc = 95.0
+            - greedyPer100K * 1.4
+            - badReloadPct * 2.2
+            - caughtPct * 1.8
+            - manUpPct * 0.7
+            - selfBlindPct * 2.5
+            - Math.Max(0, earlyCrouchPct - 55.0) * 0.4
+            + Math.Min(10.0, discSum.Saves * 1.5);
+        int discScore = (int)Math.Round(Math.Clamp(rawDisc, 0, 100));
+
         var disciplineDto = new CoachDisciplineSummary(
             discSum.GreedyRepeeks,
             discSum.SwungAfterKill,
@@ -288,18 +326,24 @@ public static class CoachingEngine
             discSum.CaughtKnifeDeaths,
             discSum.CaughtC4Deaths,
             discSum.BadReloadDeaths,
-            Math.Round(discSum.EarlyRifleShots > 0 ? discSum.EarlyCrouchShots * 100.0 / discSum.EarlyRifleShots : 0, 1),
+            earlyCrouchPct,
             discSum.Bullet1HitLost,
             discSum.ManUpDeaths,
             discSum.PostPlantTDeaths,
             discSum.Saves,
             discSum.SelfFlashes,
             discSum.SelfBlindDeaths,
-            Math.Round(discSum.H1Rounds > 0 ? discSum.H1Damage / (double)discSum.H1Rounds : 0, 1),
-            Math.Round(discSum.H2Rounds > 0 ? discSum.H2Damage / (double)discSum.H2Rounds : 0, 1),
+            Math.Round(h1Adr, 1),
+            Math.Round(h2Adr, 1),
             Math.Round(discSum.H1Deaths > 0 ? discSum.H1Kills / (double)discSum.H1Deaths : discSum.H1Kills, 2),
             Math.Round(discSum.H2Deaths > 0 ? discSum.H2Kills / (double)discSum.H2Deaths : discSum.H2Kills, 2),
-            fatigue);
+            fatigue,
+            discScore,
+            sideAdjH2Delta,
+            greedyPer100K,
+            badReloadPct,
+            caughtPct,
+            manUpPct);
 
         return new CoachReport(
             MatchCount: ordered.Count,

@@ -88,7 +88,7 @@ const COACH_METRIC_DOCS = {
   ttd: {
     title: "Time-to-Damage (TTD)",
     scale: "Lower is better · Target ≤ 520ms",
-    def: "Average milliseconds between your first shot in an engagement and your first hit on the target (window capped at 1.6s).",
+    def: "Average milliseconds from your opening shot toward an enemy (within 22 deg of crosshair) to your first hit on them. Instant 0ms first-bullet hits are excluded so they do not artificially lower the correction average.",
     tips: [
       "Tighten passive crosshair placement so you don't need a large micro-flick before firing.",
       "Practice moving target tracking on Fast Aim / Reflex Training.",

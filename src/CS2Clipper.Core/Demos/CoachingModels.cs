@@ -91,6 +91,8 @@ public sealed class DisciplineStats
     [JsonPropertyName("h2_dmg")] public int H2Damage { get; set; }
     [JsonPropertyName("h2_kills")] public int H2Kills { get; set; }
     [JsonPropertyName("h2_deaths")] public int H2Deaths { get; set; }
+    [JsonPropertyName("h1_side")] public int H1Side { get; set; }
+    [JsonPropertyName("h2_side")] public int H2Side { get; set; }
 }
 
 /// <summary>
@@ -361,7 +363,13 @@ public sealed record CoachDisciplineSummary(
     [property: JsonPropertyName("h2_adr")] double H2Adr,
     [property: JsonPropertyName("h1_kd")] double H1Kd,
     [property: JsonPropertyName("h2_kd")] double H2Kd,
-    [property: JsonPropertyName("fatigue")] List<CoachSessionFatiguePoint> Fatigue);
+    [property: JsonPropertyName("fatigue")] List<CoachSessionFatiguePoint> Fatigue,
+    [property: JsonPropertyName("score")] int Score = 0,
+    [property: JsonPropertyName("side_adj_h2_delta")] double? SideAdjH2Delta = null,
+    [property: JsonPropertyName("greedy_repeeks_per_100k")] double GreedyRepeeksPer100K = 0,
+    [property: JsonPropertyName("bad_reload_pct_of_deaths")] double BadReloadPctOfDeaths = 0,
+    [property: JsonPropertyName("caught_pct_of_deaths")] double CaughtPctOfDeaths = 0,
+    [property: JsonPropertyName("man_up_pct_of_deaths")] double ManUpPctOfDeaths = 0);
 
 public sealed record CoachReport(
     [property: JsonPropertyName("match_count")] int MatchCount,
