@@ -17,6 +17,7 @@ function renderCoachExtraTab(tab, r, wrap) {
   if (!wrap || !r) return;
   if (tab === "sides") return renderCoachSidesAndEcon(r, wrap);
   if (tab === "trades") return renderCoachTradesAndClutch(r, wrap);
+  if (tab === "discipline") return renderCoachDiscipline(r, wrap);
   if (tab === "utility") return renderCoachUtility(r, wrap);
   if (tab === "benchmarks") return renderCoachBenchmarks(r, wrap);
   if (tab === "heatmaps") return renderCoachHeatmaps(r, wrap);
@@ -108,6 +109,56 @@ function renderCoachTradesAndClutch(r, wrap) {
         <table class="hl-table">
           <thead><tr><th>Situation</th><th class="num">Attempts</th><th class="num">Wins</th><th class="num">Win%</th></tr></thead>
           <tbody>${clutchRows || `<tr><td colspan="4" class="meta-text">No clutches tracked yet.</td></tr>`}</tbody>
+        </table>
+      </div>
+    </div>`;
+}
+
+function renderCoachDiscipline(r, wrap) {
+  const d = r.discipline || {};
+  const cards = [
+    ["Greedy Re-peeks", d.greedy_repeeks ?? 0, "1 enemy + fired back ≤3s after kill"],
+    ["2v1 Swung After Kill", d.swung_after_kill ?? 0, "Multi-enemy swing / no shot back"],
+    ["Bad Reload Deaths", d.bad_reload_deaths ?? 0, "Reloaded w/ ≥10 bullets left"],
+    ["Caught w/ Util / Knife", `${d.caught_util_deaths ?? 0} / ${d.caught_knife_deaths ?? 0}`, `${d.caught_c4_deaths ?? 0} holding C4`],
+    ["Early Crouch %", `${(d.early_crouch_pct ?? 0).toFixed(0)}%`, "Bullets 1–2 crouched (rifles)"],
+    ["Bullet-1 Hit, Lost", d.b1_hit_lost ?? 0, "Landed first hit but lost duel"],
+    ["Man-Up Throw Deaths", d.man_up_deaths ?? 0, "Died while team had advantage"],
+    ["Post-Plant T / Saves", `${d.post_plant_t_deaths ?? 0} / ${d.saves ?? 0}`, "T post-plant / saved rifles"],
+    ["Self-Flashes", d.self_flashes ?? 0, `${d.self_blind_deaths ?? 0} died self-blinded`],
+  ];
+
+  const fat = d.fatigue || [];
+  const fatRows = fat.map((f) => `<tr>
+    <td><strong>${esc(f.game_num)}</strong></td>
+    <td class="mono num">${f.matches}</td>
+    <td class="mono num">${f.avg_rating.toFixed(2)}</td>
+    <td class="mono num cell-bar" ${inlineBarStyle(f.avg_adr, 110, "rgba(245,158,11,0.16)")}>${f.avg_adr.toFixed(1)}</td>
+  </tr>`).join("");
+
+  const h1Adr = d.h1_adr ?? 0, h2Adr = d.h2_adr ?? 0;
+  const hDelta = h2Adr - h1Adr;
+
+  wrap.innerHTML = `
+    <div class="coach-extra-grid">
+      <div class="ce-pane">
+        <div class="ce-head"><span class="section-title">Fight &amp; Round Discipline</span></div>
+        <div class="ce-util-grid" style="grid-template-columns:repeat(3,minmax(0,1fr));">
+          ${cards.map(([lbl, val, sub]) => `<div class="ce-kv"><span class="ce-k">${esc(lbl)}</span><span class="ce-v mono">${esc(val)}</span><span class="meta-text">${esc(sub)}</span></div>`).join("")}
+        </div>
+      </div>
+      <div class="ce-pane">
+        <div class="ce-head">
+          <span class="section-title">Halves &amp; Session Fatigue</span>
+          <span class="meta-text mono">H1→H2 ADR: ${hDelta >= 0 ? "+" : ""}${hDelta.toFixed(1)}</span>
+        </div>
+        <div class="ce-kv-grid" style="margin-bottom:10px;">
+          <div class="ce-kv"><span class="ce-k">Half 1 (R1–12)</span><span class="ce-v mono">${h1Adr.toFixed(1)} ADR</span><span class="meta-text">${(d.h1_kd ?? 0).toFixed(2)} K/D</span></div>
+          <div class="ce-kv"><span class="ce-k">Half 2 (R13+)</span><span class="ce-v mono">${h2Adr.toFixed(1)} ADR</span><span class="meta-text">${(d.h2_kd ?? 0).toFixed(2)} K/D</span></div>
+        </div>
+        <table class="hl-table">
+          <thead><tr><th>Session Game</th><th class="num">Matches</th><th class="num">Avg Score</th><th class="num">Avg ADR</th></tr></thead>
+          <tbody>${fatRows || `<tr><td colspan="4" class="meta-text">No session history yet.</td></tr>`}</tbody>
         </table>
       </div>
     </div>`;

@@ -67,6 +67,32 @@ public sealed record MapHeatPoint(
     [property: JsonPropertyName("k")] string Kind,
     [property: JsonPropertyName("s")] int Side);
 
+public sealed class DisciplineStats
+{
+    [JsonPropertyName("greedy_repeeks")] public int GreedyRepeeks { get; set; }
+    [JsonPropertyName("swung_after_kill")] public int SwungAfterKill { get; set; }
+    [JsonPropertyName("caught_util_deaths")] public int CaughtUtilDeaths { get; set; }
+    [JsonPropertyName("caught_knife_deaths")] public int CaughtKnifeDeaths { get; set; }
+    [JsonPropertyName("caught_c4_deaths")] public int CaughtC4Deaths { get; set; }
+    [JsonPropertyName("bad_reload_deaths")] public int BadReloadDeaths { get; set; }
+    [JsonPropertyName("early_crouch_shots")] public int EarlyCrouchShots { get; set; }
+    [JsonPropertyName("early_rifle_shots")] public int EarlyRifleShots { get; set; }
+    [JsonPropertyName("b1_hit_lost")] public int Bullet1HitLost { get; set; }
+    [JsonPropertyName("man_up_deaths")] public int ManUpDeaths { get; set; }
+    [JsonPropertyName("post_plant_t_deaths")] public int PostPlantTDeaths { get; set; }
+    [JsonPropertyName("saves")] public int Saves { get; set; }
+    [JsonPropertyName("self_flashes")] public int SelfFlashes { get; set; }
+    [JsonPropertyName("self_blind_deaths")] public int SelfBlindDeaths { get; set; }
+    [JsonPropertyName("h1_rounds")] public int H1Rounds { get; set; }
+    [JsonPropertyName("h1_dmg")] public int H1Damage { get; set; }
+    [JsonPropertyName("h1_kills")] public int H1Kills { get; set; }
+    [JsonPropertyName("h1_deaths")] public int H1Deaths { get; set; }
+    [JsonPropertyName("h2_rounds")] public int H2Rounds { get; set; }
+    [JsonPropertyName("h2_dmg")] public int H2Damage { get; set; }
+    [JsonPropertyName("h2_kills")] public int H2Kills { get; set; }
+    [JsonPropertyName("h2_deaths")] public int H2Deaths { get; set; }
+}
+
 /// <summary>
 /// Compact per-player, per-match Tier 1 + Tier 2 telemetry extracted in a single DemoFile pass.
 /// Stored as JSON inside SQLite (<c>player_match_stats</c>) with zero raw tick bloat.
@@ -162,6 +188,7 @@ public sealed class PlayerMatchStats
     [JsonPropertyName("death_mate_dist_count")] public int DeathTeammateDistCount { get; set; }
     [JsonPropertyName("crossfire_deaths")] public int CrossfireDeaths { get; set; }
     [JsonPropertyName("heat_points")] public List<MapHeatPoint>? HeatPoints { get; set; }
+    [JsonPropertyName("discipline")] public DisciplineStats? Discipline { get; set; }
 }
 
 public sealed record CoachScoreCard(
@@ -310,6 +337,32 @@ public sealed record CoachHeatmapPoint(
     [property: JsonPropertyName("k")] string Kind,
     [property: JsonPropertyName("s")] int Side);
 
+public sealed record CoachSessionFatiguePoint(
+    [property: JsonPropertyName("game_num")] string GameNum,
+    [property: JsonPropertyName("matches")] int Matches,
+    [property: JsonPropertyName("avg_rating")] double AvgRating,
+    [property: JsonPropertyName("avg_adr")] double AvgAdr);
+
+public sealed record CoachDisciplineSummary(
+    [property: JsonPropertyName("greedy_repeeks")] int GreedyRepeeks,
+    [property: JsonPropertyName("swung_after_kill")] int SwungAfterKill,
+    [property: JsonPropertyName("caught_util_deaths")] int CaughtUtilDeaths,
+    [property: JsonPropertyName("caught_knife_deaths")] int CaughtKnifeDeaths,
+    [property: JsonPropertyName("caught_c4_deaths")] int CaughtC4Deaths,
+    [property: JsonPropertyName("bad_reload_deaths")] int BadReloadDeaths,
+    [property: JsonPropertyName("early_crouch_pct")] double EarlyCrouchPct,
+    [property: JsonPropertyName("b1_hit_lost")] int Bullet1HitLost,
+    [property: JsonPropertyName("man_up_deaths")] int ManUpDeaths,
+    [property: JsonPropertyName("post_plant_t_deaths")] int PostPlantTDeaths,
+    [property: JsonPropertyName("saves")] int Saves,
+    [property: JsonPropertyName("self_flashes")] int SelfFlashes,
+    [property: JsonPropertyName("self_blind_deaths")] int SelfBlindDeaths,
+    [property: JsonPropertyName("h1_adr")] double H1Adr,
+    [property: JsonPropertyName("h2_adr")] double H2Adr,
+    [property: JsonPropertyName("h1_kd")] double H1Kd,
+    [property: JsonPropertyName("h2_kd")] double H2Kd,
+    [property: JsonPropertyName("fatigue")] List<CoachSessionFatiguePoint> Fatigue);
+
 public sealed record CoachReport(
     [property: JsonPropertyName("match_count")] int MatchCount,
     [property: JsonPropertyName("rounds_played")] int RoundsPlayed,
@@ -351,4 +404,5 @@ public sealed record CoachReport(
     [property: JsonPropertyName("trade_detail")] CoachTradeDetail? TradeDetail = null,
     [property: JsonPropertyName("positioning")] CoachPositioningSummary? Positioning = null,
     [property: JsonPropertyName("utility")] CoachUtilitySummary? Utility = null,
-    [property: JsonPropertyName("heatmap_points")] List<CoachHeatmapPoint>? HeatmapPoints = null);
+    [property: JsonPropertyName("heatmap_points")] List<CoachHeatmapPoint>? HeatmapPoints = null,
+    [property: JsonPropertyName("discipline")] CoachDisciplineSummary? Discipline = null);

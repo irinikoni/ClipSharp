@@ -33,8 +33,16 @@ internal sealed class CoachingTelemetryAccumulator
     private readonly List<(ulong Victim, ulong Killer, int Team, int Tick)> _roundDeaths = new();
     private readonly Dictionary<ulong, int> _deathTickByVictim = new();
     private readonly Dictionary<ulong, List<(ulong Attacker, int Tick)>> _recentDamagers = new();
+    private readonly Dictionary<ulong, int> _lastKillTick = new();
+    private readonly Dictionary<ulong, int> _lastFireAfterKillTick = new();
+    private readonly Dictionary<ulong, (int Tick, int Clip)> _lastReload = new();
+    private readonly Dictionary<ulong, int> _selfBlindUntilTick = new();
+    private bool _roundBombPlanted;
     private int _lastTotalRounds;
     private const int MaxHeatPointsPerPlayer = 80;
+    private const int BadReloadMinClip = 10;
+
+    private static DisciplineStats GetDisc(PlayerMatchStats s) => s.Discipline ??= new DisciplineStats();
 
     private static SideMatchStats GetSide(PlayerMatchStats s, int team)
     {
@@ -126,6 +134,11 @@ internal sealed class CoachingTelemetryAccumulator
         _roundDeaths.Clear();
         _deathTickByVictim.Clear();
         _recentDamagers.Clear();
+        _lastKillTick.Clear();
+        _lastFireAfterKillTick.Clear();
+        _lastReload.Clear();
+        _selfBlindUntilTick.Clear();
+        _roundBombPlanted = false;
         _firstFireTick.Clear();
         _lastHitTick.Clear();
         _burst.Clear();
@@ -209,6 +222,19 @@ internal sealed class CoachingTelemetryAccumulator
                 s.KastRounds++;
                 if (side != null) side.KastRounds++;
             }
+
+            // Half 1 (rounds 1-12) vs Half 2 (rounds 13+)
+            var disc = GetDisc(s);
+            if (_roundNum <= 12) disc.H1Rounds++;
+            else disc.H2Rounds++;
+
+            // Save discipline: survived a lost round when heavily outnumbered (<=2 alive vs >=3 enemies)
+            if (hasTeam && team != winnerTeam && _roundAlive.Contains(sid))
+            {
+                int ownAlive = _roundAlive.Count(id => _playerTeam.TryGetValue(id, out var tm) && tm == team);
+                int oppAlive = _roundAlive.Count(id => _playerTeam.TryGetValue(id, out var tm) && tm != team);
+                if (ownAlive <= 2 && oppAlive >= 3) disc.Saves++;
+            }
         }
 
         ResetRoundState();
@@ -232,6 +258,8 @@ internal sealed class CoachingTelemetryAccumulator
         var ws = GetWeapon(sid, w);
         s.ShotsFired++;
         ws.Shots++;
+        if (_lastKillTick.TryGetValue(sid, out var lkTick) && tick > lkTick)
+            _lastFireAfterKillTick[sid] = tick;
 
         // Burst vs spray tracking
         int gapMax = (int)Math.Ceiling(BurstGapS * Math.Max(1, tickRate));
@@ -288,6 +316,13 @@ internal sealed class CoachingTelemetryAccumulator
             {
                 s.RifleStrafeShots++;
                 if (properStrafe) s.RifleProperStrafeShots++;
+                if (bulletIdx <= 2)
+                {
+                    var d = GetDisc(s);
+                    d.EarlyRifleShots++;
+                    bool crouched = pawn.MovementServices?.Ducked == true;
+                    if (crouched) d.EarlyCrouchShots++;
+                }
             }
 
             // Record nearest enemy pre-aim angle error & TTD window in one single pass over players
@@ -308,6 +343,9 @@ internal sealed class CoachingTelemetryAccumulator
         var s = GetOrCreate(sid, attacker.PlayerName);
         var clampedDmg = Math.Clamp(dmgHealth, 0, 100);
         s.TotalDamage += clampedDmg;
+        var hDisc = GetDisc(s);
+        if (_roundNum <= 12) hDisc.H1Damage += clampedDmg;
+        else hDisc.H2Damage += clampedDmg;
         if ((int)attacker.TeamNum is 2 or 3)
             GetSide(s, (int)attacker.TeamNum).Damage += clampedDmg;
         var vicEquip = GetEquipValue(victim);
@@ -388,10 +426,22 @@ internal sealed class CoachingTelemetryAccumulator
         }
     }
 
-    public void OnPlayerBlind(CCSPlayerController? attacker, CCSPlayerController? victim, float blindDuration)
+    public void OnPlayerBlind(CCSPlayerController? attacker, CCSPlayerController? victim, float blindDuration, int tick = 0, double tickRate = 64.0)
     {
         if (attacker == null || victim == null || attacker.SteamID == 0 || victim.SteamID == 0) return;
-        if (blindDuration <= 0.1f || attacker.SteamID == victim.SteamID) return;
+        if (blindDuration <= 0.1f) return;
+
+        if (attacker.SteamID == victim.SteamID)
+        {
+            if (blindDuration >= 0.5f)
+            {
+                var sd = GetDisc(GetOrCreate(attacker.SteamID, attacker.PlayerName));
+                sd.SelfFlashes++;
+                if (tick > 0)
+                    _selfBlindUntilTick[attacker.SteamID] = tick + (int)Math.Ceiling(Math.Clamp(blindDuration, 0f, 6f) * Math.Max(1, tickRate));
+            }
+            return;
+        }
 
         var s = GetOrCreate(attacker.SteamID, attacker.PlayerName);
         double dur = Math.Clamp(blindDuration, 0f, 8f);
@@ -405,6 +455,17 @@ internal sealed class CoachingTelemetryAccumulator
             s.EnemiesFlashed++;
             s.EnemyFlashS += dur;
         }
+    }
+
+    public void OnBombPlanted() => _roundBombPlanted = true;
+
+    public void OnWeaponReload(CCSPlayerController? player, int tick)
+    {
+        if (player == null || player.SteamID == 0) return;
+        int clip = 0;
+        try { clip = player.PlayerPawn?.ActiveWeapon?.Clip1 ?? 0; }
+        catch { clip = 0; }
+        _lastReload[player.SteamID] = (tick, clip);
     }
 
     public void OnGrenadeDetonate(CCSPlayerController? player, float x, float y, string kind)
@@ -421,10 +482,64 @@ internal sealed class CoachingTelemetryAccumulator
             var vs = GetOrCreate(victim.SteamID, victim.PlayerName);
             vs.Deaths++;
             var vTeam = (int)victim.TeamNum;
+            var vDisc = GetDisc(vs);
+            if (_roundNum <= 12) vDisc.H1Deaths++;
+            else vDisc.H2Deaths++;
             if (vTeam is 2 or 3) GetSide(vs, vTeam).Deaths++;
+
+            // Player-advantage check BEFORE removing victim from _roundAlive
+            int ownAliveBefore = _roundAlive.Count(id => _playerTeam.TryGetValue(id, out var tm) && tm == vTeam);
+            int oppAliveBefore = _roundAlive.Count(id => _playerTeam.TryGetValue(id, out var tm) && tm != vTeam);
+            if (ownAliveBefore > oppAliveBefore) vDisc.ManUpDeaths++;
+            if (_roundBombPlanted && vTeam == 2 && ownAliveBefore >= 2) vDisc.PostPlantTDeaths++;
+
             _roundAlive.Remove(victim.SteamID);
             _deathTickByVictim[victim.SteamID] = tick;
             _roundDeaths.Add((victim.SteamID, attacker?.SteamID ?? 0, vTeam, tick));
+
+            // Self-flash blind death
+            if (_selfBlindUntilTick.TryGetValue(victim.SteamID, out var sbUntil) && tick <= sbUntil)
+                vDisc.SelfBlindDeaths++;
+
+            // Bad reload death: reloaded within 2.5s before dying with >= 10 bullets still in mag
+            if (_lastReload.TryGetValue(victim.SteamID, out var rl) && tick - rl.Tick <= (int)Math.Ceiling(2.5 * Math.Max(1, tickRate)) && rl.Clip >= BadReloadMinClip)
+                vDisc.BadReloadDeaths++;
+
+            // Caught holding utility, knife, or C4
+            try
+            {
+                var aw = NormalizeWeapon(victim.PlayerPawn?.ActiveWeapon?.ServerClass?.Name);
+                if (aw is "flashbang" or "smokegrenade" or "hegrenade" or "molotov" or "incgrenade" or "decoy")
+                    vDisc.CaughtUtilDeaths++;
+                else if (aw.Contains("knife", StringComparison.Ordinal) || aw.Contains("bayonet", StringComparison.Ordinal))
+                    vDisc.CaughtKnifeDeaths++;
+                else if (aw is "c4")
+                    vDisc.CaughtC4Deaths++;
+            }
+            catch { }
+
+            // Bullet-1 hit-but-lost: victim had hit this killer within 1.6s before dying to them
+            if (attacker != null && attacker.SteamID != 0 && _lastHitTick.TryGetValue((victim.SteamID, attacker.SteamID), out var vht) && tick - vht <= (int)Math.Ceiling(TtdWindowS * Math.Max(1, tickRate)))
+                vDisc.Bullet1HitLost++;
+
+            // Crossfire vs Greedy re-peek separation (distinct attackers within 2.5s)
+            int distinctCount = 0;
+            if (_recentDamagers.TryGetValue(victim.SteamID, out var dmgrs))
+            {
+                int cfWindow = (int)Math.Ceiling(2.5 * Math.Max(1, tickRate));
+                var distinct = new HashSet<ulong>();
+                for (int i = 0; i < dmgrs.Count; i++)
+                    if (tick - dmgrs[i].Tick <= cfWindow) distinct.Add(dmgrs[i].Attacker);
+                distinctCount = distinct.Count;
+                if (distinctCount >= 2) vs.CrossfireDeaths++;
+            }
+            if (_lastKillTick.TryGetValue(victim.SteamID, out var vKillTick) && tick - vKillTick <= (int)Math.Ceiling(3.0 * Math.Max(1, tickRate)))
+            {
+                bool firedBack = _lastFireAfterKillTick.TryGetValue(victim.SteamID, out var fbt) && fbt >= vKillTick;
+                if (distinctCount >= 2) vDisc.SwungAfterKill++;
+                else if (firedBack || ownAliveBefore > oppAliveBefore) vDisc.GreedyRepeeks++;
+                else vDisc.SwungAfterKill++;
+            }
 
             if (attacker != null && attacker.SteamID != 0 && attacker.TeamNum != victim.TeamNum)
             {
@@ -455,15 +570,7 @@ internal sealed class CoachingTelemetryAccumulator
                 }
             }
 
-            // Crossfire detection: 2+ distinct enemy attackers damaged victim within 2.5s
-            if (_recentDamagers.TryGetValue(victim.SteamID, out var dmgrs))
-            {
-                int cfWindow = (int)Math.Ceiling(2.5 * Math.Max(1, tickRate));
-                var distinct = new HashSet<ulong>();
-                for (int i = 0; i < dmgrs.Count; i++)
-                    if (tick - dmgrs[i].Tick <= cfWindow) distinct.Add(dmgrs[i].Attacker);
-                if (distinct.Count >= 2) vs.CrossfireDeaths++;
-            }
+            // Crossfire detection already counted above
 
             // Count unused utility left on the player when dying
             var (utilCount, utilValue) = CountUnusedUtility(parser, vp);
@@ -488,6 +595,10 @@ internal sealed class CoachingTelemetryAccumulator
         var aTeam = (int)attacker.TeamNum;
         var a = GetOrCreate(asid, attacker.PlayerName);
         a.Kills++;
+        _lastKillTick[asid] = tick;
+        var aDisc = GetDisc(a);
+        if (_roundNum <= 12) aDisc.H1Kills++;
+        else aDisc.H2Kills++;
         if (headshot) a.Headshots++;
         if (aTeam is 2 or 3)
         {

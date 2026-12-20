@@ -235,6 +235,72 @@ public static class CoachingEngine
             agg.UnusedUtilOnDeath,
             unusedVal);
 
+        var discSum = new DisciplineStats();
+        foreach (var m in ordered)
+        {
+            if (m.Discipline == null) continue;
+            var d = m.Discipline;
+            discSum.GreedyRepeeks += d.GreedyRepeeks;
+            discSum.SwungAfterKill += d.SwungAfterKill;
+            discSum.CaughtUtilDeaths += d.CaughtUtilDeaths;
+            discSum.CaughtKnifeDeaths += d.CaughtKnifeDeaths;
+            discSum.CaughtC4Deaths += d.CaughtC4Deaths;
+            discSum.BadReloadDeaths += d.BadReloadDeaths;
+            discSum.EarlyCrouchShots += d.EarlyCrouchShots;
+            discSum.EarlyRifleShots += d.EarlyRifleShots;
+            discSum.Bullet1HitLost += d.Bullet1HitLost;
+            discSum.ManUpDeaths += d.ManUpDeaths;
+            discSum.PostPlantTDeaths += d.PostPlantTDeaths;
+            discSum.Saves += d.Saves;
+            discSum.SelfFlashes += d.SelfFlashes;
+            discSum.SelfBlindDeaths += d.SelfBlindDeaths;
+            discSum.H1Rounds += d.H1Rounds; discSum.H1Damage += d.H1Damage; discSum.H1Kills += d.H1Kills; discSum.H1Deaths += d.H1Deaths;
+            discSum.H2Rounds += d.H2Rounds; discSum.H2Damage += d.H2Damage; discSum.H2Kills += d.H2Kills; discSum.H2Deaths += d.H2Deaths;
+        }
+
+        // Session fatigue curve: consecutive matches within 3 hours on same session
+        var fatigueBuckets = new Dictionary<int, (int Count, double RatingSum, double AdrSum)>();
+        long prevTs = 0;
+        int gameIdx = 0;
+        foreach (var m in ordered)
+        {
+            if (prevTs > 0 && m.PlayedAtUtc - prevTs <= 3 * 3600) gameIdx++;
+            else gameIdx = 1;
+            prevTs = m.PlayedAtUtc;
+            int slot = Math.Min(4, gameIdx);
+            var cur = fatigueBuckets.GetValueOrDefault(slot);
+            double rVal = m.Rating > 0 ? m.Rating : ComputeLocalRating(m);
+            double adrVal = m.RoundsPlayed > 0 ? m.TotalDamage / (double)m.RoundsPlayed : 0;
+            fatigueBuckets[slot] = (cur.Count + 1, cur.RatingSum + rVal, cur.AdrSum + adrVal);
+        }
+        var fatigue = fatigueBuckets.OrderBy(kv => kv.Key)
+            .Select(kv => new CoachSessionFatiguePoint(
+                kv.Key >= 4 ? "Game 4+" : $"Game {kv.Key}",
+                kv.Value.Count,
+                Math.Round(kv.Value.RatingSum / kv.Value.Count, 2),
+                Math.Round(kv.Value.AdrSum / kv.Value.Count, 1)))
+            .ToList();
+
+        var disciplineDto = new CoachDisciplineSummary(
+            discSum.GreedyRepeeks,
+            discSum.SwungAfterKill,
+            discSum.CaughtUtilDeaths,
+            discSum.CaughtKnifeDeaths,
+            discSum.CaughtC4Deaths,
+            discSum.BadReloadDeaths,
+            Math.Round(discSum.EarlyRifleShots > 0 ? discSum.EarlyCrouchShots * 100.0 / discSum.EarlyRifleShots : 0, 1),
+            discSum.Bullet1HitLost,
+            discSum.ManUpDeaths,
+            discSum.PostPlantTDeaths,
+            discSum.Saves,
+            discSum.SelfFlashes,
+            discSum.SelfBlindDeaths,
+            Math.Round(discSum.H1Rounds > 0 ? discSum.H1Damage / (double)discSum.H1Rounds : 0, 1),
+            Math.Round(discSum.H2Rounds > 0 ? discSum.H2Damage / (double)discSum.H2Rounds : 0, 1),
+            Math.Round(discSum.H1Deaths > 0 ? discSum.H1Kills / (double)discSum.H1Deaths : discSum.H1Kills, 2),
+            Math.Round(discSum.H2Deaths > 0 ? discSum.H2Kills / (double)discSum.H2Deaths : discSum.H2Kills, 2),
+            fatigue);
+
         return new CoachReport(
             MatchCount: ordered.Count,
             RoundsPlayed: agg.Rounds,
@@ -276,7 +342,8 @@ public static class CoachingEngine
             TradeDetail: tradeDetail,
             Positioning: positioning,
             Utility: utilityDto,
-            HeatmapPoints: heatPts);
+            HeatmapPoints: heatPts,
+            Discipline: disciplineDto);
     }
 
     private sealed class Agg

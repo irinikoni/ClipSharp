@@ -196,13 +196,14 @@ public sealed class DemoAnalyzer
         parser.Source1GameEvents.PlayerBlind += e =>
         {
             RecordAction(2, e.Player?.SteamID ?? 0);
-            coach.OnPlayerBlind(e.Attacker, e.Player, e.BlindDuration);
+            coach.OnPlayerBlind(e.Attacker, e.Player, e.BlindDuration, parser.CurrentDemoTick.Value, tickRate);
         };
         parser.Source1GameEvents.SmokegrenadeDetonate += e => { RecordAction(2, e.Player?.SteamID ?? 0); coach.OnGrenadeDetonate(e.Player, e.X, e.Y, "s"); };
         parser.Source1GameEvents.FlashbangDetonate += e => { RecordAction(2, e.Player?.SteamID ?? 0); coach.OnGrenadeDetonate(e.Player, e.X, e.Y, "f"); };
         parser.Source1GameEvents.HegrenadeDetonate += e => RecordAction(2, e.Player?.SteamID ?? 0);
         parser.Source1GameEvents.BombBeginplant += e => RecordAction(4, e.Player?.SteamID ?? 0);
-        parser.Source1GameEvents.BombPlanted += e => RecordAction(4, e.Player?.SteamID ?? 0);
+        parser.Source1GameEvents.BombPlanted += e => { RecordAction(4, e.Player?.SteamID ?? 0); coach.OnBombPlanted(); };
+        parser.Source1GameEvents.WeaponReload += e => coach.OnWeaponReload(e.Player, parser.CurrentDemoTick.Value);
         parser.Source1GameEvents.BombBegindefuse += e => RecordAction(4, e.Player?.SteamID ?? 0);
         parser.Source1GameEvents.BombDefused += e => RecordAction(4, e.Player?.SteamID ?? 0);
 

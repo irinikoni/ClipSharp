@@ -311,4 +311,42 @@ public sealed class CoachingTests
         Assert.Equal(2, r.HeatmapPoints!.Count);
         Assert.Contains(r.Weapons, w => w.Weapon == "mag7");
     }
+
+    [Fact]
+    public void BuildReport_AggregatesDisciplineAndSessionFatigue()
+    {
+        var m1 = new PlayerMatchStats
+        {
+            MatchId = "s1", SteamId64 = 1UL, Map = "de_mirage", PlayedAtUtc = 1796000000,
+            RoundsPlayed = 20, Kills = 20, Deaths = 10, TotalDamage = 1900, Rating = 1.20,
+            Discipline = new DisciplineStats
+            {
+                GreedyRepeeks = 2, SwungAfterKill = 1, BadReloadDeaths = 1,
+                CaughtUtilDeaths = 1, CaughtKnifeDeaths = 1, CaughtC4Deaths = 0,
+                EarlyCrouchShots = 6, EarlyRifleShots = 20, Bullet1HitLost = 3,
+                ManUpDeaths = 2, PostPlantTDeaths = 1, Saves = 1,
+                SelfFlashes = 2, SelfBlindDeaths = 1,
+                H1Rounds = 12, H1Damage = 1200, H1Kills = 12, H1Deaths = 5,
+                H2Rounds = 8, H2Damage = 700, H2Kills = 8, H2Deaths = 5,
+            },
+        };
+        var m2 = new PlayerMatchStats
+        {
+            MatchId = "s2", SteamId64 = 1UL, Map = "de_dust2", PlayedAtUtc = 1796003000,
+            RoundsPlayed = 20, Kills = 14, Deaths = 14, TotalDamage = 1400, Rating = 0.90,
+            Discipline = new DisciplineStats { GreedyRepeeks = 1, BadReloadDeaths = 2 },
+        };
+
+        var r = CoachingEngine.BuildReport([m1, m2]);
+        Assert.NotNull(r.Discipline);
+        Assert.Equal(3, r.Discipline!.GreedyRepeeks);
+        Assert.Equal(1, r.Discipline.SwungAfterKill);
+        Assert.Equal(3, r.Discipline.BadReloadDeaths);
+        Assert.Equal(30.0, r.Discipline.EarlyCrouchPct);
+        Assert.Equal(100.0, r.Discipline.H1Adr);
+        Assert.Equal(87.5, r.Discipline.H2Adr);
+        Assert.Equal(2, r.Discipline.Fatigue.Count);
+        Assert.Equal("Game 1", r.Discipline.Fatigue[0].GameNum);
+        Assert.Equal("Game 2", r.Discipline.Fatigue[1].GameNum);
+    }
 }

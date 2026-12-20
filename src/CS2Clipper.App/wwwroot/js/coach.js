@@ -573,7 +573,7 @@ function renderCoachDetailTable() {
   }
 
   const isSpray = state.coachSubtab === "spray";
-  const isExtra = ["sides", "trades", "utility", "benchmarks", "heatmaps"].includes(state.coachSubtab);
+  const isExtra = ["sides", "trades", "discipline", "utility", "benchmarks", "heatmaps"].includes(state.coachSubtab);
   if (tblWrap) tblWrap.classList.toggle("hidden", isSpray || isExtra);
   if (sprayWrap) sprayWrap.classList.toggle("hidden", !isSpray);
   if (extraWrap) extraWrap.classList.toggle("hidden", !isExtra);
