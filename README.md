@@ -1,12 +1,18 @@
-# CS2 Clipper
-**Native Windows desktop app for scanning Counter-Strike 2 demos, rendering smooth POV clips, and reviewing offline coaching stats.**
+<p align="center">
+  <img src="docs/icon.png" alt="CS2 Clipper" width="64" height="64" />
+</p>
 
-![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-1f2937?style=flat-square&labelColor=0b0e14)
-![Build](https://img.shields.io/badge/build-Native%20AOT%20Win64-f59e0b?style=flat-square&labelColor=0b0e14)
-![Size](https://img.shields.io/badge/exe-~24.5%20MB%20%2F%20~10.9%20MB%20zip-10b981?style=flat-square&labelColor=0b0e14)
-![Runtime](https://img.shields.io/badge/runtime-none%20required-10b981?style=flat-square&labelColor=0b0e14)
-![Tests](https://img.shields.io/badge/tests-225%20passing-38bdf8?style=flat-square&labelColor=0b0e14)
-![License](https://img.shields.io/badge/license-MIT-94a3b8?style=flat-square&labelColor=0b0e14)
+<h1 align="center">CS2 Clipper</h1>
+<p align="center"><strong>Native Windows desktop app for scanning Counter-Strike 2 demos, rendering smooth POV clips, and reviewing offline coaching stats.</strong></p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-1f2937?style=flat-square&labelColor=0b0e14" alt="Platform" />
+  <img src="https://img.shields.io/badge/build-Native%20AOT%20Win64-f59e0b?style=flat-square&labelColor=0b0e14" alt="Build" />
+  <img src="https://img.shields.io/badge/exe-~24.5%20MB%20%2F%20~10.9%20MB%20zip-10b981?style=flat-square&labelColor=0b0e14" alt="Size" />
+  <img src="https://img.shields.io/badge/runtime-none%20required-10b981?style=flat-square&labelColor=0b0e14" alt="Runtime" />
+  <img src="https://img.shields.io/badge/tests-225%20passing-38bdf8?style=flat-square&labelColor=0b0e14" alt="Tests" />
+  <img src="https://img.shields.io/badge/license-MIT-94a3b8?style=flat-square&labelColor=0b0e14" alt="License" />
+</p>
 
 No Python, no Node, no `.NET` runtime needed on your PC. Everything runs inside one standalone Win64 executable backed by embedded Microsoft Edge WebView2, bundled offline fonts (`Barlow`, `Barlow Condensed`, `JetBrains Mono`), and 53 official CS2 Panorama SVG weapon/equipment icons.
 
