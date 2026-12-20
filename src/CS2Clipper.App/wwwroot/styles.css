@@ -757,7 +757,7 @@ body.is-maximized .resize-handle { display: none; }
 .coach-spot:first-child { padding-top: 2px; }
 .coach-spot:last-child { border-bottom: none; padding-bottom: 2px; }
 .coach-spot-main { min-width: 0; flex: 1; }
-.coach-spot-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.coach-spot-top { display: flex; align-items: center; gap: 0 8px; flex-wrap: wrap; }
 .coach-spot-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--warn); flex-shrink: 0; }
 .coach-spot.critical .coach-spot-dot { background: var(--err); }
 .coach-spot.good .coach-spot-dot { background: var(--ok); }
@@ -770,7 +770,7 @@ body.is-maximized .resize-handle { display: none; }
 .coach-spot.critical .coach-spot-metric { color: var(--err); }
 .coach-spot.good .coach-spot-metric { color: var(--ok); }
 .coach-target-bar {
-  height: 3px; width: 100%; margin: 5px 0 4px;
+  height: 3px; width: 100%; margin: 5px 0;
   background: var(--bg-canvas); border-radius: 2px; overflow: hidden;
 }
 .coach-target-fill { display: block; height: 100%; background: var(--warn); }
