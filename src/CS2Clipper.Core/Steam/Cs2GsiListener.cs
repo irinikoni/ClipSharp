@@ -27,7 +27,9 @@ public sealed record GsiStatusSnapshot(
 public sealed class Cs2GsiListener : IDisposable
 {
     public const string ConfigFileName = "gamestate_integration_cs2clipper.cfg";
+    public const string CoachConfigFileName = "gamestate_integration_cs2coach.cfg";
     public const int DefaultPort = 30077;
+    public const int DefaultCoachPort = 30078;
     private const int MaxHeaderBytes = 16 * 1024;
     private const int MaxBodyBytes = 256 * 1024;
     private static readonly TimeSpan MatchEndCooldown = TimeSpan.FromSeconds(60);
@@ -49,24 +51,25 @@ public sealed class Cs2GsiListener : IDisposable
     private string? _error;
 
     public event Action<string>? MatchEnded;
+    public event Action<JsonElement>? PayloadReceived;
 
     public static string GenerateAuthToken() =>
         Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
 
-    public static string GetConfigPath(string csgoDir) =>
-        Path.Combine(Path.GetFullPath(csgoDir), "cfg", ConfigFileName);
+    public static string GetConfigPath(string csgoDir, string fileName = ConfigFileName) =>
+        Path.Combine(Path.GetFullPath(csgoDir), "cfg", fileName);
 
-    public static string BuildConfigText(int port, string authToken)
+    public static string BuildConfigText(int port, string authToken, string serviceName = "CS2 Clipper GSI v1")
     {
         var clampedPort = Math.Clamp(port, 1024, 65535);
         return string.Create(CultureInfo.InvariantCulture,
             $$"""
-            "CS2 Clipper GSI v1"
+            "{{serviceName}}"
             {
                 "uri"           "http://127.0.0.1:{{clampedPort}}/"
                 "timeout"       "5.0"
                 "buffer"        "0.1"
-                "throttle"      "0.5"
+                "throttle"      "0.3"
                 "heartbeat"     "15.0"
                 "auth"
                 {
@@ -78,22 +81,23 @@ public sealed class Cs2GsiListener : IDisposable
                     "round"                 "1"
                     "player_id"             "1"
                     "player_state"          "1"
+                    "player_weapons"        "1"
                     "player_match_stats"    "1"
                 }
             }
             """);
     }
 
-    public static bool InstallConfig(string csgoDir, int port, string authToken)
+    public static bool InstallConfig(string csgoDir, int port, string authToken, string fileName = ConfigFileName, string serviceName = "CS2 Clipper GSI v1")
     {
         if (string.IsNullOrWhiteSpace(csgoDir)) return false;
         var cfgDir = Path.Combine(Path.GetFullPath(csgoDir), "cfg");
         if (!Directory.Exists(cfgDir)) return false;
-        var dest = Path.Combine(cfgDir, ConfigFileName);
+        var dest = Path.Combine(cfgDir, fileName);
         var tmp = dest + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            File.WriteAllText(tmp, BuildConfigText(port, authToken), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            File.WriteAllText(tmp, BuildConfigText(port, authToken, serviceName), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
             File.Move(tmp, dest, overwrite: true);
             return true;
         }
@@ -103,10 +107,10 @@ public sealed class Cs2GsiListener : IDisposable
         }
     }
 
-    public static bool RemoveConfig(string csgoDir)
+    public static bool RemoveConfig(string csgoDir, string fileName = ConfigFileName)
     {
         if (string.IsNullOrWhiteSpace(csgoDir)) return false;
-        var path = GetConfigPath(csgoDir);
+        var path = GetConfigPath(csgoDir, fileName);
         if (!File.Exists(path)) return false;
         File.Delete(path);
         return true;
@@ -386,6 +390,9 @@ public sealed class Cs2GsiListener : IDisposable
                     }
                 }
             }
+
+            try { PayloadReceived?.Invoke(root); }
+            catch (Exception ex) { AppLog.Warn($"GSI PayloadReceived handler error: {ex.Message}"); }
 
             if (fireMatchEnded)
             {

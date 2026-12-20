@@ -83,7 +83,8 @@ public sealed record ParsedRound(
     List<KillInfo> Kills,
     Dictionary<ulong, int> Clutch1vXBySteamId,
     Dictionary<ulong, bool> ClutchWonBySteamId,
-    List<ActionTick>? Actions = null);
+    List<ActionTick>? Actions = null,
+    HashSet<ulong>? SurvivedSteamIds = null);
 
 public sealed record ParsedMatch(
     string DemoPath,

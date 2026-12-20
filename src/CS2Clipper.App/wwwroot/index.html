@@ -28,7 +28,6 @@
         <nav class="tabs" role="tablist">
           <button class="tab active" role="tab" aria-selected="true" data-tab="highlights">Demos <span class="tab-count" id="tab-hl-count">0</span></button>
           <button class="tab" role="tab" aria-selected="false" data-tab="clips">Exports <span class="tab-count" id="tab-clips-count">0</span></button>
-          <button class="tab" role="tab" aria-selected="false" data-tab="coach">Coach</button>
           <button class="tab" role="tab" aria-selected="false" data-tab="packs">Archive</button>
           <button class="tab" role="tab" aria-selected="false" data-tab="settings">Settings</button>
         </nav>
@@ -217,104 +216,6 @@
               </div>
               <div id="discord-status" class="meta-text status-note hidden"></div>
             </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- COACH -->
-      <section id="view-coach" class="view">
-        <div class="bar">
-          <div class="bar-group">
-            <select id="sel-coach-player" class="select select-player" title="Player"></select>
-            <select id="sel-coach-map" class="select" title="Map filter">
-              <option value="__all__">All maps</option>
-            </select>
-            <select id="sel-coach-limit" class="select" title="Match range">
-              <option value="10">Last 10</option>
-              <option value="25" selected>Last 25</option>
-              <option value="5000">All</option>
-            </select>
-            <select id="sel-coach-range" class="select" title="Date range">
-              <option value="all" selected>All time</option>
-              <option value="today">Today</option>
-              <option value="7d">Last 7 days</option>
-              <option value="14d">Last 14 days</option>
-              <option value="30d">Last 30 days</option>
-              <option value="90d">Last 3 months</option>
-              <option value="180d">Last 6 months</option>
-              <option value="365d">Last 12 months</option>
-              <option value="week">This week</option>
-              <option value="month">This month</option>
-              <option value="lastmonth">Last month</option>
-              <option value="year">This year</option>
-              <option value="custom">Custom…</option>
-            </select>
-            <span id="coach-custom-range" class="coach-date-range hidden">
-              <label class="coach-date-lbl">From <input type="date" id="coach-from" class="input input-date" /></label>
-              <label class="coach-date-lbl">Until <input type="date" id="coach-to" class="input input-date" /></label>
-            </span>
-          </div>
-          <div class="bar-group">
-            <span class="meta-text" id="coach-meta">Offline analysis</span>
-            <button class="btn btn-sm" id="btn-coach-refresh">Refresh</button>
-            <button class="btn btn-sm help-btn" id="btn-coach-help" title="How it works" aria-label="How Coach works">?</button>
-          </div>
-        </div>
-
-        <div id="coach-empty" class="empty-box hidden">
-          <div class="empty-title">No coaching stats yet</div>
-          <div class="meta-text">Scan demos first to see match stats here.</div>
-          <button class="btn btn-primary" data-action="trigger-scan">Scan Demos</button>
-        </div>
-
-        <div id="coach-body" class="hidden">
-          <div class="coach-header-card">
-            <div class="coach-kpis" id="coach-kpis"></div>
-            <div class="coach-cards" id="coach-cards"></div>
-            <div class="coach-metric-detail hidden" id="coach-metric-detail"></div>
-          </div>
-
-          <div class="coach-split">
-            <div class="coach-pane">
-              <div class="coach-box-head">
-                <strong class="section-title">Focus Drills</strong>
-              </div>
-              <div id="coach-weak-spots" class="coach-spots"></div>
-            </div>
-
-            <div class="coach-pane coach-trends-box" id="coach-trends-box">
-              <div class="coach-box-head">
-                <strong class="section-title">Mechanics &amp; Trends</strong>
-                <button class="btn-ghost" id="btn-trends-expand" type="button" title="Expand trends for full detail">⤢ Expand</button>
-              </div>
-              <div id="coach-trends" class="coach-trends"></div>
-              <div id="coach-breakdowns" class="coach-breakdowns"></div>
-            </div>
-          </div>
-
-          <div class="coach-table-box">
-            <div class="coach-subbar">
-              <div class="bar-group" id="coach-subtabs">
-                <button class="btn btn-sm coach-subtab active" data-subtab="weapons">Weapons</button>
-                <button class="btn btn-sm coach-subtab" data-subtab="maps">Maps</button>
-                <button class="btn btn-sm coach-subtab" data-subtab="matches">Matches</button>
-                <button class="btn btn-sm coach-subtab" data-subtab="spray">Spray</button>
-                <button class="btn btn-sm coach-subtab" data-subtab="sides">Sides &amp; Econ</button>
-                <button class="btn btn-sm coach-subtab" data-subtab="trades">Trades &amp; Clutch</button>
-                <button class="btn btn-sm coach-subtab" data-subtab="discipline">Discipline</button>
-                <button class="btn btn-sm coach-subtab" data-subtab="utility">Utility</button>
-                <button class="btn btn-sm coach-subtab" data-subtab="benchmarks">Benchmarks</button>
-                <button class="btn btn-sm coach-subtab" data-subtab="heatmaps">Heatmaps</button>
-              </div>
-            </div>
-            <div class="table-wrap coach-table-wrap" id="coach-table-wrap">
-              <table class="hl-table" id="coach-detail-table">
-                <thead id="coach-detail-head"></thead>
-                <tbody id="coach-detail-body"></tbody>
-              </table>
-            </div>
-            <div id="coach-spray-wrap" class="coach-spray-wrap hidden"></div>
-            <div id="coach-extra-wrap" class="coach-extra-wrap hidden"></div>
           </div>
         </div>
       </section>
@@ -748,25 +649,6 @@
     </div>
   </div>
 
-  <!-- COACH HELP MODAL -->
-  <div id="modal-coach-help" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="coach-help-title">
-    <div class="modal-backdrop" data-close-modal="modal-coach-help"></div>
-    <div class="modal-box">
-      <div class="modal-head">
-        <strong id="coach-help-title">How Coach Works</strong>
-        <button class="btn btn-sm" id="btn-close-coach-help">Close</button>
-      </div>
-      <div class="help-list">
-        <div class="help-item"><strong>100% Offline:</strong> Parsed directly from CS2 <code>.dem</code> files during scan and saved to local SQLite. Works even for demos with zero highlights.</div>
-        <div class="help-item"><strong>Score &amp; Core Stats:</strong> Local rating combines impact, KAST (Kill/Assist/Survived/Traded), ADR, opening duels, and clutches.</div>
-        <div class="help-item"><strong>6 Pillars (0–100):</strong> Color-coded top borders flag strengths (<span class="st-ok">80+</span>), neutral (<span class="meta-text">40–79</span>), and leaks (<span class="st-err">&lt;40</span>). Deltas show recent vs. baseline change.</div>
-        <div class="help-item"><strong>Counter-Strafe %:</strong> Share of rifle/pistol shots fired below 34% standing max speed.</div>
-        <div class="help-item"><strong>TTD &amp; Pre-aim:</strong> Time-to-damage measures first-shot to first-hit latency (≤1.6s). Pre-aim measures angular error to the nearest visible enemy at your opening bullet.</div>
-        <div class="help-item"><strong>Focus Drills:</strong> Shows up when a stat drops below target, with direct links to Steam Workshop practice maps via <code>Launch Map</code>.</div>
-      </div>
-    </div>
-  </div>
-
   <!-- CS2 RUNNING MODAL -->
   <div id="modal-cs2" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="cs2-modal-title">
     <div class="modal-backdrop" data-close-modal="modal-cs2"></div>
@@ -788,10 +670,6 @@
   <script src="js/archive.js"></script>
   <script src="js/demos.js"></script>
   <script src="js/exports.js"></script>
-  <script src="js/trends.js"></script>
-  <script src="js/spray.js"></script>
-  <script src="js/coach-extra.js"></script>
-  <script src="js/coach.js"></script>
   <script src="js/settings.js"></script>
 </body>
 </html>

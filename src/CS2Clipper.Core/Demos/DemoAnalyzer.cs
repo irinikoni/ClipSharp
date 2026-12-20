@@ -89,7 +89,8 @@ public sealed class DemoAnalyzer
                 kills.ToList(),
                 new Dictionary<ulong, int>(clutchMaxBySteam),
                 new Dictionary<ulong, bool>(clutchWonBySteam),
-                actions.ToList()));
+                actions.ToList(),
+                new HashSet<ulong>(aliveTeamBySteam.Keys)));
         }
 
         void CapturePlayer(CCSPlayerController? ctrl)
@@ -271,7 +272,7 @@ public sealed class DemoAnalyzer
         while (await reader.MoveNextAsync(ct))
         {
             var curTick = parser.CurrentDemoTick.Value;
-            if (curTick % 4 == 0)
+            if (curTick % 2 == 0)
                 coach.OnVisibilityTick(parser.Players, curTick, tickRate);
         }
 

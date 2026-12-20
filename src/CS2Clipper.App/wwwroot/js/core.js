@@ -178,8 +178,7 @@ function proxyUrlError() {
 function isAnyModalOpen() {
   return !($("modal-setup").classList.contains("hidden") &&
     $("modal-qr").classList.contains("hidden") &&
-    $("modal-cs2").classList.contains("hidden") &&
-    $("modal-coach-help").classList.contains("hidden"));
+    $("modal-cs2").classList.contains("hidden"));
 }
 
 function openModalEl(id) {

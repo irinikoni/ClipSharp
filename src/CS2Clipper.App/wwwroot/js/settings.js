@@ -181,7 +181,6 @@ function bindEvents() {
       btn.setAttribute("aria-selected", "true");
       $(`view-${btn.dataset.tab}`).classList.add("active");
       if (btn.dataset.tab === "clips") refreshClips();
-      if (btn.dataset.tab === "coach") refreshCoach();
       if (btn.dataset.tab === "packs") { refreshPacks(); refreshLedger(); }
       if (btn.dataset.tab === "settings") refreshGsiStatus();
     });
@@ -278,54 +277,6 @@ function bindEvents() {
       await refreshStatus(false);
       toast("Steam auth saved.", 2500, "ok");
     } catch (e) { toast(`Auth save error: ${e.message}`, 5000, "err"); }
-  });
-
-  $("btn-coach-refresh").addEventListener("click", refreshCoach);
-  $("btn-coach-help").addEventListener("click", () => openModalEl("modal-coach-help"));
-  $("btn-close-coach-help").addEventListener("click", () => closeModalEl("modal-coach-help"));
-  const onMetricClick = (e) => {
-    const el = e.target.closest("[data-metric]");
-    if (!el) return;
-    const key = el.dataset.metric;
-    state.coachActiveMetric = state.coachActiveMetric === key ? null : key;
-    syncCoachActiveMetricClasses();
-    hideSparkTooltip();
-    renderCoachMetricDetail();
-  };
-  $("coach-kpis").addEventListener("click", onMetricClick);
-  $("coach-cards").addEventListener("click", onMetricClick);
-  $("btn-trends-expand").addEventListener("click", () => {
-    state.coachTrendsExpanded = !state.coachTrendsExpanded;
-    if (state.coachData) renderCoach(state.coachData);
-  });
-  document.addEventListener("pointermove", (e) => {
-    const plot = e.target.closest?.(".spark-plot");
-    if (plot) showSparkTooltip(plot, e.clientX);
-    else if (_activeSparkPlot) hideSparkTooltip();
-  });
-  document.addEventListener("scroll", hideSparkTooltip, true);
-  $("sel-coach-player").addEventListener("change", refreshCoach);
-  $("sel-coach-map").addEventListener("change", refreshCoach);
-  $("sel-coach-limit").addEventListener("change", refreshCoach);
-  restoreCoachRange();
-  $("sel-coach-range").addEventListener("change", onCoachRangeChange);
-  $("coach-from").addEventListener("change", onCoachRangeChange);
-  $("coach-to").addEventListener("change", onCoachRangeChange);
-  $("coach-subtabs").addEventListener("click", (e) => {
-    const b = e.target.closest("[data-subtab]");
-    if (!b) return;
-    state.coachSubtab = b.dataset.subtab;
-    document.querySelectorAll(".coach-subtab").forEach((el) => el.classList.toggle("active", el.dataset.subtab === state.coachSubtab));
-    renderCoachDetailTable();
-  });
-  $("coach-detail-head").addEventListener("click", (e) => {
-    const th = e.target.closest("[data-coach-sort]");
-    if (!th) return;
-    const col = th.dataset.coachSort;
-    const cur = state.coachSort;
-    const dir = cur && cur.tab === state.coachSubtab && cur.col === col && cur.dir === "desc" ? "asc" : "desc";
-    state.coachSort = { tab: state.coachSubtab, col, dir };
-    renderCoachDetailTable();
   });
 
   $("btn-sync-now").addEventListener("click", startMatchSync);
@@ -548,9 +499,6 @@ function bindEvents() {
       }
       if (!$("modal-cs2").classList.contains("hidden")) { clearRenderAcquisition(); closeModalEl("modal-cs2"); return; }
       if (!$("modal-setup").classList.contains("hidden")) { closeModalEl("modal-setup"); return; }
-      if (!$("modal-coach-help").classList.contains("hidden")) { closeModalEl("modal-coach-help"); return; }
-      if (state.coachActiveMetric) { state.coachActiveMetric = null; syncCoachActiveMetricClasses(); renderCoachMetricDetail(); return; }
-      if (state.coachTrendsExpanded) { state.coachTrendsExpanded = false; if (state.coachData) renderCoach(state.coachData); return; }
       if (!$("warnings-popover").classList.contains("hidden")) { $("warnings-popover").classList.add("hidden"); return; }
     }
     if (isAnyModalOpen()) return;

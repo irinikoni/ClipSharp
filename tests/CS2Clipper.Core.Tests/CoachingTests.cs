@@ -347,6 +347,97 @@ public sealed class CoachingTests
         Assert.Equal(87.5, r.Discipline.H2Adr);
         Assert.Equal(2, r.Discipline.Fatigue.Count);
         Assert.Equal("Game 1", r.Discipline.Fatigue[0].GameNum);
+        Assert.Equal(1.20, r.Discipline.Fatigue[0].AvgRating);
         Assert.Equal("Game 2", r.Discipline.Fatigue[1].GameNum);
+        Assert.Equal(0.90, r.Discipline.Fatigue[1].AvgRating);
+    }
+
+    [Fact]
+    public void SessionFatigue_ResetsAcrossMultiDayGaps_InChronologicalOrder()
+    {
+        var g1Day1 = new PlayerMatchStats
+        {
+            MatchId = "d1_g1", SteamId64 = 1UL, Map = "de_mirage", PlayedAtUtc = 1790000000,
+            RoundsPlayed = 20, TotalDamage = 2000, Rating = 1.30,
+        };
+        var g2Day1 = new PlayerMatchStats
+        {
+            MatchId = "d1_g2", SteamId64 = 1UL, Map = "de_dust2", PlayedAtUtc = 1790003600, // +1h same session
+            RoundsPlayed = 20, TotalDamage = 1300, Rating = 0.85,
+        };
+        var g1Day10 = new PlayerMatchStats
+        {
+            MatchId = "d10_g1", SteamId64 = 1UL, Map = "de_inferno", PlayedAtUtc = 1790800000, // +9 days new session
+            RoundsPlayed = 20, TotalDamage = 1920, Rating = 1.26,
+        };
+
+        var r = CoachingEngine.BuildReport([g1Day10, g2Day1, g1Day1]);
+        Assert.NotNull(r.Discipline);
+        Assert.Equal(2, r.Discipline!.Fatigue.Count);
+        Assert.Equal("Game 1", r.Discipline.Fatigue[0].GameNum);
+        Assert.Equal(2, r.Discipline.Fatigue[0].Matches);
+        Assert.Equal(98.0, r.Discipline.Fatigue[0].AvgAdr);
+        Assert.Equal("Game 2", r.Discipline.Fatigue[1].GameNum);
+        Assert.Equal(1, r.Discipline.Fatigue[1].Matches);
+        Assert.Equal(65.0, r.Discipline.Fatigue[1].AvgAdr);
+    }
+
+    [Fact]
+    public void PrimaryAwper_IsNotPenalizedForLowOverallHeadshotPct_AndShotgunsAreTracked()
+    {
+        Assert.True(CoachingTelemetryAccumulator.IsTrackedFirearm("mag7"));
+        Assert.True(CoachingTelemetryAccumulator.IsTrackedFirearm("xm1014"));
+        Assert.True(CoachingTelemetryAccumulator.IsTrackedFirearm("nova"));
+        Assert.True(CoachingTelemetryAccumulator.IsTrackedFirearm("taser"));
+        Assert.Equal(34.0, CoachingTelemetryAccumulator.GetStrafeSpeedThreshold("awp", isScoped: true));
+        Assert.Equal(51.0, CoachingTelemetryAccumulator.GetStrafeSpeedThreshold("aug", isScoped: true));
+
+        var awpMatch = new PlayerMatchStats
+        {
+            MatchId = "awp1", SteamId64 = 1UL, Map = "de_mirage", PlayedAtUtc = 1796000000,
+            RoundsPlayed = 24, RoundsWon = 13, WonMatch = true,
+            Kills = 28, Deaths = 12, Headshots = 6, TotalDamage = 2400, KastRounds = 19,
+            ShotsFired = 58, ShotsHit = 32, BurstShots = 54, BurstHits = 31,
+            TtdMsSum = 390 * 14, TtdCount = 14,
+            CrosshairErrDegSum = 4.8 * 14, CrosshairErrCount = 14,
+            HasV2Telemetry = true, TradeableDeaths = 7, DeathsTraded = 3,
+            Weapons =
+            [
+                new WeaponCoachingStats { Weapon = "awp", Shots = 34, Hits = 23, Kills = 22, Headshots = 2, Damage = 1950 },
+                new WeaponCoachingStats { Weapon = "usp_silencer", Shots = 24, Hits = 9, Kills = 6, Headshots = 4, Damage = 450 },
+            ],
+        };
+
+        var r = CoachingEngine.BuildReport([awpMatch]);
+        Assert.True(r.HsPct < 25.0); // raw HS% is 21.4%
+        Assert.Equal(66.7, r.RifleHsPct); // non-AWP HS% is 66.7%
+        Assert.DoesNotContain(r.WeakSpots, w => w.Id == "headshot_pct");
+        var aimCard = Assert.Single(r.Cards, c => c.Id == "aim");
+        Assert.True(aimCard.Score >= 75);
+        // UntradedDeathPct uses TradeableDeaths (4/7 = 57.1%), excluding 5 last-alive 1vX deaths
+        Assert.Equal(57.1, r.UntradedDeathPct);
+    }
+
+    [Fact]
+    public void ContextEconomy_And_FirstHitConversion_SurfaceActionableDrills()
+    {
+        var m = new PlayerMatchStats
+        {
+            MatchId = "ctx1", SteamId64 = 1UL, Map = "de_anubis", PlayedAtUtc = 1796100000,
+            RoundsPlayed = 24, Kills = 8, Deaths = 16, TotalDamage = 1350, KastRounds = 13,
+            HasV2Telemetry = true, TradeableDeaths = 14, DeathsTraded = 4,
+            EconPistol = new EconBandStats { Kills = 2, Deaths = 2, Damage = 210 },
+            EconGun = new EconBandStats { Kills = 3, Deaths = 8, Damage = 740 },
+            EconAntiEco = new EconBandStats { Kills = 2, Deaths = 5, Damage = 260 },
+            EconHero = new EconBandStats { Kills = 1, Deaths = 1, Damage = 140 },
+            Discipline = new DisciplineStats { Bullet1HitLost = 8 },
+        };
+
+        var r = CoachingEngine.BuildReport([m]);
+        Assert.Equal(4, r.Econ!.Count);
+        Assert.Contains(r.Econ, e => e.Band.StartsWith("Anti-Eco", StringComparison.Ordinal) && e.Kd == 0.4);
+        Assert.Equal(50.0, r.Discipline!.FirstHitConvPct);
+        Assert.Contains(r.WeakSpots, w => w.Id == "duel_conversion");
+        Assert.Contains(r.WeakSpots, w => w.Id == "anti_eco_throws");
     }
 }

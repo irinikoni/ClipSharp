@@ -65,7 +65,15 @@ public sealed record MapHeatPoint(
     [property: JsonPropertyName("x")] int X,
     [property: JsonPropertyName("y")] int Y,
     [property: JsonPropertyName("k")] string Kind,
-    [property: JsonPropertyName("s")] int Side);
+    [property: JsonPropertyName("s")] int Side,
+    [property: JsonPropertyName("r")] int Round = 0,
+    [property: JsonPropertyName("w")] string? Weapon = null,
+    [property: JsonPropertyName("hs")] bool Headshot = false,
+    [property: JsonPropertyName("ox")] int? OtherX = null,
+    [property: JsonPropertyName("oy")] int? OtherY = null,
+    [property: JsonPropertyName("dm")] int? DistM = null,
+    [property: JsonPropertyName("rs")] string? Reason = null,
+    [property: JsonPropertyName("tip")] string? Tip = null);
 
 public sealed class DisciplineStats
 {
@@ -191,6 +199,16 @@ public sealed class PlayerMatchStats
     [JsonPropertyName("crossfire_deaths")] public int CrossfireDeaths { get; set; }
     [JsonPropertyName("heat_points")] public List<MapHeatPoint>? HeatPoints { get; set; }
     [JsonPropertyName("discipline")] public DisciplineStats? Discipline { get; set; }
+
+    // V2 combat-filtered & context-aware diagnostics (backward-compatible defaults for older SQLite rows)
+    [JsonPropertyName("has_v2_telemetry")] public bool HasV2Telemetry { get; set; }
+    [JsonPropertyName("tradeable_deaths")] public int TradeableDeaths { get; set; }
+    [JsonPropertyName("spam_shots")] public int SpamShots { get; set; }
+    [JsonPropertyName("early_unused_util")] public int EarlyUnusedUtilOnDeath { get; set; }
+    [JsonPropertyName("econ_pistol")] public EconBandStats? EconPistol { get; set; }
+    [JsonPropertyName("econ_gun")] public EconBandStats? EconGun { get; set; }
+    [JsonPropertyName("econ_antieco")] public EconBandStats? EconAntiEco { get; set; }
+    [JsonPropertyName("econ_hero")] public EconBandStats? EconHero { get; set; }
 }
 
 public sealed record CoachScoreCard(
@@ -337,7 +355,16 @@ public sealed record CoachHeatmapPoint(
     [property: JsonPropertyName("x")] int X,
     [property: JsonPropertyName("y")] int Y,
     [property: JsonPropertyName("k")] string Kind,
-    [property: JsonPropertyName("s")] int Side);
+    [property: JsonPropertyName("s")] int Side,
+    [property: JsonPropertyName("r")] int Round = 0,
+    [property: JsonPropertyName("w")] string? Weapon = null,
+    [property: JsonPropertyName("hs")] bool Headshot = false,
+    [property: JsonPropertyName("ox")] int? OtherX = null,
+    [property: JsonPropertyName("oy")] int? OtherY = null,
+    [property: JsonPropertyName("dm")] int? DistM = null,
+    [property: JsonPropertyName("rs")] string? Reason = null,
+    [property: JsonPropertyName("tip")] string? Tip = null,
+    [property: JsonPropertyName("mid")] string? MatchId = null);
 
 public sealed record CoachSessionFatiguePoint(
     [property: JsonPropertyName("game_num")] string GameNum,
@@ -369,7 +396,8 @@ public sealed record CoachDisciplineSummary(
     [property: JsonPropertyName("greedy_repeeks_per_100k")] double GreedyRepeeksPer100K = 0,
     [property: JsonPropertyName("bad_reload_pct_of_deaths")] double BadReloadPctOfDeaths = 0,
     [property: JsonPropertyName("caught_pct_of_deaths")] double CaughtPctOfDeaths = 0,
-    [property: JsonPropertyName("man_up_pct_of_deaths")] double ManUpPctOfDeaths = 0);
+    [property: JsonPropertyName("man_up_pct_of_deaths")] double ManUpPctOfDeaths = 0,
+    [property: JsonPropertyName("first_hit_conv_pct")] double? FirstHitConvPct = null);
 
 public sealed record CoachReport(
     [property: JsonPropertyName("match_count")] int MatchCount,
@@ -413,4 +441,6 @@ public sealed record CoachReport(
     [property: JsonPropertyName("positioning")] CoachPositioningSummary? Positioning = null,
     [property: JsonPropertyName("utility")] CoachUtilitySummary? Utility = null,
     [property: JsonPropertyName("heatmap_points")] List<CoachHeatmapPoint>? HeatmapPoints = null,
-    [property: JsonPropertyName("discipline")] CoachDisciplineSummary? Discipline = null);
+    [property: JsonPropertyName("discipline")] CoachDisciplineSummary? Discipline = null,
+    [property: JsonPropertyName("rifle_hs_pct")] double? RifleHsPct = null,
+    [property: JsonPropertyName("opening_involvement_pct")] double OpeningInvolvementPct = 0);

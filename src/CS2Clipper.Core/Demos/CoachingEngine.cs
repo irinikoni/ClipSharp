@@ -4,7 +4,8 @@ namespace CS2Clipper.Core.Demos;
 
 /// <summary>
 /// Pure-local Tier 1 + Tier 2 coaching aggregator and Workshop drill recommender.
-/// Compares rolling match metrics against transparent mechanical targets with no cloud service.
+/// Uses per-24-round normalization, weapon-role-aware Aim grading, tradeable-only untraded death %,
+/// context-classified economy duels, chronological session fatigue, and actionable Focus Drills.
 /// </summary>
 public static class CoachingEngine
 {
@@ -17,10 +18,16 @@ public static class CoachingEngine
         double apr = s.Assists / r;
         double adr = s.TotalDamage / r;
         double kast = s.KastRounds / r * 100.0;
-        double survival = Math.Max(0, r - s.Deaths) / r;
 
-        // Transparent local composite rating centered around ~1.00 for an average match.
-        double impact = 2.13 * kpr + 0.42 * apr - 0.41;
+        // Round-swing impact: rewards opening entries, trade kills, clutch conversions, and flash assists
+        // on top of baseline multi-kill/assist output so passive exit-fragging does not outscore entry/clutch play.
+        double swingBonus =
+            0.30 * (s.OpeningWins / r) -
+            0.12 * (s.OpeningLosses / r) +
+            0.18 * (s.TradeKills / r) +
+            0.45 * (s.ClutchesWon / r) +
+            0.16 * (s.FlashAssists / r);
+        double impact = Math.Max(0.0, 2.08 * kpr + 0.42 * apr - 0.41 + swingBonus);
         double rating = 0.0073 * kast + 0.3591 * kpr - 0.5329 * dpr + 0.2372 * impact + 0.0032 * adr + 0.1587;
         return Math.Round(Math.Clamp(rating, 0.05, 3.00), 2);
     }
@@ -36,18 +43,23 @@ public static class CoachingEngine
         }
 
         var ordered = matches.OrderByDescending(m => m.PlayedAtUtc).ThenByDescending(m => m.MatchId).ToList();
+        var chronological = ordered.AsEnumerable().Reverse().ToList();
         var agg = Aggregate(ordered);
 
-        // Compare most recent half (up to 5 matches) against previous half for score deltas
+        // Pillar scores reflect the full selected window (matching the KPI header 1:1),
+        // while Deltas compare recent form (up to 5 matches) against the preceding window.
+        var baseCards = ComputeScores(agg);
         int half = Math.Min(5, ordered.Count / 2);
-        var recentCards = ComputeScores(half >= 2 ? Aggregate(ordered.Take(half).ToList()) : agg);
+        var recentCards = half >= 2 ? ComputeScores(Aggregate(ordered.Take(half).ToList())) : null;
         var prevCards = half >= 2 ? ComputeScores(Aggregate(ordered.Skip(half).Take(half).ToList())) : null;
 
-        var cards = new List<CoachScoreCard>(recentCards.Count);
-        for (int i = 0; i < recentCards.Count; i++)
+        var cards = new List<CoachScoreCard>(baseCards.Count);
+        for (int i = 0; i < baseCards.Count; i++)
         {
-            var cur = recentCards[i];
-            int? delta = prevCards != null ? cur.Score - prevCards[i].Score : null;
+            var cur = baseCards[i];
+            int? delta = (recentCards != null && prevCards != null)
+                ? recentCards[i].Score - prevCards[i].Score
+                : null;
             cards.Add(cur with { Delta = delta });
         }
 
@@ -60,13 +72,14 @@ public static class CoachingEngine
             ToRange("Long (>22m)", agg.LongK, agg.LongD, agg.LongDmg),
         };
 
-        var trends = ordered
-            .OrderBy(m => m.PlayedAtUtc)
-            .ThenBy(m => m.MatchId)
+        var trends = chronological
             .Select(m =>
             {
                 double r = Math.Max(1, m.RoundsPlayed);
-                double cs = m.StrafeEligibleShots > 0 ? m.ProperStrafeShots * 100.0 / m.StrafeEligibleShots : 0;
+                // Match top-level CounterStrafePct (precision rifle/sniper first, fallback to StrafeEligibleShots)
+                double cs = m.RifleStrafeShots > 0
+                    ? m.RifleProperStrafeShots * 100.0 / m.RifleStrafeShots
+                    : (m.StrafeEligibleShots > 0 ? m.ProperStrafeShots * 100.0 / m.StrafeEligibleShots : 0);
                 double acc = m.ShotsFired > 0 ? m.ShotsHit * 100.0 / m.ShotsFired : 0;
                 double sprayAcc = m.SprayShots > 0 ? m.SprayHits * 100.0 / m.SprayShots : 0;
                 return new CoachTrendPoint(
@@ -89,8 +102,6 @@ public static class CoachingEngine
                     m.OpeningLosses);
             }).ToList();
 
-        // weakSpots computed below once discSum, sideCtDto, sideTDto, and fatigue are ready
-
         static void AddSide(SideMatchStats dst, SideMatchStats? src)
         {
             if (src == null) return;
@@ -112,6 +123,7 @@ public static class CoachingEngine
             dst.Deaths += src.Deaths;
             dst.Damage += src.Damage;
         }
+        static bool HasEcon(EconBandStats e) => e.Kills > 0 || e.Deaths > 0 || e.Damage > 0;
         static void AddClutch(ClutchTierStats dst, ClutchTierStats? src)
         {
             if (src == null) return;
@@ -144,6 +156,10 @@ public static class CoachingEngine
         var eco = new EconBandStats();
         var force = new EconBandStats();
         var full = new EconBandStats();
+        var ctxPistol = new EconBandStats();
+        var ctxGun = new EconBandStats();
+        var ctxAntiEco = new EconBandStats();
+        var ctxHero = new EconBandStats();
         var c1 = new ClutchTierStats();
         var c2 = new ClutchTierStats();
         var c3 = new ClutchTierStats();
@@ -160,6 +176,10 @@ public static class CoachingEngine
             AddEcon(eco, m.EconEco);
             AddEcon(force, m.EconForce);
             AddEcon(full, m.EconFull);
+            AddEcon(ctxPistol, m.EconPistol);
+            AddEcon(ctxGun, m.EconGun);
+            AddEcon(ctxAntiEco, m.EconAntiEco);
+            AddEcon(ctxHero, m.EconHero);
             AddClutch(c1, m.Clutch1v1);
             AddClutch(c2, m.Clutch1v2);
             AddClutch(c3, m.Clutch1v3);
@@ -177,30 +197,56 @@ public static class CoachingEngine
             {
                 foreach (var hp in m.HeatPoints)
                 {
-                    heatPts.Add(new CoachHeatmapPoint(m.Map, hp.X, hp.Y, hp.Kind, hp.Side));
+                    heatPts.Add(new CoachHeatmapPoint(
+                        m.Map, hp.X, hp.Y, hp.Kind, hp.Side,
+                        hp.Round, hp.Weapon, hp.Headshot,
+                        hp.OtherX, hp.OtherY, hp.DistM,
+                        hp.Reason, hp.Tip, m.MatchId));
                     if (heatPts.Count >= 800) break;
                 }
             }
         }
 
-        // Economy-adjusted rating modifier: downweight eco frags vs full-buy frags
+        bool hasContextEcon = HasEcon(ctxPistol) || HasEcon(ctxGun) || HasEcon(ctxAntiEco) || HasEcon(ctxHero);
         double? ecoAdj = null;
-        int econKillsTotal = eco.Kills + force.Kills + full.Kills;
-        if (econKillsTotal > 0)
+        if (hasContextEcon)
         {
-            double weightedK = eco.Kills * 0.65 + force.Kills * 0.90 + full.Kills * 1.15;
-            double factor = Math.Clamp(weightedK / econKillsTotal, 0.78, 1.15);
-            ecoAdj = Math.Round(agg.AvgRating * factor, 2);
+            int ctxKills = ctxPistol.Kills + ctxGun.Kills + ctxAntiEco.Kills + ctxHero.Kills;
+            if (ctxKills > 0)
+            {
+                // Pistol & Hero eco kills carry bonus leverage; anti-eco farming carries discounted weight
+                double weightedK = ctxPistol.Kills * 1.12 + ctxGun.Kills * 1.06 + ctxAntiEco.Kills * 0.70 + ctxHero.Kills * 1.28;
+                double factor = Math.Clamp(weightedK / ctxKills, 0.80, 1.20);
+                ecoAdj = Math.Round(agg.AvgRating * factor, 2);
+            }
+        }
+        else
+        {
+            int econKillsTotal = eco.Kills + force.Kills + full.Kills;
+            if (econKillsTotal > 0)
+            {
+                double weightedK = eco.Kills * 0.65 + force.Kills * 0.90 + full.Kills * 1.15;
+                double factor = Math.Clamp(weightedK / econKillsTotal, 0.78, 1.15);
+                ecoAdj = Math.Round(agg.AvgRating * factor, 2);
+            }
         }
 
         var sideCtDto = ToSide("CT", ct);
         var sideTDto = ToSide("T", t);
-        var econList = new List<CoachEconSummary>
-        {
-            ToEcon("Eco (<$2000)", eco),
-            ToEcon("Force ($2000-$3899)", force),
-            ToEcon("Full Buy ($3900+)", full),
-        };
+        var econList = hasContextEcon
+            ? new List<CoachEconSummary>
+            {
+                ToEcon("Pistol Rounds (R1/R13)", ctxPistol),
+                ToEcon("Gun vs Gun (Even Buy)", ctxGun),
+                ToEcon("Anti-Eco (Gear Adv)", ctxAntiEco),
+                ToEcon("Eco / Hero (vs Buy)", ctxHero),
+            }
+            : new List<CoachEconSummary>
+            {
+                ToEcon("Eco (<$2000)", eco),
+                ToEcon("Force ($2000-$3899)", force),
+                ToEcon("Full Buy ($3900+)", full),
+            };
         var clutchTiers = new List<CoachClutchTierSummary>
         {
             ToClutch("1v1", c1),
@@ -211,8 +257,8 @@ public static class CoachingEngine
         var tradeDetail = new CoachTradeDetail(
             agg.TradeKills,
             agg.DeathsTraded,
-            agg.Deaths,
-            Math.Round(agg.Deaths > 0 ? agg.DeathsTraded * 100.0 / agg.Deaths : 0, 1),
+            agg.TradeableDeaths,
+            Math.Round(agg.TradeableDeaths > 0 ? Math.Min(100.0, agg.DeathsTraded * 100.0 / agg.TradeableDeaths) : 0, 1),
             tradeMsCnt > 0 ? Math.Round(tradeMsSum / tradeMsCnt, 0) : null,
             tradedMsCnt > 0 ? Math.Round(tradedMsSum / tradedMsCnt, 0) : null);
         var positioning = new CoachPositioningSummary(
@@ -235,36 +281,16 @@ public static class CoachingEngine
             agg.UnusedUtilOnDeath,
             unusedVal);
 
-        var discSum = new DisciplineStats();
-        foreach (var m in ordered)
-        {
-            if (m.Discipline == null) continue;
-            var d = m.Discipline;
-            discSum.GreedyRepeeks += d.GreedyRepeeks;
-            discSum.SwungAfterKill += d.SwungAfterKill;
-            discSum.CaughtUtilDeaths += d.CaughtUtilDeaths;
-            discSum.CaughtKnifeDeaths += d.CaughtKnifeDeaths;
-            discSum.CaughtC4Deaths += d.CaughtC4Deaths;
-            discSum.BadReloadDeaths += d.BadReloadDeaths;
-            discSum.EarlyCrouchShots += d.EarlyCrouchShots;
-            discSum.EarlyRifleShots += d.EarlyRifleShots;
-            discSum.Bullet1HitLost += d.Bullet1HitLost;
-            discSum.ManUpDeaths += d.ManUpDeaths;
-            discSum.PostPlantTDeaths += d.PostPlantTDeaths;
-            discSum.Saves += d.Saves;
-            discSum.SelfFlashes += d.SelfFlashes;
-            discSum.SelfBlindDeaths += d.SelfBlindDeaths;
-            discSum.H1Rounds += d.H1Rounds; discSum.H1Damage += d.H1Damage; discSum.H1Kills += d.H1Kills; discSum.H1Deaths += d.H1Deaths;
-            discSum.H2Rounds += d.H2Rounds; discSum.H2Damage += d.H2Damage; discSum.H2Kills += d.H2Kills; discSum.H2Deaths += d.H2Deaths;
-        }
+        var discSum = agg.Disc;
 
-        // Session fatigue curve: consecutive matches within 3 hours on same session
+        // Session fatigue curve: iterate CHRONOLOGICALLY ascending so Game 1 is the start of each session
+        // and >3h gaps reset to a fresh session.
         var fatigueBuckets = new Dictionary<int, (int Count, double RatingSum, double AdrSum)>();
         long prevTs = 0;
         int gameIdx = 0;
-        foreach (var m in ordered)
+        foreach (var m in chronological)
         {
-            if (prevTs > 0 && m.PlayedAtUtc - prevTs <= 3 * 3600) gameIdx++;
+            if (prevTs > 0 && m.PlayedAtUtc >= prevTs && m.PlayedAtUtc - prevTs <= 3 * 3600) gameIdx++;
             else gameIdx = 1;
             prevTs = m.PlayedAtUtc;
             int slot = Math.Min(4, gameIdx);
@@ -291,9 +317,12 @@ public static class CoachingEngine
         double manUpPct = Math.Round(discSum.ManUpDeaths * 100.0 / dDen, 1);
         double earlyCrouchPct = Math.Round(discSum.EarlyRifleShots > 0 ? discSum.EarlyCrouchShots * 100.0 / discSum.EarlyRifleShots : 0, 1);
         double selfBlindPct = discSum.SelfBlindDeaths * 100.0 / dDen;
+        int firstHitDuels = agg.Kills + discSum.Bullet1HitLost;
+        double? firstHitConvPct = firstHitDuels >= 3
+            ? Math.Round(agg.Kills * 100.0 / firstHitDuels, 1)
+            : null;
 
-        // Symmetric side-adjusted H1 -> H2 ADR delta:
-        // subtracts your own CT/T baseline ADR from BOTH halves so starting side & map bias cancel out.
+        // Symmetric side-adjusted H1 -> H2 ADR delta
         double sideAdjSum = 0; int sideAdjWeight = 0;
         foreach (var m in ordered)
         {
@@ -318,12 +347,13 @@ public static class CoachingEngine
             greedyPer100K * 1.4 +
             badReloadPct * 2.2 +
             caughtPct * 1.8 +
-            manUpPct * 0.7 +
+            Math.Max(0, manUpPct - 24.0) * 0.95 +
             selfBlindPct * 2.5 +
-            (discSum.PostPlantTDeaths * 100.0 / dDen) * 0.6 +
+            (discSum.PostPlantTDeaths * 100.0 / dDen) * 0.65 +
             Math.Max(0, earlyCrouchPct - 55.0) * 0.4;
         double sampleConf = Math.Clamp(agg.Deaths / 15.0, 0.35, 1.0);
-        double rawDisc = 95.0 - rawDiscPenalty * sampleConf + Math.Min(10.0, discSum.Saves * 1.5);
+        double saveRateBonus = Math.Min(10.0, (discSum.Saves * 24.0 / agg.R) * 2.2);
+        double rawDisc = 94.0 - rawDiscPenalty * sampleConf + saveRateBonus;
         int discScore = (int)Math.Round(Math.Clamp(rawDisc, 0, 100));
 
         var disciplineDto = new CoachDisciplineSummary(
@@ -350,9 +380,10 @@ public static class CoachingEngine
             greedyPer100K,
             badReloadPct,
             caughtPct,
-            manUpPct);
+            manUpPct,
+            firstHitConvPct);
 
-        var weakSpots = DiagnoseWeakSpots(agg, mapSummaries, discSum, sideCtDto, sideTDto, fatigue);
+        var weakSpots = DiagnoseWeakSpots(agg, mapSummaries, discSum, sideCtDto, sideTDto, fatigue, hasContextEcon ? ctxAntiEco : null, cfDeaths, firstHitConvPct);
 
         return new CoachReport(
             MatchCount: ordered.Count,
@@ -396,29 +427,37 @@ public static class CoachingEngine
             Positioning: positioning,
             Utility: utilityDto,
             HeatmapPoints: heatPts,
-            Discipline: disciplineDto);
+            Discipline: disciplineDto,
+            RifleHsPct: agg.HsEligibleKills > 0 ? Math.Round(agg.RifleHsPct, 1) : null,
+            OpeningInvolvementPct: Math.Round(agg.OpeningInvolvementPct, 1));
     }
 
     private sealed class Agg
     {
-        public int Matches, Rounds, Kills, Deaths, Assists, Headshots, Damage, KastRounds;
-        public int OpeningWins, OpeningLosses, TradeKills, DeathsTraded, ClutchesAttempted, ClutchesWon;
-        public int FlashesThrown, EnemiesFlashed, TeamFlashes, HeDmg, FireDmg, UnusedUtilOnDeath;
+        public int Matches, Rounds, Kills, Deaths, TradeableDeaths, Assists, Headshots, Damage, KastRounds;
+        public int OpeningWins, OpeningLosses, TOpeningWins, CtOpeningLosses;
+        public int TradeKills, DeathsTraded, ClutchesAttempted, ClutchesWon;
+        public int FlashesThrown, EnemiesFlashed, FlashAssists, SmokesThrown, TeamFlashes, HeDmg, FireDmg, UnusedUtilOnDeath, EarlyUnusedUtilOnDeath;
         public double EnemyFlashS, TeamFlashS, RatingSum;
         public int ShotsFired, ShotsHit, HeadHits, ChestHits, StomachHits, LimbHits;
         public int ProperStrafe, StrafeEligible, RifleProperStrafe, RifleStrafe;
         public int BurstShots, BurstHits, SprayShots, SprayHits, SprayKills;
+        public int HsEligibleKills, HsEligibleHeadshots, BodyWeaponShots, BodyWeaponHits, BodyWeaponKills;
         public double TtdSum, ChErrSum, ChPitchSum;
         public int TtdCount, ChErrCount;
         public int CloseK, CloseD, CloseDmg, MidK, MidD, MidDmg, LongK, LongD, LongDmg;
+        public readonly DisciplineStats Disc = new();
 
         public double R => Math.Max(1, Rounds);
         public double M => Math.Max(1, Matches);
+        public double Scale24 => 24.0 / R;
         public double AvgRating => RatingSum / M;
         public double Adr => Damage / R;
         public double Kd => Deaths > 0 ? Kills / (double)Deaths : Kills;
         public double KastPct => KastRounds * 100.0 / R;
         public double HsPct => Kills > 0 ? Headshots * 100.0 / Kills : 0;
+        public double RifleHsPct => HsEligibleKills > 0 ? HsEligibleHeadshots * 100.0 / HsEligibleKills : HsPct;
+        public double BodyWeaponShare => (HsEligibleKills + BodyWeaponKills) > 0 ? BodyWeaponKills / (double)(HsEligibleKills + BodyWeaponKills) : 0;
         public double CounterStrafePct => RifleStrafe > 0 ? RifleProperStrafe * 100.0 / RifleStrafe : (StrafeEligible > 0 ? ProperStrafe * 100.0 / StrafeEligible : 0);
         public double AccuracyPct => ShotsFired > 0 ? ShotsHit * 100.0 / ShotsFired : 0;
         public double BurstAccPct => BurstShots > 0 ? BurstHits * 100.0 / BurstShots : 0;
@@ -427,8 +466,12 @@ public static class CoachingEngine
         public double? AvgCrosshairErrDeg => ChErrCount > 0 ? ChErrSum / ChErrCount : null;
         public double? AvgCrosshairPitchDeg => ChErrCount > 0 ? ChPitchSum / ChErrCount : null;
         public double OpeningWr => (OpeningWins + OpeningLosses) > 0 ? OpeningWins * 100.0 / (OpeningWins + OpeningLosses) : 0;
+        public double OpeningInvolvementPct => (OpeningWins + OpeningLosses) * 100.0 / R;
         public double TradePct => Kills > 0 ? TradeKills * 100.0 / Kills : 0;
-        public double UntradedDeathPct => Deaths > 0 ? Math.Max(0, Deaths - DeathsTraded) * 100.0 / Deaths : 0;
+        // Excludes 1vX last-alive deaths where trading is physically impossible
+        public double UntradedDeathPct => TradeableDeaths > 0
+            ? Math.Clamp(TradeableDeaths - DeathsTraded, 0, TradeableDeaths) * 100.0 / TradeableDeaths
+            : 0;
         public double EnemyFlashSPerMatch => EnemyFlashS / M;
         public double TeamFlashSPerMatch => TeamFlashS / M;
         public double UtilDmgPerMatch => (HeDmg + FireDmg) / M;
@@ -444,29 +487,39 @@ public static class CoachingEngine
     private static Agg Aggregate(IReadOnlyList<PlayerMatchStats> list)
     {
         var a = new Agg { Matches = list.Count };
+        bool anyV2 = list.Any(x => x.HasV2Telemetry);
         foreach (var s in list)
         {
             a.Rounds += s.RoundsPlayed;
             a.Kills += s.Kills;
             a.Deaths += s.Deaths;
+            int tradeable = s.HasV2Telemetry
+                ? s.TradeableDeaths
+                : Math.Max(0, s.Deaths - Math.Max(0, s.ClutchesAttempted - s.ClutchesWon));
+            a.TradeableDeaths += tradeable;
             a.Assists += s.Assists;
             a.Headshots += s.Headshots;
             a.Damage += s.TotalDamage;
             a.KastRounds += s.KastRounds;
             a.OpeningWins += s.OpeningWins;
             a.OpeningLosses += s.OpeningLosses;
+            if (s.SideT != null) a.TOpeningWins += s.SideT.OpeningWins;
+            if (s.SideCt != null) a.CtOpeningLosses += s.SideCt.OpeningLosses;
             a.TradeKills += s.TradeKills;
             a.DeathsTraded += s.DeathsTraded;
             a.ClutchesAttempted += s.ClutchesAttempted;
             a.ClutchesWon += s.ClutchesWon;
             a.FlashesThrown += s.FlashesThrown;
             a.EnemiesFlashed += s.EnemiesFlashed;
+            a.FlashAssists += s.FlashAssists;
+            a.SmokesThrown += s.SmokesThrown;
             a.EnemyFlashS += s.EnemyFlashS;
             a.TeamFlashes += s.TeamFlashes;
             a.TeamFlashS += s.TeamFlashS;
             a.HeDmg += s.HeDamage;
             a.FireDmg += s.FireDamage;
             a.UnusedUtilOnDeath += s.UnusedUtilOnDeath;
+            a.EarlyUnusedUtilOnDeath += s.EarlyUnusedUtilOnDeath;
             a.ShotsFired += s.ShotsFired;
             a.ShotsHit += s.ShotsHit;
             a.HeadHits += s.HeadHits;
@@ -482,15 +535,54 @@ public static class CoachingEngine
             a.SprayShots += s.SprayShots;
             a.SprayHits += s.SprayHits;
             a.SprayKills += s.SprayKills;
-            a.TtdSum += s.TtdMsSum;
-            a.TtdCount += s.TtdCount;
-            a.ChErrSum += s.CrosshairErrDegSum;
-            a.ChPitchSum += s.CrosshairPitchErrDegSum;
-            a.ChErrCount += s.CrosshairErrCount;
+            if (!anyV2 || s.HasV2Telemetry)
+            {
+                a.TtdSum += s.TtdMsSum;
+                a.TtdCount += s.TtdCount;
+                a.ChErrSum += s.CrosshairErrDegSum;
+                a.ChPitchSum += s.CrosshairPitchErrDegSum;
+                a.ChErrCount += s.CrosshairErrCount;
+            }
             a.CloseK += s.RangeClose.Kills; a.CloseD += s.RangeClose.Deaths; a.CloseDmg += s.RangeClose.Damage;
             a.MidK += s.RangeMid.Kills; a.MidD += s.RangeMid.Deaths; a.MidDmg += s.RangeMid.Damage;
             a.LongK += s.RangeLong.Kills; a.LongD += s.RangeLong.Deaths; a.LongDmg += s.RangeLong.Damage;
             a.RatingSum += s.Rating > 0 ? s.Rating : ComputeLocalRating(s);
+
+            foreach (var w in s.Weapons)
+            {
+                if (CoachingTelemetryAccumulator.IsBodyTargetWeapon(w.Weapon))
+                {
+                    a.BodyWeaponShots += w.Shots;
+                    a.BodyWeaponHits += w.Hits;
+                    a.BodyWeaponKills += w.Kills;
+                }
+                else
+                {
+                    a.HsEligibleKills += w.Kills;
+                    a.HsEligibleHeadshots += w.Headshots;
+                }
+            }
+
+            if (s.Discipline != null)
+            {
+                var d = s.Discipline;
+                a.Disc.GreedyRepeeks += d.GreedyRepeeks;
+                a.Disc.SwungAfterKill += d.SwungAfterKill;
+                a.Disc.CaughtUtilDeaths += d.CaughtUtilDeaths;
+                a.Disc.CaughtKnifeDeaths += d.CaughtKnifeDeaths;
+                a.Disc.CaughtC4Deaths += d.CaughtC4Deaths;
+                a.Disc.BadReloadDeaths += d.BadReloadDeaths;
+                a.Disc.EarlyCrouchShots += d.EarlyCrouchShots;
+                a.Disc.EarlyRifleShots += d.EarlyRifleShots;
+                a.Disc.Bullet1HitLost += d.Bullet1HitLost;
+                a.Disc.ManUpDeaths += d.ManUpDeaths;
+                a.Disc.PostPlantTDeaths += d.PostPlantTDeaths;
+                a.Disc.Saves += d.Saves;
+                a.Disc.SelfFlashes += d.SelfFlashes;
+                a.Disc.SelfBlindDeaths += d.SelfBlindDeaths;
+                a.Disc.H1Rounds += d.H1Rounds; a.Disc.H1Damage += d.H1Damage; a.Disc.H1Kills += d.H1Kills; a.Disc.H1Deaths += d.H1Deaths;
+                a.Disc.H2Rounds += d.H2Rounds; a.Disc.H2Damage += d.H2Damage; a.Disc.H2Kills += d.H2Kills; a.Disc.H2Deaths += d.H2Deaths;
+            }
         }
         return a;
     }
@@ -499,46 +591,100 @@ public static class CoachingEngine
     {
         int Clamp100(double v) => (int)Math.Round(Math.Clamp(v, 0, 100));
 
-        double aimBase = a.HsPct * 0.8 + a.AccuracyPct * 1.4;
-        if (a.AvgCrosshairErrDeg.HasValue) aimBase += Math.Clamp((16.0 - a.AvgCrosshairErrDeg.Value) * 2.2, -15, 22);
-        if (a.AvgTtdMs.HasValue) aimBase += Math.Clamp((650.0 - a.AvgTtdMs.Value) / 20.0, -15, 18);
+        // 1) AIM: Weapon-role-aware (doesn't punish AWP/Shotgun body kills) + initial-shot BurstAcc (orthogonal to Spray)
+        double bodyHitPct = a.BodyWeaponShots > 0 ? a.BodyWeaponHits * 100.0 / a.BodyWeaponShots : 45.0;
+        double bodyEquivHs = Math.Clamp(bodyHitPct * 0.96, 26.0, 64.0);
+        double effectiveHs = a.HsEligibleKills > 0
+            ? a.RifleHsPct * (1.0 - a.BodyWeaponShare) + bodyEquivHs * a.BodyWeaponShare
+            : (a.BodyWeaponKills > 0 ? bodyEquivHs : a.HsPct);
+        double initialAcc = a.BurstShots >= 12 ? a.BurstAccPct : a.AccuracyPct;
+        double aimBase = effectiveHs * 0.78 + initialAcc * 1.25;
+        if (a.AvgCrosshairErrDeg.HasValue) aimBase += Math.Clamp((14.0 - a.AvgCrosshairErrDeg.Value) * 2.2, -16, 21);
+        if (a.AvgTtdMs.HasValue) aimBase += Math.Clamp((600.0 - a.AvgTtdMs.Value) / 18.0, -16, 17);
 
-        int movementScore = Clamp100(a.CounterStrafePct * 1.12);
-        int sprayScore = Clamp100(a.SprayAccPct * 3.1 + a.BurstAccPct * 0.6);
+        // 2) MOVEMENT: Curved around CS2 counter-strafe thresholds + crouch-commit & knife-out discipline
+        double cs = a.CounterStrafePct;
+        double moveBase = cs <= 65.0 ? cs * 0.83 : 54.0 + (cs - 65.0) * 1.65;
+        double earlyCrouchPct = a.Disc.EarlyRifleShots >= 20 ? a.Disc.EarlyCrouchShots * 100.0 / a.Disc.EarlyRifleShots : 0;
+        double knifeDeathPct = a.Deaths >= 8 ? a.Disc.CaughtKnifeDeaths * 100.0 / a.Deaths : 0;
+        moveBase -= Math.Clamp((earlyCrouchPct - 60.0) * 0.35, 0, 8.0);
+        moveBase -= Math.Clamp(knifeDeathPct * 1.2, 0, 7.0);
+        int movementScore = Clamp100(moveBase);
+
+        // 3) SPRAY: Sustained bullet 4+ hit rate + burst-to-spray transition + first-hit duel conversion
+        double sprayBase = a.SprayAccPct * 2.85 + a.BurstAccPct * 0.45;
+        int firstHitDuels = a.Kills + a.Disc.Bullet1HitLost;
+        if (firstHitDuels >= 8)
+        {
+            double convPct = a.Kills * 100.0 / firstHitDuels;
+            sprayBase += Math.Clamp((convPct - 68.0) * 0.4, -10.0, 8.0);
+        }
+        int sprayScore = Clamp100(sprayBase);
+
+        // 4) UTILITY: Normalized per 24 rounds (fair across 14-round stomps & 36-round OTs) + credits smokes & flash assists
+        double s24 = a.Scale24;
+        double enemyBlind24 = a.EnemyFlashS * s24;
+        double teamBlind24 = a.TeamFlashS * s24;
+        double utilDmg24 = (a.HeDmg + a.FireDmg) * s24;
+        double smokes24 = a.SmokesThrown * s24;
+        double flashAssists24 = a.FlashAssists * s24;
         int utilScore = Clamp100(
-            a.EnemyFlashSPerMatch * 2.2 +
-            a.UtilDmgPerMatch * 0.45 +
-            Math.Min(12.0, (a.EnemiesFlashed / Math.Max(1.0, a.FlashesThrown)) * 8.0) -
-            a.TeamFlashSPerMatch * 6.0 -
-            a.UnusedUtilPerDeath * 8.5 + 32.0);
-        // Bayesian smoothing toward 50% prior so 1-2 opening duels don't swing Opening to 0 or 100
+            32.0 +
+            Math.Min(24.0, enemyBlind24 * 1.55) +
+            Math.Min(22.0, utilDmg24 * 0.22) +
+            Math.Min(12.0, smokes24 * 0.85) +
+            Math.Min(12.0, flashAssists24 * 3.8) +
+            Math.Min(10.0, (a.EnemiesFlashed / Math.Max(1.0, a.FlashesThrown)) * 7.5) -
+            teamBlind24 * 4.2 -
+            a.UnusedUtilPerDeath * 7.5);
+
+        // 5) OPENING: Neutral 65 prior at 0 duels (never 80+ emerald with 0 duels!), rewards high entry volume + T entries
         int opTotal = a.OpeningWins + a.OpeningLosses;
-        double smoothedOpWr = (a.OpeningWins + 2.5) / (opTotal + 5.0) * 100.0;
-        int openingScore = Clamp100(smoothedOpWr * 1.4 + 10.0);
-        // Teamplay rewards trading teammates (+trade kills per match) alongside KAST & traded deaths
-        double tradeKillsBonus = Math.Min(12.0, (a.TradeKills / a.M) * 3.5);
-        int teamplayScore = Clamp100(a.KastPct * 1.02 + tradeKillsBonus - Math.Max(0, a.UntradedDeathPct - 60.0) * 0.48);
+        double smoothedOpWr = (a.OpeningWins + 3.0) / (opTotal + 6.0) * 100.0;
+        double opBase = 65.0 + (smoothedOpWr - 50.0) * 1.35;
+        if (opTotal >= 4)
+        {
+            double invBonus = Math.Clamp((a.OpeningInvolvementPct - 18.0) * 0.45, -4.0, 7.0);
+            if (smoothedOpWr >= 47.0 || invBonus < 0) opBase += invBonus;
+            if (a.TOpeningWins >= 3) opBase += Math.Min(4.0, (a.TOpeningWins * s24) * 0.6);
+        }
+        int openingScore = Clamp100(opBase);
+
+        // 6) TEAMPLAY: KAST + per-24-round trade kills & flash assists - tradeable-only untraded death penalty
+        double tradeKills24 = a.TradeKills * s24;
+        int teamplayScore = Clamp100(
+            a.KastPct * 0.98 +
+            Math.Min(13.0, tradeKills24 * 3.0) +
+            Math.Min(6.0, flashAssists24 * 1.8) -
+            Math.Max(0, a.UntradedDeathPct - 58.0) * 0.55);
+
+        string aimPrimary = a.BodyWeaponShare >= 0.25 && a.HsEligibleKills > 0
+            ? string.Create(CultureInfo.InvariantCulture, $"{a.RifleHsPct:0}% rifle HS")
+            : string.Create(CultureInfo.InvariantCulture, $"{a.HsPct:0}% HS");
+        string aimDetail = a.AvgTtdMs.HasValue
+            ? string.Create(CultureInfo.InvariantCulture, $"{a.AvgTtdMs:0}ms TTD · {initialAcc:0}% burst")
+            : string.Create(CultureInfo.InvariantCulture, $"{initialAcc:0}% burst · {a.AccuracyPct:0}% acc");
 
         return
         [
-            new("aim", "Aim", Clamp100(aimBase), null,
-                string.Create(CultureInfo.InvariantCulture, $"{a.HsPct:0}% HS"),
-                a.AvgTtdMs.HasValue ? string.Create(CultureInfo.InvariantCulture, $"{a.AvgTtdMs:0}ms TTD · {a.AccuracyPct:0}% acc") : string.Create(CultureInfo.InvariantCulture, $"{a.AccuracyPct:0}% acc")),
+            new("aim", "Aim", Clamp100(aimBase), null, aimPrimary, aimDetail),
             new("movement", "Movement", movementScore, null,
                 string.Create(CultureInfo.InvariantCulture, $"{a.CounterStrafePct:0}%"),
-                "Counter-strafed rifle shots"),
+                "Stopped precision shots"),
             new("spray", "Spray", sprayScore, null,
                 string.Create(CultureInfo.InvariantCulture, $"{a.SprayAccPct:0}%"),
-                string.Create(CultureInfo.InvariantCulture, $"Burst {a.BurstAccPct:0}% · {a.SprayKills} spray K")),
+                firstHitDuels >= 6
+                    ? string.Create(CultureInfo.InvariantCulture, $"{a.Kills * 100.0 / firstHitDuels:0}% finish · {a.SprayKills} spray K")
+                    : string.Create(CultureInfo.InvariantCulture, $"Burst {a.BurstAccPct:0}% · {a.SprayKills} spray K")),
             new("utility", "Utility", utilScore, null,
-                string.Create(CultureInfo.InvariantCulture, $"{a.UtilDmgPerMatch:0} dmg"),
-                string.Create(CultureInfo.InvariantCulture, $"{a.EnemyFlashSPerMatch:0.0}s blind · {a.TeamFlashSPerMatch:0.0}s team")),
+                string.Create(CultureInfo.InvariantCulture, $"{utilDmg24:0} dmg/24r"),
+                string.Create(CultureInfo.InvariantCulture, $"{enemyBlind24:0.0}s blind · {a.SmokesThrown} smk")),
             new("opening", "Opening", openingScore, null,
                 string.Create(CultureInfo.InvariantCulture, $"{a.OpeningWr:0}% WR"),
-                string.Create(CultureInfo.InvariantCulture, $"{a.OpeningWins}W / {a.OpeningLosses}L")),
+                string.Create(CultureInfo.InvariantCulture, $"{a.OpeningWins}W/{a.OpeningLosses}L · {a.OpeningInvolvementPct:0}% rds")),
             new("teamplay", "Teamplay", teamplayScore, null,
                 string.Create(CultureInfo.InvariantCulture, $"{a.KastPct:0}% KAST"),
-                string.Create(CultureInfo.InvariantCulture, $"{a.UntradedDeathPct:0}% untraded")),
+                string.Create(CultureInfo.InvariantCulture, $"{a.TradeKills} trades · {a.UntradedDeathPct:0}% untraded")),
         ];
     }
 
@@ -548,11 +694,15 @@ public static class CoachingEngine
         DisciplineStats disc,
         CoachSideSummary? sideCt,
         CoachSideSummary? sideT,
-        IReadOnlyList<CoachSessionFatiguePoint> fatigue)
+        IReadOnlyList<CoachSessionFatiguePoint> fatigue,
+        EconBandStats? antiEco,
+        int cfDeaths,
+        double? firstHitConvPct)
     {
         var spots = new List<(int Priority, CoachWeakSpot Spot)>();
+        double s24 = a.Scale24;
 
-        if (a.RifleStrafe >= 20 && a.CounterStrafePct < 75.0)
+        if (a.RifleStrafe >= 16 && a.CounterStrafePct < 75.0)
         {
             string sev = a.CounterStrafePct < 60.0 ? "critical" : "warn";
             spots.Add((sev == "critical" ? 100 : 80, new CoachWeakSpot(
@@ -561,16 +711,16 @@ public static class CoachingEngine
                 sev,
                 string.Create(CultureInfo.InvariantCulture, $"{a.CounterStrafePct:0.0}% stopped"),
                 "Target ≥ 78%",
-                "You are firing rifles before stopping below 34% max speed. Drill A/D counter-strafe taps on moving bots.",
+                "Precision rifle/sniper opening shots are firing above the 34% accuracy speed cap (34 u/s scoped AWP, ~73 u/s AK). Tap the opposite strafe key before bullet 1.",
                 [ToDrill(WorkshopCatalog.CsStatsTraining), ToDrill(WorkshopCatalog.AimRush)])));
         }
 
-        if (a.AvgCrosshairErrDeg.HasValue && a.ChErrCount >= 10 && a.AvgCrosshairErrDeg.Value > 9.5)
+        if (a.AvgCrosshairErrDeg.HasValue && a.ChErrCount >= 8 && a.AvgCrosshairErrDeg.Value > 9.5)
         {
             string pitchNote = a.AvgCrosshairPitchDeg is < -2.0
-                ? " Your aim tends to sit below head height."
+                ? " Crosshair sits below head level."
                 : a.AvgCrosshairPitchDeg is > 2.0
-                    ? " Your aim tends to sit slightly above head height."
+                    ? " Crosshair sits above head level."
                     : "";
             string sev = a.AvgCrosshairErrDeg.Value > 13.5 ? "critical" : "warn";
             spots.Add((sev == "critical" ? 95 : 75, new CoachWeakSpot(
@@ -579,11 +729,11 @@ public static class CoachingEngine
                 sev,
                 string.Create(CultureInfo.InvariantCulture, $"{a.AvgCrosshairErrDeg.Value:0.0}° off"),
                 "Target ≤ 8.0°",
-                $"Big flicks before your first hit lose duels.{pitchNote} Run prefire routes to keep your crosshair at head height.",
+                $"Opening bullets require large flicks onto visible targets.{pitchNote} Hold wider off wall corners so enemies walk into your crosshair.",
                 [ToDrill(WorkshopCatalog.YpracHub), ToDrill(WorkshopCatalog.CsStatsTraining)])));
         }
 
-        if (a.AvgTtdMs.HasValue && a.TtdCount >= 10 && a.AvgTtdMs.Value > 560.0)
+        if (a.AvgTtdMs.HasValue && a.TtdCount >= 8 && a.AvgTtdMs.Value > 560.0)
         {
             string sev = a.AvgTtdMs.Value > 680.0 ? "critical" : "warn";
             spots.Add((sev == "critical" ? 90 : 70, new CoachWeakSpot(
@@ -592,11 +742,11 @@ public static class CoachingEngine
                 sev,
                 string.Create(CultureInfo.InvariantCulture, $"{a.AvgTtdMs.Value:0} ms"),
                 "Target ≤ 520 ms",
-                "Warm up on moving targets before queueing to speed up your first hit.",
+                "Too much time passes between spotting an aware enemy and landing your first hit. Warm up micro-adjustments on moving bots.",
                 [ToDrill(WorkshopCatalog.FastAimReflex), ToDrill(WorkshopCatalog.AimBotz)])));
         }
 
-        if (a.SprayShots >= 25 && a.SprayAccPct < 24.0)
+        if (a.SprayShots >= 20 && a.SprayAccPct < 24.0)
         {
             string sev = a.SprayAccPct < 17.0 ? "critical" : "warn";
             spots.Add((sev == "critical" ? 85 : 68, new CoachWeakSpot(
@@ -605,71 +755,121 @@ public static class CoachingEngine
                 sev,
                 string.Create(CultureInfo.InvariantCulture, $"{a.SprayAccPct:0.0}% hit"),
                 "Target ≥ 26%",
-                "Shots after bullet 3 drift off target. Drill the first 10 bullets of AK-47 and M4 on Recoil Master.",
+                "Combat shots after bullet 3 drift off target. Drill the first 10 bullets of AK-47 and M4 on Recoil Master.",
                 [ToDrill(WorkshopCatalog.RecoilMaster), ToDrill(WorkshopCatalog.AimRush)])));
         }
 
-        if (a.TeamFlashSPerMatch >= 2.0)
+        if (disc.Bullet1HitLost >= 5 && firstHitConvPct is < 62.0)
+        {
+            spots.Add((firstHitConvPct.Value < 50.0 ? 84 : 67, new CoachWeakSpot(
+                "duel_conversion",
+                "Losing duels after landing first hit",
+                firstHitConvPct.Value < 50.0 ? "critical" : "warn",
+                string.Create(CultureInfo.InvariantCulture, $"{firstHitConvPct.Value:0}% converted"),
+                "Target ≥ 68%",
+                $"You tagged the enemy first and still lost the duel {disc.Bullet1HitLost} times. Pull down earlier on bullets 2–5 instead of resetting aim mid-fight.",
+                [ToDrill(WorkshopCatalog.RecoilMaster), ToDrill(WorkshopCatalog.FiveEAimHub)])));
+        }
+
+        double teamBlind24 = a.TeamFlashS * s24;
+        if (teamBlind24 >= 2.2)
         {
             spots.Add((78, new CoachWeakSpot(
                 "team_flash",
                 "Heavy team flashing",
-                a.TeamFlashSPerMatch >= 4.0 ? "critical" : "warn",
-                string.Create(CultureInfo.InvariantCulture, $"{a.TeamFlashSPerMatch:0.0}s / match"),
-                "Target ≤ 1.5s / match",
-                "Too many flashes catch teammates. Learn high pop-flashes thrown behind their sightlines.",
+                teamBlind24 >= 4.2 ? "critical" : "warn",
+                string.Create(CultureInfo.InvariantCulture, $"{teamBlind24:0.0}s / 24r"),
+                "Target ≤ 1.6s / 24r",
+                "Flashes are blinding teammates in front of you. Throw high pop-flashes behind their sightlines or call the flash 1s early.",
                 [ToDrill(WorkshopCatalog.YpracHub)])));
         }
 
         if (a.UnusedUtilPerDeath >= 1.3 && a.Deaths >= 10)
         {
+            string earlyNote = a.EarlyUnusedUtilOnDeath >= 4
+                ? $" ({a.EarlyUnusedUtilOnDeath} nades lost on early 5v5/4v5 deaths)"
+                : "";
             spots.Add((62, new CoachWeakSpot(
                 "unused_util",
                 "Dying with unused utility",
                 "warn",
                 string.Create(CultureInfo.InvariantCulture, $"{a.UnusedUtilPerDeath:0.0} nades / death"),
                 "Target ≤ 1.0",
-                "Use early info smokes/molotovs before taking dry duels, or buy fewer nades on aggressive rounds.",
+                $"Spend early smokes, HEs, or molotovs before taking dry duels{earlyNote}, or buy fewer nades on aggressive peeks.",
                 [ToDrill(WorkshopCatalog.YpracHub)])));
         }
 
         if ((a.OpeningWins + a.OpeningLosses) >= 6 && a.OpeningWr < 45.0)
         {
+            string ctGiveaway = a.CtOpeningLosses >= 4 && a.CtOpeningLosses * 2 > a.OpeningLosses
+                ? " Most opening losses are on CT side — stop dry-peeking when you already hold the site."
+                : " Avoid dry-peeking common AWP/anchor angles; ask for an entry pop-flash.";
             spots.Add((72, new CoachWeakSpot(
                 "opening_duels",
                 "Losing opening duels",
                 a.OpeningWr < 36.0 ? "critical" : "warn",
                 string.Create(CultureInfo.InvariantCulture, $"{a.OpeningWr:0}% WR"),
                 "Target ≥ 50%",
-                "Avoid dry-peeking common AWP/anchor angles. Practice prefire paths and pop-flash your entry.",
+                ctGiveaway.Trim(),
                 [ToDrill(WorkshopCatalog.YpracHub), ToDrill(WorkshopCatalog.AimRush)])));
         }
 
-        if (a.HsPct < 38.0 && a.Kills >= 12)
+        // Only flag headshot % on non-AWP/non-shotgun weapon kills so AWPers are never misdiagnosed!
+        double checkHsPct = a.HsEligibleKills >= 8 ? a.RifleHsPct : (a.BodyWeaponShare < 0.25 ? a.HsPct : 100.0);
+        int checkHsKills = a.HsEligibleKills >= 8 ? a.HsEligibleKills : a.Kills;
+        if (checkHsPct < 38.0 && checkHsKills >= 10)
         {
             spots.Add((64, new CoachWeakSpot(
                 "headshot_pct",
-                "Low headshot rate",
+                "Low rifle / pistol headshot rate",
                 "warn",
-                string.Create(CultureInfo.InvariantCulture, $"{a.HsPct:0.0}% HS"),
+                string.Create(CultureInfo.InvariantCulture, $"{checkHsPct:0.0}% HS"),
                 "Target ≥ 44%",
-                "First bullets are landing body/limbs. Warm up with slow, strict head-only taps in Aim Botz.",
+                "Rifle and pistol kills are finishing on the body instead of the head. Practice strict 2-bullet head-level bursts.",
                 [ToDrill(WorkshopCatalog.AimBotz), ToDrill(WorkshopCatalog.FiveEAimHub)])));
         }
 
-        if (a.Deaths >= 15 && a.UntradedDeathPct > 78.0)
+        if (a.TradeableDeaths >= 12 && a.UntradedDeathPct > 74.0)
         {
             spots.Add((58, new CoachWeakSpot(
                 "untraded_deaths",
                 "Isolated untraded deaths",
                 "warn",
                 string.Create(CultureInfo.InvariantCulture, $"{a.UntradedDeathPct:0}% untraded"),
-                "Target ≤ 72%",
-                "Stay close enough for a teammate to trade you when taking map control.",
+                "Target ≤ 68%",
+                "Excludes 1vX clutch deaths: teammates were alive when you died, yet couldn't refrag within 5s. Swing within trade spacing.",
                 [ToDrill(WorkshopCatalog.AimRush)])));
         }
 
-        // Weakest map with >= 2 matches gets a targeted Workshop utility/prefire drill
+        double cfPct = a.Deaths > 0 ? cfDeaths * 100.0 / a.Deaths : 0;
+        if (cfDeaths >= 6 && cfPct >= 32.0)
+        {
+            spots.Add((63, new CoachWeakSpot(
+                "crossfire_exposure",
+                "Swinging into 2+ enemy crossfires",
+                cfPct >= 42.0 ? "critical" : "warn",
+                string.Create(CultureInfo.InvariantCulture, $"{cfPct:0}% of deaths"),
+                "Target ≤ 26%",
+                "Nearly a third of your deaths involve taking damage from 2+ enemies within 2.5s. Slice angles thinner or smoke off one lane.",
+                [ToDrill(WorkshopCatalog.YpracHub)])));
+        }
+
+        if (antiEco != null && antiEco.Deaths >= 4)
+        {
+            double aeKd = antiEco.Kills / (double)antiEco.Deaths;
+            if (aeKd < 1.5)
+            {
+                spots.Add((65, new CoachWeakSpot(
+                    "anti_eco_throws",
+                    "Donating rifles against eco pistols",
+                    aeKd < 1.0 ? "critical" : "warn",
+                    string.Create(CultureInfo.InvariantCulture, $"{aeKd:0.00} anti-eco K/D"),
+                    "Target ≥ 2.00 K/D",
+                    $"Died {antiEco.Deaths}x with full rifles against sub-$2000 eco gear. Keep long-range angles and clear close corners with utility.",
+                    [ToDrill(WorkshopCatalog.AimRush)])));
+            }
+        }
+
         var worstMap = maps.Where(m => m.Matches >= 2).OrderBy(m => m.Rating).ThenBy(m => m.WinPct).FirstOrDefault();
         if (worstMap != null && (worstMap.WinPct < 50.0 || worstMap.Adr < 72.0))
         {
@@ -683,7 +883,6 @@ public static class CoachingEngine
                 [ToDrill(WorkshopCatalog.MapUtilitySearch(worstMap.Map)), ToDrill(WorkshopCatalog.YpracHub)])));
         }
 
-        // Discipline & habit-leak Focus Drills (data-driven, normalized by kills/deaths)
         double dDen = Math.Max(1, a.Deaths);
         double kDen = Math.Max(1, a.Kills);
         double greedyPer100K = disc.GreedyRepeeks * 100.0 / kDen;
@@ -695,7 +894,7 @@ public static class CoachingEngine
                 disc.GreedyRepeeks >= 6 ? "critical" : "warn",
                 string.Create(CultureInfo.InvariantCulture, $"{greedyPer100K:0.0} / 100K"),
                 "Target ≤ 8.0",
-                "You re-peeked the same angle after picking someone. Disengage right after kill 1 and reset.",
+                "You re-peeked the same angle after getting a pick. Reposition right after kill 1 and force them to clear two spots.",
                 [ToDrill(WorkshopCatalog.YpracHub)])));
         }
 
@@ -708,7 +907,7 @@ public static class CoachingEngine
                 badReloadPct >= 12.0 ? "critical" : "warn",
                 string.Create(CultureInfo.InvariantCulture, $"{badReloadPct:0.0}% of deaths"),
                 "Target ≤ 4.0%",
-                "Resist habit-reloading with 10+ bullets left. Only reload behind hard cover or after confirming safety.",
+                "Resist habit-reloading with 10+ bullets left. Ten rifle bullets is enough for 2 kills — tuck behind hard cover first.",
                 [ToDrill(WorkshopCatalog.AimRush)])));
         }
 
@@ -722,7 +921,7 @@ public static class CoachingEngine
                 caughtPct >= 15.0 ? "critical" : "warn",
                 string.Create(CultureInfo.InvariantCulture, $"{caughtPct:0.0}% of deaths"),
                 "Target ≤ 6.0%",
-                $"Died {disc.CaughtUtilDeaths}x holding nades, {disc.CaughtKnifeDeaths}x knife, {disc.CaughtC4Deaths}x C4. Clear first or tuck behind cover before switching.",
+                $"Died {disc.CaughtUtilDeaths}x holding nades, {disc.CaughtKnifeDeaths}x knife, {disc.CaughtC4Deaths}x C4. Clear danger angles or step behind cover before switching.",
                 [ToDrill(WorkshopCatalog.YpracHub)])));
         }
 
@@ -735,7 +934,7 @@ public static class CoachingEngine
                 "warn",
                 string.Create(CultureInfo.InvariantCulture, $"{earlyCrouchPct:0}% crouched"),
                 "Target ≤ 50%",
-                "You crouch on bullets 1-2, locking your movement. Stay standing so you can strafe out if bullet 1 misses.",
+                "You crouch on bullets 1–2, making your head an easy stationary target. Fire bullets 1–3 standing so you can strafe out.",
                 [ToDrill(WorkshopCatalog.AimBotz)])));
         }
 
@@ -748,7 +947,7 @@ public static class CoachingEngine
                 "warn",
                 string.Create(CultureInfo.InvariantCulture, $"{manUpPct:0}% of deaths"),
                 "Target ≤ 32%",
-                "Too many deaths come when your team is already up a player. Hold crossfires and make them swing into you.",
+                "Too many deaths happen while your team is up 5v4 or 4v3. Pair up in crossfires so any death is instantly traded.",
                 [ToDrill(WorkshopCatalog.YpracHub)])));
         }
 
@@ -767,8 +966,8 @@ public static class CoachingEngine
                     string.Create(CultureInfo.InvariantCulture, $"{low:0.0} vs {high:0.0} ADR"),
                     "Target gap ≤ 14 ADR",
                     weak == "CT"
-                        ? "CT ADR lags behind T side. Drill site anchor setups, early util stalling, and crossfire positioning."
-                        : "T ADR lags behind CT side. Use flashes before dry-peeking defaults and trade behind your entry.",
+                        ? "CT ADR lags behind T side. Hold survivable fall-back angles, spend incendiary/smoke early, and fight with your rotator."
+                        : "T ADR lags behind CT side. Stop dry-swinging anchors; clear close corners with molotovs and swing off teammate flashes.",
                     [ToDrill(WorkshopCatalog.YpracHub)])));
             }
         }
@@ -785,7 +984,7 @@ public static class CoachingEngine
                     "warn",
                     string.Create(CultureInfo.InvariantCulture, $"{late.AvgAdr:0.0} vs {g1.AvgAdr:0.0} ADR"),
                     $"Break after {fatigue.Count - 1} games",
-                    $"Performance drops sharply by {late.GameNum}. Take a 20-minute break or stop queuing earlier.",
+                    $"Output drops by {(g1.AvgAdr - late.AvgAdr):0.0} ADR by {late.GameNum} in continuous 3h sessions. Take a 15-minute reset before queueing again.",
                     [ToDrill(WorkshopCatalog.FastAimReflex)])));
             }
         }
@@ -798,7 +997,7 @@ public static class CoachingEngine
                 "good",
                 string.Create(CultureInfo.InvariantCulture, $"{a.AvgRating:0.00} score"),
                 "Keep sharpening",
-                "Nothing stands out as a big leak here. Run a short warm-up and keep sharpening map utility.",
+                "Nothing stands out as a major leak here. Run a short warm-up and keep expanding map utility lineups.",
                 [ToDrill(WorkshopCatalog.FiveEAimHub), ToDrill(WorkshopCatalog.YpracHub)])));
         }
 
@@ -893,9 +1092,9 @@ public static class CoachingEngine
                     w.Shots,
                     w.Hits,
                     w.Kills,
-                    Math.Round(w.Shots > 0 ? w.Hits * 100.0 / w.Shots : 0, 1),
+                    Math.Round(Math.Min(100.0, w.Shots > 0 ? w.Hits * 100.0 / w.Shots : 0), 1),
                     Math.Round(w.Kills > 0 ? w.Headshots * 100.0 / w.Kills : 0, 1),
-                    Math.Round(w.SprayShots > 0 ? w.SprayHits * 100.0 / w.SprayShots : 0, 1),
+                    Math.Round(Math.Min(100.0, w.SprayShots > 0 ? w.SprayHits * 100.0 / w.SprayShots : 0), 1),
                     Math.Round(w.StrafeEligibleShots > 0 ? w.ProperStrafeShots * 100.0 / w.StrafeEligibleShots : 0, 1),
                     pattern);
             })

@@ -27,7 +27,6 @@ public sealed class IpcBridge : IDisposable
     private readonly AutoSyncService _autoSync;
     private readonly GsiService _gsi;
     private readonly DiscordWebhookService _webhook;
-    private readonly CoachService _coach;
     private readonly Action _closeWindow;
     private readonly Action? _dragWindow;
     private readonly Action? _dragTopEdge;
@@ -86,7 +85,6 @@ public sealed class IpcBridge : IDisposable
         _clips = new ClipService(_registry, getHwnd, invokeUiString);
         _steam = new SteamService(_registry, _settings, invokeUiString);
         _dialogs = new DialogService(_scan, getHwnd, invokeUiString);
-        _coach = new CoachService(_registry);
         if (_registry.CurrentSettings.LaunchOnBoot)
             StartupRegistration.Apply(true);
         _registry.StartStartup();
@@ -150,7 +148,6 @@ public sealed class IpcBridge : IDisposable
             "integrations.webhook.save" => _webhook.SaveWebhook(args),
             "integrations.webhook.test" => await _webhook.TestAsync(),
             "gsi.status" => StatusService.BuildGsiNode(_gsi.GetStatus()),
-            "coach.overview" => _coach.GetOverview(args),
             "shell.openUrl" => OpenExternalUrl(args),
             "steam.qr.start" => _steam.StartQrLogin(),
             "steam.qr.status" => IpcJson.ToNode(_steam.QrState),

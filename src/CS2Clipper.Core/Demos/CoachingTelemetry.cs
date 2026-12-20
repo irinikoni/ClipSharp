@@ -5,31 +5,74 @@ namespace CS2Clipper.Core.Demos;
 
 /// <summary>
 /// Single-pass Tier 1 + Tier 2 telemetry accumulator attached inside <see cref="DemoAnalyzer.ParseAsync"/>.
-/// Collects core impact, utility, trade/opening duels, counter-strafing velocity, burst vs spray
-/// accuracy, time-to-damage, hitgroup distribution, range bands, and pre-aim crosshair error.
+/// Filters freeze-time, post-round mag-dumps, and non-combat prop/smoke spam; tracks scoped/precision
+/// counter-strafing, crouch-aware per-target pre-aim, 2-tick visibility TTD with trigger-discipline
+/// filtering, live dollar equipment contexts, tradeable deaths, and clutch saves.
 /// </summary>
 internal sealed class CoachingTelemetryAccumulator
 {
+    private enum RoundPhase { Freeze, Live, PostRound }
+
+    private sealed class PendingShot
+    {
+        public int BulletIndex;
+        public bool IsSpray;
+        public bool IsBlind;
+        public bool EvalStrafe;
+        public bool ProperStrafe;
+        public bool IsPrimaryRifleOrSniper;
+        public bool EvalEarlyCrouch;
+        public bool EarlyCrouched;
+        public bool HasPatternSample;
+        public double DPitch;
+        public double DYaw;
+    }
+
+    private sealed class ActiveBurst
+    {
+        public string Weapon = "";
+        public int LastTick;
+        public int BulletIndex;
+        public bool LastProperStrafe;
+        public float AnchorPitch;
+        public float AnchorYaw;
+        public bool InCombat;
+        public readonly List<PendingShot> Pending = new(16);
+    }
+
     private const double TradeWindowS = 5.0;
     private const double BurstGapS = 0.28;
     private const double TtdWindowS = 1.6;
     private const double UnitsPerMeter = 39.37;
+    private const int MaxSprayBullets = 15;
+    private const double TtdMinMs = 150.0; // Human visual reaction floor; excludes prefires & late SpottedByMask flips
+    private const double TtdMaxMs = 1800.0;
+    private const double TtdUnawareMaxMs = 850.0;
+    private const double SpottedCadenceHalfMs = 100.0; // Server m_bSpottedByMask updates on a ~200ms radar cadence
+    private const double TtdMaxDistM = 65.0;
+    private const double Cos55Deg = 0.573576436; // cos(55 deg)
+    private const double Cos35Deg = 0.819152044; // cos(35 deg)
+    private const double Cos16Deg = 0.961261696; // cos(16 deg)
+    private const int MaxHeatPointsPerPlayer = 80;
+    private const int BadReloadMinClip = 10;
+    private const int PoseHistorySize = 16; // 16 * 2 ticks = 32 ticks (~500ms) rolling pre-flick aim history
+
+    private readonly record struct PoseSample(int Tick, float X, float Y, float EyeZ, float Pitch, float Yaw);
 
     private readonly Dictionary<ulong, PlayerMatchStats> _stats = new();
     private readonly Dictionary<ulong, Dictionary<string, WeaponCoachingStats>> _weapons = new();
     private readonly Dictionary<ulong, int> _playerTeam = new();
-    private const int MaxSprayBullets = 15;
-    private readonly Dictionary<ulong, (int LastTick, int BulletIndex, string Weapon, bool ProperStrafe, float AnchorPitch, float AnchorYaw)> _burst = new();
-    private readonly Dictionary<ulong, (int Tick, float ErrDeg, float PitchDeg)> _lastShotAim = new();
-    private readonly Dictionary<(ulong Attacker, ulong Victim), int> _firstFireTick = new();
-    private readonly Dictionary<(ulong Viewer, ulong Enemy), int> _spottedStartTick = new();
+    private readonly Dictionary<ulong, int> _roundEquip = new();
+    private readonly Dictionary<ulong, ActiveBurst> _bursts = new();
+    private readonly Dictionary<ulong, Queue<PoseSample>> _poseHist = new();
+    private readonly Dictionary<(ulong Shooter, ulong Target), (int Tick, float ErrDeg, float PitchDeg)> _lastShotAimByPair = new();
+    private readonly Dictionary<(ulong Viewer, ulong Enemy), (int Tick, bool EnemyUnaware, float PreAimDeg, float PreAimPitchDeg)> _spottedStartTick = new();
     private readonly Dictionary<(ulong Attacker, ulong Victim), int> _lastHitTick = new();
-    private bool _roundInFreezeTime;
+    private readonly Dictionary<ulong, int> _lastCombatTick = new();
+    private readonly Dictionary<ulong, int> _lastShotgunHitShellTick = new();
+
+    private RoundPhase _roundPhase = RoundPhase.Freeze;
     private int _lastVisSampleTick = -100;
-    private const double TtdMinMs = 40.0;
-    private const double TtdMaxMs = 2000.0;
-    private const double TtdMaxDistM = 65.0;
-    private const float TtdMaxFovDeg = 55f;
 
     // Per-round transient state
     private int _roundNum;
@@ -38,6 +81,7 @@ internal sealed class CoachingTelemetryAccumulator
     private readonly HashSet<ulong> _roundAlive = new();
     private readonly HashSet<ulong> _roundKast = new();
     private readonly List<(ulong Victim, ulong Killer, int Team, int Tick)> _roundDeaths = new();
+    private readonly Dictionary<ulong, int> _teamDeathsInRound = new();
     private readonly Dictionary<ulong, int> _deathTickByVictim = new();
     private readonly Dictionary<ulong, List<(ulong Attacker, int Tick)>> _recentDamagers = new();
     private readonly Dictionary<ulong, int> _lastKillTick = new();
@@ -48,49 +92,82 @@ internal sealed class CoachingTelemetryAccumulator
     private readonly Dictionary<ulong, int> _anyBlindUntilTick = new();
     private bool _roundBombPlanted;
     private int _lastTotalRounds;
-    private const int MaxHeatPointsPerPlayer = 80;
-    private const int BadReloadMinClip = 10;
 
     private static DisciplineStats GetDisc(PlayerMatchStats s) => s.Discipline ??= new DisciplineStats();
 
-    private static SideMatchStats GetSide(PlayerMatchStats s, int team)
-    {
-        if (team == 3) return s.SideCt ??= new SideMatchStats();
-        return s.SideT ??= new SideMatchStats();
-    }
+    private static SideMatchStats GetSide(PlayerMatchStats s, int team) =>
+        team == 3 ? (s.SideCt ??= new SideMatchStats()) : (s.SideT ??= new SideMatchStats());
 
-    private static EconBandStats GetEcon(PlayerMatchStats s, int equipValue)
+    private static EconBandStats GetLegacyOppEcon(PlayerMatchStats s, int oppEquip)
     {
-        if (equipValue < 2000) return s.EconEco ??= new EconBandStats();
-        if (equipValue < 3900) return s.EconForce ??= new EconBandStats();
+        if (oppEquip < 2000) return s.EconEco ??= new EconBandStats();
+        if (oppEquip < 3900) return s.EconForce ??= new EconBandStats();
         return s.EconFull ??= new EconBandStats();
     }
 
-    private static void AddHeatPoint(PlayerMatchStats s, float x, float y, string kind, int side)
+    private EconBandStats GetContextEcon(PlayerMatchStats s, int selfEquip, int oppEquip)
+    {
+        if (_roundNum is 1 or 13)
+            return s.EconPistol ??= new EconBandStats();
+        if (selfEquip >= 3200 && oppEquip > 0 && oppEquip < 2000)
+            return s.EconAntiEco ??= new EconBandStats();
+        if (selfEquip > 0 && selfEquip < 2000 && oppEquip >= 2600)
+            return s.EconHero ??= new EconBandStats();
+        return s.EconGun ??= new EconBandStats();
+    }
+
+    private static void AddHeatPoint(
+        PlayerMatchStats s,
+        float x,
+        float y,
+        string kind,
+        int side,
+        int round = 0,
+        string? weapon = null,
+        bool headshot = false,
+        float? otherX = null,
+        float? otherY = null,
+        int? distM = null,
+        string? reason = null,
+        string? tip = null)
     {
         if (!float.IsFinite(x) || !float.IsFinite(y)) return;
         var list = s.HeatPoints ??= new List<MapHeatPoint>(32);
         if (list.Count >= MaxHeatPointsPerPlayer) return;
-        list.Add(new MapHeatPoint((int)Math.Round(x), (int)Math.Round(y), kind, side));
+        int? ox = otherX.HasValue && float.IsFinite(otherX.Value) ? (int)Math.Round(otherX.Value) : null;
+        int? oy = otherY.HasValue && float.IsFinite(otherY.Value) ? (int)Math.Round(otherY.Value) : null;
+        list.Add(new MapHeatPoint((int)Math.Round(x), (int)Math.Round(y), kind, side, round, weapon, headshot, ox, oy, distM, reason, tip));
     }
 
-    private static int GetEquipValue(CCSPlayerController? p)
+    private int GetLiveEquipValue(CCSPlayerController? p)
     {
         if (p == null) return 0;
-        try { return p.ActionTrackingServices?.MatchStats?.EquipmentValue ?? 0; }
-        catch { return 0; }
+        try
+        {
+            var pawn = p.PlayerPawn;
+            if (pawn != null)
+            {
+                if (pawn.CurrentEquipmentValue > 0) return pawn.CurrentEquipmentValue;
+                if (pawn.FreezetimeEndEquipmentValue > 0) return pawn.FreezetimeEndEquipmentValue;
+                if (pawn.RoundStartEquipmentValue > 0) return pawn.RoundStartEquipmentValue;
+            }
+        }
+        catch { }
+        return p.SteamID != 0 && _roundEquip.TryGetValue(p.SteamID, out var cached) ? cached : 0;
     }
 
     private PlayerMatchStats GetOrCreate(ulong sid, string? name = null)
     {
         if (!_stats.TryGetValue(sid, out var s))
         {
-            s = new PlayerMatchStats { SteamId64 = sid, PlayerName = name ?? "" };
+            s = new PlayerMatchStats { SteamId64 = sid, PlayerName = name ?? "", HasV2Telemetry = true };
             _stats[sid] = s;
         }
-        else if (!string.IsNullOrWhiteSpace(name))
+        else
         {
-            s.PlayerName = name;
+            s.HasV2Telemetry = true;
+            if (!string.IsNullOrWhiteSpace(name))
+                s.PlayerName = name;
         }
         return s;
     }
@@ -125,12 +202,14 @@ internal sealed class CoachingTelemetryAccumulator
         _stats.Clear();
         _weapons.Clear();
         _playerTeam.Clear();
-        _burst.Clear();
-        _lastShotAim.Clear();
-        _firstFireTick.Clear();
+        _roundEquip.Clear();
+        _bursts.Clear();
+        _lastShotAimByPair.Clear();
         _spottedStartTick.Clear();
         _lastHitTick.Clear();
-        _roundInFreezeTime = false;
+        _lastCombatTick.Clear();
+        _lastShotgunHitShellTick.Clear();
+        _roundPhase = RoundPhase.Freeze;
         _lastVisSampleTick = -100;
         _roundNum = 0;
         _lastTotalRounds = 0;
@@ -139,11 +218,13 @@ internal sealed class CoachingTelemetryAccumulator
 
     private void ResetRoundState()
     {
+        FlushAllBursts();
         _roundOpeningRecorded = false;
         _roundParticipants.Clear();
         _roundAlive.Clear();
         _roundKast.Clear();
         _roundDeaths.Clear();
+        _teamDeathsInRound.Clear();
         _deathTickByVictim.Clear();
         _recentDamagers.Clear();
         _lastKillTick.Clear();
@@ -152,32 +233,101 @@ internal sealed class CoachingTelemetryAccumulator
         _lastReload.Clear();
         _selfBlindUntilTick.Clear();
         _anyBlindUntilTick.Clear();
+        _roundEquip.Clear();
         _roundBombPlanted = false;
-        _roundInFreezeTime = true;
+        _roundPhase = RoundPhase.Freeze;
         _lastVisSampleTick = -100;
         _spottedStartTick.Clear();
-        _firstFireTick.Clear();
+        _lastShotAimByPair.Clear();
+        _poseHist.Clear();
         _lastHitTick.Clear();
-        _burst.Clear();
+        _lastCombatTick.Clear();
+        _lastShotgunHitShellTick.Clear();
+        _bursts.Clear();
+    }
+
+    private void FlushAllBursts()
+    {
+        foreach (var (sid, b) in _bursts)
+            FlushBurst(sid, b);
+        _bursts.Clear();
+    }
+
+    private void FlushBurst(ulong sid, ActiveBurst b)
+    {
+        if (b.Pending.Count == 0) return;
+        var s = GetOrCreate(sid);
+        if (!b.InCombat)
+        {
+            s.SpamShots += b.Pending.Count;
+            b.Pending.Clear();
+            return;
+        }
+
+        var ws = GetWeapon(sid, b.Weapon);
+        for (int i = 0; i < b.Pending.Count; i++)
+        {
+            var p = b.Pending[i];
+            s.ShotsFired++;
+            ws.Shots++;
+
+            if (!p.IsBlind)
+            {
+                if (p.IsSpray) { s.SprayShots++; ws.SprayShots++; }
+                else s.BurstShots++;
+            }
+
+            if (p.HasPatternSample)
+            {
+                var bucket = GetSprayBucket(ws, p.BulletIndex);
+                bucket.Samples++;
+                bucket.DPitchSum += p.DPitch;
+                bucket.DYawSum += p.DYaw;
+            }
+
+            if (p.EvalStrafe)
+            {
+                s.StrafeEligibleShots++;
+                ws.StrafeEligibleShots++;
+                if (p.ProperStrafe)
+                {
+                    s.ProperStrafeShots++;
+                    ws.ProperStrafeShots++;
+                }
+                if (p.IsPrimaryRifleOrSniper)
+                {
+                    s.RifleStrafeShots++;
+                    if (p.ProperStrafe) s.RifleProperStrafeShots++;
+                }
+            }
+
+            if (p.EvalEarlyCrouch)
+            {
+                var d = GetDisc(s);
+                d.EarlyRifleShots++;
+                if (p.EarlyCrouched) d.EarlyCrouchShots++;
+            }
+        }
+        b.Pending.Clear();
     }
 
     public void OnRoundStart()
     {
+        FlushAllBursts();
         _roundNum++;
         ResetRoundState();
     }
 
     /// <summary>
     /// Samples server-reported line-of-sight visibility (<c>EntitySpottedState.SpottedByMask</c>)
-    /// every ~4 ticks during active play for true Leetify-style visibility-to-first-damage TTD.
+    /// every 2 ticks during active play using fast 3D forward dot-products for Leetify-style TTD.
     /// </summary>
     public void OnVisibilityTick(IEnumerable<CCSPlayerController> playersEnum, int tick, double tickRate)
     {
-        if (_roundInFreezeTime || tick - _lastVisSampleTick < 4) return;
+        if (_roundPhase != RoundPhase.Live || tick - _lastVisSampleTick < 2) return;
         _lastVisSampleTick = tick;
         var players = playersEnum as IReadOnlyList<CCSPlayerController> ?? playersEnum.ToList();
 
-        int maxVisTicks = (int)Math.Ceiling(TtdMaxMs * Math.Max(1, tickRate) / 1000.0);
         int repeekWindowTicks = (int)Math.Ceiling(3.0 * Math.Max(1, tickRate));
         for (int i = 0; i < players.Count; i++)
         {
@@ -202,8 +352,18 @@ internal sealed class CoachingTelemetryAccumulator
                 else if (kctx.MovedAway && !kctx.RepeekedBack && kDist <= 75.0)
                     _lastKillCtx[viewer.SteamID] = (kctx.Tick, kctx.X, kctx.Y, kctx.Yaw, kctx.Weapon, kctx.WasPeeking, true, true);
             }
+
             var vEye = vp.EyeAngles;
-            double vEyeZ = vOrig.Z + 64.0;
+            double vEyeZ = vOrig.Z + (vp.MovementServices?.Ducked == true ? 46.0 : 64.0);
+            if (!_poseHist.TryGetValue(viewer.SteamID, out var ph))
+            {
+                ph = new Queue<PoseSample>(PoseHistorySize + 1);
+                _poseHist[viewer.SteamID] = ph;
+            }
+            ph.Enqueue(new PoseSample(tick, vOrig.X, vOrig.Y, (float)vEyeZ, vEye.Pitch, vEye.Yaw));
+            while (ph.Count > PoseHistorySize) ph.Dequeue();
+
+            var (fx, fy, fz) = AngleToForward(vEye.Pitch, vEye.Yaw);
             int word = vSlot >> 5;
             uint bit = 1u << (vSlot & 31);
 
@@ -226,41 +386,88 @@ internal sealed class CoachingTelemetryAccumulator
                     continue;
                 }
 
-                // Require reasonable distance and forward FOV so radar spots behind you never start a fake TTD clock
                 var eOrig = ep.Origin;
                 double dx = eOrig.X - vOrig.X;
                 double dy = eOrig.Y - vOrig.Y;
-                double dz = (eOrig.Z + 58.0) - vEyeZ;
-                double horiz = Math.Sqrt(dx * dx + dy * dy);
-                double distM = horiz / UnitsPerMeter;
-                if (distM > TtdMaxDistM || horiz < 10.0)
+                double eHeadZ = eOrig.Z + (ep.MovementServices?.Ducked == true ? 44.0 : 62.0);
+                double dz = eHeadZ - vEyeZ;
+                double horizSq = dx * dx + dy * dy;
+                double maxUnits = TtdMaxDistM * UnitsPerMeter;
+                if (horizSq > maxUnits * maxUnits || horizSq < 100.0)
                 {
                     _spottedStartTick.Remove(pair);
                     continue;
                 }
 
-                double targetYaw = Math.Atan2(dy, dx) * (180.0 / Math.PI);
-                double targetPitch = -Math.Atan2(dz, horiz) * (180.0 / Math.PI);
-                double dYaw = Math.Abs(NormalizeAngle(vEye.Yaw - targetYaw));
-                double dPitch = NormalizeAngle(targetPitch - vEye.Pitch);
-                float angle = (float)Math.Sqrt(dYaw * dYaw + dPitch * dPitch);
-                if (angle > TtdMaxFovDeg)
+                double dist3d = Math.Sqrt(horizSq + dz * dz);
+                double cosAngle = (dx * fx + dy * fy + dz * fz) / dist3d;
+                if (cosAngle < Cos55Deg)
                 {
                     _spottedStartTick.Remove(pair);
                     continue;
                 }
 
-                if (!_spottedStartTick.TryGetValue(pair, out var existing) || tick - existing > maxVisTicks)
-                    _spottedStartTick[pair] = tick;
+                // Never reset an active visibility clock mid-sightline; only stamp on not-visible -> visible transition
+                if (!_spottedStartTick.ContainsKey(pair))
+                {
+                    var eEye = ep.EyeAngles;
+                    var (efx, efy, _) = AngleToForward(0f, eEye.Yaw);
+                    double horiz = Math.Sqrt(horizSq);
+                    // Vector from enemy to viewer is (-dx, -dy); negative dot => enemy facing >90 deg away (unaware)
+                    double enemyDotToViewer = ((-dx) * efx + (-dy) * efy) / horiz;
+                    bool enemyUnaware = enemyDotToViewer < -0.087; // >95 deg turned away
+
+                    // Measure PRE-FLICK crosshair placement at the moment enemy becomes visible (or ~200ms earlier if flick already began)
+                    double targetYaw = Math.Atan2(dy, dx) * (180.0 / Math.PI);
+                    double targetPitch = -Math.Atan2(dz, horiz) * (180.0 / Math.PI);
+                    float dYawNow = (float)Math.Abs(NormalizeAngle(vEye.Yaw - targetYaw));
+                    float dPitchNow = (float)NormalizeAngle(targetPitch - vEye.Pitch);
+                    float preAimNow = (float)Math.Sqrt(dYawNow * dYawNow + dPitchNow * dPitchNow);
+                    float preAimDeg = preAimNow;
+                    float preAimPitch = dPitchNow;
+
+                    int effectiveVisTick = tick;
+                    int lookbackTicks = (int)Math.Ceiling(0.24 * Math.Max(1, tickRate));
+                    if (_poseHist.TryGetValue(viewer.SteamID, out var vHist) && vHist.Count >= 2)
+                    {
+                        foreach (var ps in vHist)
+                        {
+                            if (tick - ps.Tick > lookbackTicks || ps.Tick >= tick) continue;
+                            double pdx = eOrig.X - ps.X;
+                            double pdy = eOrig.Y - ps.Y;
+                            double pdz = eHeadZ - ps.EyeZ;
+                            double phor = Math.Sqrt(pdx * pdx + pdy * pdy);
+                            if (phor < 10.0) continue;
+                            double ptYaw = Math.Atan2(pdy, pdx) * (180.0 / Math.PI);
+                            double ptPitch = -Math.Atan2(pdz, phor) * (180.0 / Math.PI);
+                            float pdY = (float)Math.Abs(NormalizeAngle(ps.Yaw - ptYaw));
+                            float pdP = (float)NormalizeAngle(ptPitch - ps.Pitch);
+                            float pErr = (float)Math.Sqrt(pdY * pdY + pdP * pdP);
+                            // If player already flicked >2.2 deg toward this enemy before SpottedByMask flipped,
+                            // backdate onset to the pre-flick tick and record the pre-flick crosshair angle.
+                            if (pErr - preAimNow >= 2.2f && pErr <= 35f)
+                            {
+                                effectiveVisTick = ps.Tick;
+                                preAimDeg = pErr;
+                                preAimPitch = pdP;
+                                break;
+                            }
+                        }
+                    }
+
+                    _spottedStartTick[pair] = (effectiveVisTick, enemyUnaware, preAimDeg, preAimPitch);
+                }
             }
         }
     }
 
     public void OnRoundFreezeEnd(IEnumerable<CCSPlayerController> players)
     {
-        _roundInFreezeTime = false;
+        if (_roundNum == 0) _roundNum = 1;
+        _roundPhase = RoundPhase.Live;
         _roundParticipants.Clear();
         _roundAlive.Clear();
+        _roundEquip.Clear();
         foreach (var p in players)
         {
             if (p.SteamID == 0) continue;
@@ -270,6 +477,8 @@ internal sealed class CoachingTelemetryAccumulator
             GetOrCreate(p.SteamID, p.PlayerName);
             _roundParticipants.Add(p.SteamID);
             if (p.PawnIsAlive) _roundAlive.Add(p.SteamID);
+            int eq = GetLiveEquipValue(p);
+            if (eq > 0) _roundEquip[p.SteamID] = eq;
         }
     }
 
@@ -280,12 +489,16 @@ internal sealed class CoachingTelemetryAccumulator
         if (team is not (2 or 3)) return;
         _playerTeam[p.SteamID] = team;
         GetOrCreate(p.SteamID, p.PlayerName);
-        _roundParticipants.Add(p.SteamID);
-        _roundAlive.Add(p.SteamID);
+        if (_roundPhase != RoundPhase.PostRound)
+        {
+            _roundParticipants.Add(p.SteamID);
+            _roundAlive.Add(p.SteamID);
+        }
     }
 
     public void OnRoundEnd(int winnerTeam, double tickRate)
     {
+        FlushAllBursts();
         _lastTotalRounds = Math.Max(_lastTotalRounds, _roundNum);
         int tradeTicks = (int)Math.Ceiling(TradeWindowS * Math.Max(1, tickRate));
 
@@ -294,16 +507,21 @@ internal sealed class CoachingTelemetryAccumulator
         {
             var d = _roundDeaths[i];
             if (d.Killer == 0) continue;
-            bool traded = _roundDeaths.Any(later =>
-                later.Victim == d.Killer &&
-                later.Tick >= d.Tick &&
-                later.Tick - d.Tick <= tradeTicks);
-            if (traded)
+            int laterTick = -1;
+            for (int j = 0; j < _roundDeaths.Count; j++)
+            {
+                var l = _roundDeaths[j];
+                if (l.Victim == d.Killer && l.Tick >= d.Tick && l.Tick - d.Tick <= tradeTicks)
+                {
+                    laterTick = l.Tick;
+                    break;
+                }
+            }
+            if (laterTick >= 0)
             {
                 var vs = GetOrCreate(d.Victim);
                 vs.DeathsTraded++;
-                var later = _roundDeaths.First(l => l.Victim == d.Killer && l.Tick >= d.Tick && l.Tick - d.Tick <= tradeTicks);
-                vs.DeathTradedMsSum += (later.Tick - d.Tick) * 1000.0 / Math.Max(1, tickRate);
+                vs.DeathTradedMsSum += (laterTick - d.Tick) * 1000.0 / Math.Max(1, tickRate);
                 vs.DeathTradedCount++;
                 _roundKast.Add(d.Victim);
             }
@@ -343,25 +561,35 @@ internal sealed class CoachingTelemetryAccumulator
                 if (hasTeam && team is 2 or 3) disc.H2Side = team;
             }
 
-            // Save discipline: survived a lost round when heavily outnumbered (<=2 alive vs >=3 enemies)
+            // Save discipline: survived a lost round when outnumbered (<=2 alive vs >=2 enemies, or 1v2+)
             if (hasTeam && team != winnerTeam && _roundAlive.Contains(sid))
             {
                 int ownAlive = _roundAlive.Count(id => _playerTeam.TryGetValue(id, out var tm) && tm == team);
                 int oppAlive = _roundAlive.Count(id => _playerTeam.TryGetValue(id, out var tm) && tm != team);
-                if (ownAlive <= 2 && oppAlive >= 3) disc.Saves++;
+                if (ownAlive <= 2 && oppAlive > ownAlive) disc.Saves++;
             }
         }
 
-        ResetRoundState();
+        // Stay in PostRound until RoundPrestart so exit kills never become next round's Opening Duel
+        // and celebratory shots with 0 enemies alive are ignored.
+        _roundPhase = RoundPhase.PostRound;
     }
 
     public void OnWeaponFire(CCSPlayerController? shooter, string? rawWeapon, int tick, double tickRate, IEnumerable<CCSPlayerController> players)
     {
-        if (shooter == null || shooter.SteamID == 0) return;
+        if (shooter == null || shooter.SteamID == 0 || _roundPhase == RoundPhase.Freeze) return;
         var w = NormalizeWeapon(rawWeapon);
         if (string.IsNullOrEmpty(w)) return;
 
         var sid = shooter.SteamID;
+        int shooterTeam = (int)shooter.TeamNum;
+        if (_roundPhase == RoundPhase.PostRound)
+        {
+            // Ignore celebratory post-round shooting / leftover grenade throws when all enemies are already dead
+            bool anyEnemyAlive = _roundAlive.Any(id => _playerTeam.TryGetValue(id, out var tm) && tm != shooterTeam);
+            if (!anyEnemyAlive) return;
+        }
+
         var s = GetOrCreate(sid, shooter.PlayerName);
 
         if (w == "flashbang") { s.FlashesThrown++; return; }
@@ -370,111 +598,215 @@ internal sealed class CoachingTelemetryAccumulator
         if (w is "molotov" or "incgrenade") { s.MolotovsThrown++; return; }
         if (!IsTrackedFirearm(w)) return;
 
-        var ws = GetWeapon(sid, w);
-        s.ShotsFired++;
-        ws.Shots++;
-        if (_lastKillTick.TryGetValue(sid, out var lkTick) && tick > lkTick)
+        if (_lastKillTick.TryGetValue(sid, out var lkTick) && tick > lkTick && _roundPhase == RoundPhase.Live)
             _lastFireAfterKillTick[sid] = tick;
 
-        // Burst vs spray tracking
         int gapMax = (int)Math.Ceiling(BurstGapS * Math.Max(1, tickRate));
         var pawn = shooter.PlayerPawn;
         float eyePitch = pawn?.EyeAngles.Pitch ?? 0f;
         float eyeYaw = pawn?.EyeAngles.Yaw ?? 0f;
-        int bulletIdx = 1;
-        float anchorPitch = eyePitch;
-        float anchorYaw = eyeYaw;
-        if (_burst.TryGetValue(sid, out var prev) && prev.Weapon == w && tick - prev.LastTick <= gapMax)
+
+        if (!_bursts.TryGetValue(sid, out var burst) || burst.Weapon != w || tick - burst.LastTick > gapMax)
         {
-            bulletIdx = prev.BulletIndex + 1;
-            anchorPitch = prev.AnchorPitch;
-            anchorYaw = prev.AnchorYaw;
+            if (burst != null) FlushBurst(sid, burst);
+            burst = new ActiveBurst
+            {
+                Weapon = w,
+                LastTick = tick,
+                BulletIndex = 1,
+                LastProperStrafe = true,
+                AnchorPitch = eyePitch,
+                AnchorYaw = eyeYaw,
+            };
+            _bursts[sid] = burst;
+        }
+        else
+        {
+            burst.BulletIndex++;
+            burst.LastTick = tick;
         }
 
+        int bulletIdx = burst.BulletIndex;
         bool isBlind = _anyBlindUntilTick.TryGetValue(sid, out var bUntil) && tick <= bUntil;
         bool isSpray = bulletIdx >= 4;
-        if (!isBlind)
-        {
-            if (isSpray) s.SprayShots++;
-            else s.BurstShots++;
-            if (isSpray) ws.SprayShots++;
-        }
 
-        // Spray pattern compensation relative to bullet 1 (Source +pitch is down; negate yaw so +X is right)
+        bool hasPattern = false;
+        double dPitch = 0, dYaw = 0;
         if (pawn != null && bulletIdx <= MaxSprayBullets && IsSprayPatternWeapon(w))
         {
-            double dPitch = bulletIdx == 1 ? 0.0 : NormalizeAngle(eyePitch - anchorPitch);
-            double dYaw = bulletIdx == 1 ? 0.0 : -NormalizeAngle(eyeYaw - anchorYaw);
+            dPitch = bulletIdx == 1 ? 0.0 : NormalizeAngle(eyePitch - burst.AnchorPitch);
+            dYaw = bulletIdx == 1 ? 0.0 : -NormalizeAngle(eyeYaw - burst.AnchorYaw);
             if (Math.Abs(dPitch) <= 22.0 && Math.Abs(dYaw) <= 22.0)
-            {
-                var bucket = GetSprayBucket(ws, bulletIdx);
-                bucket.Samples++;
-                bucket.DPitchSum += dPitch;
-                bucket.DYawSum += dYaw;
-            }
+                hasPattern = true;
         }
 
-        // Counter-strafe velocity check (34% of standing max speed threshold); skip panic shots fired while blinded
+        // Precision counter-strafe check:
+        // - Only evaluates precision firearms (excludes run-and-gun SMGs, shotguns, glock/tec9/fiveseven, Zeus)
+        // - Uses exact scoped speed thresholds (34 u/s scoped AWP/Auto, 51 u/s scoped AUG/SG553)
+        // - Evaluates burst-entry bullets (1-3) plus any mid-spray bullet where the player started moving (>threshold),
+        //   so stationary bullets 4-20 of a crouch-spray never dilute a failed entry counter-strafe.
+        bool evalStrafe = false;
         bool properStrafe = false;
-        if (pawn != null && !isBlind && IsStrafeEligible(w))
+        bool isPrimary = IsPrimaryRifleOrSniper(w);
+        bool evalEarlyCrouch = false;
+        bool earlyCrouched = false;
+
+        if (pawn != null && !isBlind && IsPrecisionStrafeWeapon(w))
         {
             var vel = pawn.Velocity;
             double speed = Math.Sqrt(vel.X * vel.X + vel.Y * vel.Y);
-            double threshold = GetStrafeSpeedThreshold(w);
+            bool isScoped = false;
+            try { isScoped = pawn.IsScoped; } catch { }
+            double threshold = GetStrafeSpeedThreshold(w, isScoped);
             properStrafe = speed <= threshold;
 
-            s.StrafeEligibleShots++;
-            ws.StrafeEligibleShots++;
-            if (properStrafe)
-            {
-                s.ProperStrafeShots++;
-                ws.ProperStrafeShots++;
-            }
+            if (bulletIdx <= 3 || !properStrafe || !burst.LastProperStrafe)
+                evalStrafe = true;
 
-            if (IsPrimaryRifleOrSniper(w))
-            {
-                s.RifleStrafeShots++;
-                if (properStrafe) s.RifleProperStrafeShots++;
-                if (bulletIdx <= 2)
-                {
-                    var d = GetDisc(s);
-                    d.EarlyRifleShots++;
-                    bool crouched = pawn.MovementServices?.Ducked == true;
-                    if (crouched) d.EarlyCrouchShots++;
-                }
-            }
+            burst.LastProperStrafe = properStrafe;
 
-            // Record nearest enemy pre-aim angle error & TTD window in one single pass over players
-            if (bulletIdx == 1)
-                SampleOpeningShotTelemetry(shooter, pawn, players, tick, tickRate);
+            if (isPrimary && bulletIdx <= 2)
+            {
+                evalEarlyCrouch = true;
+                earlyCrouched = pawn.MovementServices?.Ducked == true;
+            }
         }
 
-        _burst[sid] = (tick, bulletIdx, w, properStrafe, anchorPitch, anchorYaw);
+        var playersList = players as IReadOnlyList<CCSPlayerController> ?? players.ToList();
+        if (pawn != null && bulletIdx == 1 && !isBlind)
+            SampleOpeningShotTelemetry(shooter, pawn, playersList, tick);
+
+        // Determine if this burst is targeting a real combat engagement vs blind prop/smoke spam
+        if (!burst.InCombat && pawn != null)
+        {
+            burst.InCombat = EvaluateCombatEngagement(shooter, pawn, playersList, tick, tickRate, bulletIdx);
+        }
+        else if (burst.InCombat && bulletIdx >= 5 && !HasRecentDamage(sid, tick, tickRate) && pawn != null)
+        {
+            // If a burst only tentatively qualified via 1-4 bullet tight prefire ray (with 0 spotted enemies & 0 hits)
+            // and turns into a 5+ bullet blind wall/smoke dump with still nobody spotted, keep waiting for a real spot/hit.
+        }
+
+        burst.Pending.Add(new PendingShot
+        {
+            BulletIndex = bulletIdx,
+            IsSpray = isSpray,
+            IsBlind = isBlind,
+            EvalStrafe = evalStrafe,
+            ProperStrafe = properStrafe,
+            IsPrimaryRifleOrSniper = isPrimary,
+            EvalEarlyCrouch = evalEarlyCrouch,
+            EarlyCrouched = earlyCrouched,
+            HasPatternSample = hasPattern,
+            DPitch = dPitch,
+            DYaw = dYaw,
+        });
+
+        if (burst.InCombat)
+            FlushBurst(sid, burst);
+    }
+
+    private bool HasRecentDamage(ulong sid, int tick, double tickRate) =>
+        _lastCombatTick.TryGetValue(sid, out var t) && tick - t <= (int)Math.Ceiling(2.5 * Math.Max(1, tickRate));
+
+    private bool EvaluateCombatEngagement(
+        CCSPlayerController shooter,
+        CCSPlayerPawn pawn,
+        IReadOnlyList<CCSPlayerController> players,
+        int tick,
+        double tickRate,
+        int bulletIdx)
+    {
+        ulong sid = shooter.SteamID;
+        if (HasRecentDamage(sid, tick, tickRate)) return true;
+
+        int vTeam = (int)shooter.TeamNum;
+        int vSlot = (int)shooter.EntityIndex.Value - 1;
+        int word = vSlot >= 0 ? (vSlot >> 5) : -1;
+        uint bit = vSlot >= 0 ? (1u << (vSlot & 31)) : 0u;
+
+        var orig = pawn.Origin;
+        var eye = pawn.EyeAngles;
+        double eyeZ = orig.Z + (pawn.MovementServices?.Ducked == true ? 46.0 : 64.0);
+        var (fx, fy, fz) = AngleToForward(eye.Pitch, eye.Yaw);
+
+        for (int i = 0; i < players.Count; i++)
+        {
+            var p = players[i];
+            if (p == null || p.SteamID == 0 || p.SteamID == sid || !p.PawnIsAlive) continue;
+            int eTeam = (int)p.TeamNum;
+            if (eTeam is not (2 or 3) || eTeam == vTeam) continue;
+
+            if (_spottedStartTick.ContainsKey((sid, p.SteamID)))
+                return true;
+
+            var ep = p.PlayerPawn;
+            if (ep == null) continue;
+            var eo = ep.Origin;
+            double dx = eo.X - orig.X;
+            double dy = eo.Y - orig.Y;
+            double dz = (eo.Z + (ep.MovementServices?.Ducked == true ? 44.0 : 62.0)) - eyeZ;
+            double horizSq = dx * dx + dy * dy;
+            if (horizSq < 25.0) return true;
+
+            double dist3d = Math.Sqrt(horizSq + dz * dz);
+            double distM = Math.Sqrt(horizSq) / UnitsPerMeter;
+            double cos = (dx * fx + dy * fy + dz * fz) / dist3d;
+
+            var mask = ep.EntitySpottedState?.SpottedByMask;
+            bool selfSpotted = mask != null && word >= 0 && word < mask.Length && (mask[word] & bit) != 0;
+            if (selfSpotted && cos >= 0.4226) // <= 65 deg
+                return true;
+
+            bool teamSpotted = mask != null && ((mask.Length > 0 && mask[0] != 0) || (mask.Length > 1 && mask[1] != 0));
+            if (teamSpotted && distM <= 60.0 && cos >= Cos35Deg)
+                return true;
+
+            // Close CQB corner swing before SpottedByMask updates (<14m & <45 deg)
+            if (distM <= 14.0 && cos >= 0.7071)
+                return true;
+
+            // Fast 1-3 bullet peek/flick aimed tightly (<16 deg) at an alive enemy within 55m
+            if (bulletIdx <= 3 && distM <= 55.0 && cos >= Cos16Deg)
+                return true;
+        }
+        return false;
     }
 
     public void OnPlayerHurt(CCSPlayerController? attacker, CCSPlayerController? victim, string? rawWeapon, int dmgHealth, int hitgroup, int tick, double tickRate)
     {
+        if (_roundPhase == RoundPhase.Freeze) return;
         if (attacker == null || victim == null || attacker.SteamID == 0 || victim.SteamID == 0) return;
         if (attacker.SteamID == victim.SteamID) return;
         if (attacker.TeamNum == victim.TeamNum) return; // ignore friendly fire for damage/accuracy
 
         var sid = attacker.SteamID;
+        var vsid = victim.SteamID;
+        _lastCombatTick[sid] = tick;
+        _lastCombatTick[vsid] = tick;
+
         var s = GetOrCreate(sid, attacker.PlayerName);
         var clampedDmg = Math.Clamp(dmgHealth, 0, 100);
         s.TotalDamage += clampedDmg;
-        var hDisc = GetDisc(s);
-        if (_roundNum is >= 1 and <= 12) hDisc.H1Damage += clampedDmg;
-        else if (_roundNum is >= 13 and <= 24) hDisc.H2Damage += clampedDmg;
+        if (_roundPhase == RoundPhase.Live)
+        {
+            var hDisc = GetDisc(s);
+            if (_roundNum is >= 1 and <= 12) hDisc.H1Damage += clampedDmg;
+            else if (_roundNum is >= 13 and <= 24) hDisc.H2Damage += clampedDmg;
+        }
         if ((int)attacker.TeamNum is 2 or 3)
             GetSide(s, (int)attacker.TeamNum).Damage += clampedDmg;
-        var vicEquip = GetEquipValue(victim);
-        if (vicEquip > 0) GetEcon(s, vicEquip).Damage += clampedDmg;
+
+        int attEquip = GetLiveEquipValue(attacker);
+        int vicEquip = GetLiveEquipValue(victim);
+        if (vicEquip > 0) GetLegacyOppEcon(s, vicEquip).Damage += clampedDmg;
+        GetContextEcon(s, attEquip, vicEquip).Damage += clampedDmg;
 
         // Track recent distinct attackers for crossfire detection (2.5s window)
-        if (!_recentDamagers.TryGetValue(victim.SteamID, out var dmgrs))
+        if (!_recentDamagers.TryGetValue(vsid, out var dmgrs))
         {
             dmgrs = new List<(ulong, int)>(4);
-            _recentDamagers[victim.SteamID] = dmgrs;
+            _recentDamagers[vsid] = dmgrs;
         }
         dmgrs.Add((sid, tick));
 
@@ -483,18 +815,47 @@ internal sealed class CoachingTelemetryAccumulator
         if (w is "inferno" or "molotov" or "incgrenade") { s.FireDamage += clampedDmg; return; }
         if (!IsTrackedFirearm(w)) return;
 
-        // CS2 player_hurt reports base item names for shared-slot alt weapons (m4a1 for m4a1_silencer,
-        // hkp2000 for usp_silencer, mp7 for mp5sd, deagle for revolver). Re-attribute when the
-        // attacker's most recent weapon_fire burst matches that alt weapon.
+        // Re-attribute shared-slot alt weapons (m4a1_silencer, usp_silencer, mp5sd, revolver)
+        // and retroactively promote any pending wallbang/smoke burst to real combat once a bullet lands!
         int hurtBurstWindow = Math.Max(1, (int)(tickRate * 0.25));
-        bool hasRecentBurst = _burst.TryGetValue(sid, out var b) && tick - b.LastTick <= hurtBurstWindow;
-        if (hasRecentBurst && IsAltWeaponAlias(w, b.Weapon))
-            w = b.Weapon;
+        bool hasRecentBurst = _bursts.TryGetValue(sid, out var b) && tick - b.LastTick <= hurtBurstWindow;
+        if (hasRecentBurst && b != null)
+        {
+            if (IsAltWeaponAlias(w, b.Weapon))
+                w = b.Weapon;
+            if (b.Weapon == w && !b.InCombat)
+            {
+                b.InCombat = true;
+                FlushBurst(sid, b);
+            }
+        }
 
         var ws = GetWeapon(sid, w);
-        s.ShotsHit++;
-        ws.Hits++;
         ws.Damage += clampedDmg;
+
+        // De-duplicate multi-victim shotgun pellet hits from a single shell so Accuracy% never exceeds 100%
+        int shellTick = hasRecentBurst && b != null ? b.LastTick : tick;
+        bool countAsShotHit = true;
+        if (IsShotgun(w))
+        {
+            if (_lastShotgunHitShellTick.TryGetValue(sid, out var prevShell) && prevShell == shellTick)
+                countAsShotHit = false;
+            else
+                _lastShotgunHitShellTick[sid] = shellTick;
+        }
+
+        if (countAsShotHit)
+        {
+            s.ShotsHit++;
+            ws.Hits++;
+            if (hasRecentBurst && b != null && b.Weapon == w)
+            {
+                if (b.BulletIndex >= 4) { s.SprayHits++; ws.SprayHits++; }
+                else s.BurstHits++;
+                if (b.BulletIndex is >= 1 and <= MaxSprayBullets && IsSprayPatternWeapon(w))
+                    GetSprayBucket(ws, b.BulletIndex).Hits++;
+            }
+        }
 
         // Hitgroup mapping: 1=head, 2=chest, 3=stomach, 4-7=arms/legs
         if (hitgroup == 1) s.HeadHits++;
@@ -502,39 +863,42 @@ internal sealed class CoachingTelemetryAccumulator
         else if (hitgroup == 3) s.StomachHits++;
         else if (hitgroup is >= 4 and <= 7) s.LimbHits++;
 
-        if (hasRecentBurst && b.Weapon == w)
-        {
-            if (b.BulletIndex >= 4) { s.SprayHits++; ws.SprayHits++; }
-            else s.BurstHits++;
-            if (b.BulletIndex is >= 1 and <= MaxSprayBullets && IsSprayPatternWeapon(w))
-                GetSprayBucket(ws, b.BulletIndex).Hits++;
-        }
-
-        // Engagement TTD & pre-aim sample (once per engagement pair)
-        var pair = (sid, victim.SteamID);
+        // Engagement TTD & target-matched pre-aim sample (once per engagement pair)
+        var pair = (sid, vsid);
         int ttdMaxTicks = (int)Math.Ceiling(TtdWindowS * Math.Max(1, tickRate));
         bool freshEngagement = !_lastHitTick.TryGetValue(pair, out var lastHit) || (tick - lastHit) > ttdMaxTicks;
         _lastHitTick[pair] = tick;
 
         bool attBlind = _anyBlindUntilTick.TryGetValue(sid, out var attBlindUntil) && tick <= attBlindUntil;
-        if (freshEngagement && !attBlind)
+        if (freshEngagement && !attBlind && _roundPhase == RoundPhase.Live)
         {
-            // True Leetify-style TTD: server-reported visibility (SpottedByMask within FOV/range) -> first damage
-            if (_spottedStartTick.TryGetValue(pair, out var visTick) && tick >= visTick)
+            bool recordedPreAim = false;
+            if (_spottedStartTick.TryGetValue(pair, out var vis) && tick >= vis.Tick)
             {
-                double ttdMs = (tick - visTick) * 1000.0 / Math.Max(1, tickRate);
-                if (ttdMs >= TtdMinMs && ttdMs <= TtdMaxMs)
+                double rawTtdMs = (tick - vis.Tick) * 1000.0 / Math.Max(1, tickRate);
+                // Compensate for Source 2 server m_bSpottedByMask radar-update cadence (~100ms avg lag)
+                double ttdMs = rawTtdMs + SpottedCadenceHalfMs;
+                double maxAllowed = vis.EnemyUnaware ? TtdUnawareMaxMs : TtdMaxMs;
+                if (ttdMs >= TtdMinMs && ttdMs <= maxAllowed)
                 {
                     s.TtdMsSum += ttdMs;
                     s.TtdCount++;
                 }
+                if (vis.PreAimDeg <= 32f)
+                {
+                    s.CrosshairErrDegSum += vis.PreAimDeg;
+                    s.CrosshairPitchErrDegSum += vis.PreAimPitchDeg;
+                    s.CrosshairErrCount++;
+                    recordedPreAim = true;
+                }
                 _spottedStartTick.Remove(pair);
             }
-            if (_lastShotAim.TryGetValue(sid, out var aim) && tick >= aim.Tick && (tick - aim.Tick) <= ttdMaxTicks)
+            if (!recordedPreAim && _lastShotAimByPair.TryGetValue(pair, out var aim) && tick >= aim.Tick && (tick - aim.Tick) <= ttdMaxTicks)
             {
                 s.CrosshairErrDegSum += aim.ErrDeg;
                 s.CrosshairPitchErrDegSum += aim.PitchDeg;
                 s.CrosshairErrCount++;
+                _lastShotAimByPair.Remove(pair);
             }
         }
 
@@ -550,18 +914,25 @@ internal sealed class CoachingTelemetryAccumulator
 
     public void OnPlayerBlind(CCSPlayerController? attacker, CCSPlayerController? victim, float blindDuration, int tick = 0, double tickRate = 64.0)
     {
+        if (_roundPhase == RoundPhase.Freeze) return;
         if (attacker == null || victim == null || attacker.SteamID == 0 || victim.SteamID == 0) return;
-        if (blindDuration <= 0.1f) return;
+        // In CS2 Source 2, blind_duration includes full alpha fade-out; <0.65s is a harmless peripheral glint.
+        if (blindDuration < 0.65f) return;
+
+        double effDur = blindDuration >= 1.4f
+            ? Math.Clamp(blindDuration - 0.45, 0.35, 6.5)
+            : Math.Max(0.12, (blindDuration - 0.55) * 0.45);
 
         if (attacker.SteamID == victim.SteamID)
         {
-            if (blindDuration >= 0.5f)
+            if (blindDuration >= 1.1f)
             {
                 var sd = GetDisc(GetOrCreate(attacker.SteamID, attacker.PlayerName));
                 sd.SelfFlashes++;
                 if (tick > 0)
                 {
-                    int until = tick + (int)Math.Ceiling(Math.Clamp(blindDuration, 0f, 6f) * Math.Max(1, tickRate));
+                    double whiteoutS = Math.Clamp(blindDuration - 0.7, 0.4, 5.5);
+                    int until = tick + (int)Math.Ceiling(whiteoutS * Math.Max(1, tickRate));
                     _selfBlindUntilTick[attacker.SteamID] = until;
                     _anyBlindUntilTick[attacker.SteamID] = Math.Max(_anyBlindUntilTick.GetValueOrDefault(attacker.SteamID), until);
                 }
@@ -569,23 +940,23 @@ internal sealed class CoachingTelemetryAccumulator
             return;
         }
 
-        if (tick > 0 && blindDuration >= 0.8f)
+        if (tick > 0 && blindDuration >= 1.35f)
         {
-            int until = tick + (int)Math.Ceiling(Math.Clamp(blindDuration, 0f, 6f) * Math.Max(1, tickRate));
+            double whiteoutS = Math.Clamp(blindDuration - 0.8, 0.4, 5.5);
+            int until = tick + (int)Math.Ceiling(whiteoutS * Math.Max(1, tickRate));
             _anyBlindUntilTick[victim.SteamID] = Math.Max(_anyBlindUntilTick.GetValueOrDefault(victim.SteamID), until);
         }
 
         var s = GetOrCreate(attacker.SteamID, attacker.PlayerName);
-        double dur = Math.Clamp(blindDuration, 0f, 8f);
         if (attacker.TeamNum == victim.TeamNum)
         {
-            s.TeamFlashes++;
-            s.TeamFlashS += dur;
+            if (blindDuration >= 1.0f) s.TeamFlashes++;
+            s.TeamFlashS += effDur;
         }
         else
         {
-            s.EnemiesFlashed++;
-            s.EnemyFlashS += dur;
+            if (blindDuration >= 1.0f) s.EnemiesFlashed++;
+            s.EnemyFlashS += effDur;
         }
     }
 
@@ -593,7 +964,7 @@ internal sealed class CoachingTelemetryAccumulator
 
     public void OnWeaponReload(CCSPlayerController? player, int tick)
     {
-        if (player == null || player.SteamID == 0) return;
+        if (_roundPhase != RoundPhase.Live || player == null || player.SteamID == 0) return;
         int clip = 0;
         try { clip = player.PlayerPawn?.ActiveWeapon?.Clip1 ?? 0; }
         catch { clip = 0; }
@@ -602,59 +973,112 @@ internal sealed class CoachingTelemetryAccumulator
 
     public void OnGrenadeDetonate(CCSPlayerController? player, float x, float y, string kind)
     {
-        if (player == null || player.SteamID == 0) return;
+        if (_roundPhase == RoundPhase.Freeze || player == null || player.SteamID == 0) return;
         var s = GetOrCreate(player.SteamID, player.PlayerName);
-        AddHeatPoint(s, x, y, kind, (int)player.TeamNum);
+        AddHeatPoint(s, x, y, kind, (int)player.TeamNum, round: _roundNum, weapon: kind == "f" ? "flashbang" : "smokegrenade");
     }
 
     public void OnPlayerDeath(CsDemoParser parser, CCSPlayerController? attacker, CCSPlayerController? victim, CCSPlayerController? assister, string? rawWeapon, bool headshot, int tick, double tickRate, bool assistedFlash = false)
     {
+        if (_roundPhase == RoundPhase.Freeze) return;
+        bool isLive = _roundPhase == RoundPhase.Live;
+
         if (victim != null && victim.SteamID != 0)
         {
+            if (_bursts.TryGetValue(victim.SteamID, out var vb))
+            {
+                FlushBurst(victim.SteamID, vb);
+                _bursts.Remove(victim.SteamID);
+            }
+
             var vs = GetOrCreate(victim.SteamID, victim.PlayerName);
             vs.Deaths++;
             var vTeam = (int)victim.TeamNum;
             var vDisc = GetDisc(vs);
-            if (_roundNum is >= 1 and <= 12) vDisc.H1Deaths++;
-            else if (_roundNum is >= 13 and <= 24) vDisc.H2Deaths++;
+            if (isLive)
+            {
+                if (_roundNum is >= 1 and <= 12) vDisc.H1Deaths++;
+                else if (_roundNum is >= 13 and <= 24) vDisc.H2Deaths++;
+            }
             if (vTeam is 2 or 3) GetSide(vs, vTeam).Deaths++;
 
-            // Player-advantage check BEFORE removing victim from _roundAlive
             int ownAliveBefore = _roundAlive.Count(id => _playerTeam.TryGetValue(id, out var tm) && tm == vTeam);
             int oppAliveBefore = _roundAlive.Count(id => _playerTeam.TryGetValue(id, out var tm) && tm != vTeam);
-            if (ownAliveBefore > oppAliveBefore) vDisc.ManUpDeaths++;
-            if (_roundBombPlanted && vTeam == 2 && ownAliveBefore >= 2) vDisc.PostPlantTDeaths++;
+
+            int teamDeathOrder = 1;
+            if (vTeam is 2 or 3)
+            {
+                teamDeathOrder = _teamDeathsInRound.GetValueOrDefault((ulong)vTeam) + 1;
+                _teamDeathsInRound[(ulong)vTeam] = teamDeathOrder;
+            }
+
+            bool deathSelfBlind = false;
+            int deathBadReloadClip = 0;
+            string deathCaughtItem = "";
+            bool deathB1HitLost = false;
+            bool deathGreedyRepeek = false;
+            bool deathSwungAfterKill = false;
+            bool deathManUp = false;
+            bool deathPostPlantT = false;
+            double? deathMateDist = null;
+            int deathUtilCount = 0;
+            int deathUtilValue = 0;
+
+            if (isLive)
+            {
+                // A death is only tradeable when at least one teammate is alive to refrag!
+                if (ownAliveBefore >= 2) vs.TradeableDeaths++;
+                if (ownAliveBefore > oppAliveBefore) { vDisc.ManUpDeaths++; deathManUp = true; }
+                if (_roundBombPlanted && vTeam == 2 && ownAliveBefore >= 2) { vDisc.PostPlantTDeaths++; deathPostPlantT = true; }
+            }
 
             _roundAlive.Remove(victim.SteamID);
             _deathTickByVictim[victim.SteamID] = tick;
-            _roundDeaths.Add((victim.SteamID, attacker?.SteamID ?? 0, vTeam, tick));
+            if (isLive)
+                _roundDeaths.Add((victim.SteamID, attacker?.SteamID ?? 0, vTeam, tick));
 
-            // Self-flash blind death
-            if (_selfBlindUntilTick.TryGetValue(victim.SteamID, out var sbUntil) && tick <= sbUntil)
-                vDisc.SelfBlindDeaths++;
-
-            // Bad reload death: reloaded within 2.5s before dying with >= 10 bullets still in mag
-            if (_lastReload.TryGetValue(victim.SteamID, out var rl) && tick - rl.Tick <= (int)Math.Ceiling(2.5 * Math.Max(1, tickRate)) && rl.Clip >= BadReloadMinClip)
-                vDisc.BadReloadDeaths++;
-
-            // Caught holding utility, knife, or C4
-            try
+            if (isLive)
             {
-                var aw = NormalizeWeapon(victim.PlayerPawn?.ActiveWeapon?.ServerClass?.Name);
-                if (aw is "flashbang" or "smokegrenade" or "hegrenade" or "molotov" or "incgrenade" or "decoy")
-                    vDisc.CaughtUtilDeaths++;
-                else if (aw.Contains("knife", StringComparison.Ordinal) || aw.Contains("bayonet", StringComparison.Ordinal))
-                    vDisc.CaughtKnifeDeaths++;
-                else if (aw is "c4")
-                    vDisc.CaughtC4Deaths++;
+                if (_selfBlindUntilTick.TryGetValue(victim.SteamID, out var sbUntil) && tick <= sbUntil)
+                {
+                    vDisc.SelfBlindDeaths++;
+                    deathSelfBlind = true;
+                }
+
+                if (_lastReload.TryGetValue(victim.SteamID, out var rl) && tick - rl.Tick <= (int)Math.Ceiling(2.5 * Math.Max(1, tickRate)) && rl.Clip >= BadReloadMinClip)
+                {
+                    vDisc.BadReloadDeaths++;
+                    deathBadReloadClip = rl.Clip;
+                }
+
+                try
+                {
+                    var aw = NormalizeWeapon(victim.PlayerPawn?.ActiveWeapon?.ServerClass?.Name);
+                    if (aw is "flashbang" or "smokegrenade" or "hegrenade" or "molotov" or "incgrenade" or "decoy")
+                    {
+                        vDisc.CaughtUtilDeaths++;
+                        deathCaughtItem = "utility";
+                    }
+                    else if (aw.Contains("knife", StringComparison.Ordinal) || aw.Contains("bayonet", StringComparison.Ordinal))
+                    {
+                        vDisc.CaughtKnifeDeaths++;
+                        deathCaughtItem = "knife";
+                    }
+                    else if (aw is "c4")
+                    {
+                        vDisc.CaughtC4Deaths++;
+                        deathCaughtItem = "C4";
+                    }
+                }
+                catch { }
+
+                if (attacker != null && attacker.SteamID != 0 && _lastHitTick.TryGetValue((victim.SteamID, attacker.SteamID), out var vht) && tick - vht <= (int)Math.Ceiling(TtdWindowS * Math.Max(1, tickRate)))
+                {
+                    vDisc.Bullet1HitLost++;
+                    deathB1HitLost = true;
+                }
             }
-            catch { }
 
-            // Bullet-1 hit-but-lost: victim had hit this killer within 1.6s before dying to them
-            if (attacker != null && attacker.SteamID != 0 && _lastHitTick.TryGetValue((victim.SteamID, attacker.SteamID), out var vht) && tick - vht <= (int)Math.Ceiling(TtdWindowS * Math.Max(1, tickRate)))
-                vDisc.Bullet1HitLost++;
-
-            // Crossfire vs Greedy re-peek separation (distinct attackers within 2.5s)
             int distinctCount = 0;
             if (_recentDamagers.TryGetValue(victim.SteamID, out var dmgrs))
             {
@@ -663,9 +1087,10 @@ internal sealed class CoachingTelemetryAccumulator
                 for (int i = 0; i < dmgrs.Count; i++)
                     if (tick - dmgrs[i].Tick <= cfWindow) distinct.Add(dmgrs[i].Attacker);
                 distinctCount = distinct.Count;
-                if (distinctCount >= 2) vs.CrossfireDeaths++;
+                if (isLive && distinctCount >= 2) vs.CrossfireDeaths++;
             }
-            if (_lastKillTick.TryGetValue(victim.SteamID, out var vKillTick) && tick - vKillTick <= (int)Math.Ceiling(3.0 * Math.Max(1, tickRate)))
+
+            if (isLive && _lastKillTick.TryGetValue(victim.SteamID, out var vKillTick) && tick - vKillTick <= (int)Math.Ceiling(3.0 * Math.Max(1, tickRate)))
             {
                 bool firedBack = _lastFireAfterKillTick.TryGetValue(victim.SteamID, out var fbt) && fbt >= vKillTick;
                 bool hasCtx = _lastKillCtx.TryGetValue(victim.SteamID, out var kctx);
@@ -677,44 +1102,44 @@ internal sealed class CoachingTelemetryAccumulator
                 bool forcedCtRetake = _roundBombPlanted && vTeam == 3;
                 bool forcedClutch = ownAliveBefore == 1;
 
-                // Multi-layer re-peek classifier:
-                // 1) 2+ distinct attackers within 2.5s -> SwungAfterKill (unwinnable trade/push)
-                // 2) Forced CT post-plant retake -> SwungAfterKill (must challenge bomb)
-                // 3) Flanked / fighting a different angle (>35 deg; >25 deg for snipers) -> SwungAfterKill
-                // 4) Last-alive clutch -> only punish explicit disengage + re-peek of exact same angle
-                // 5) Otherwise 1 attacker + same angle + (re-peeked OR peek->kill->fired OR man-up) -> GreedyRepeek
                 if (distinctCount >= 2 || forcedCtRetake || !sameAngle)
+                {
                     vDisc.SwungAfterKill++;
+                    deathSwungAfterKill = true;
+                }
                 else if (forcedClutch)
                 {
-                    if (repeekedBack && sameAngle) vDisc.GreedyRepeeks++;
-                    else vDisc.SwungAfterKill++;
+                    if (repeekedBack && sameAngle) { vDisc.GreedyRepeeks++; deathGreedyRepeek = true; }
+                    else { vDisc.SwungAfterKill++; deathSwungAfterKill = true; }
                 }
                 else if (isSniper)
                 {
-                    if (repeekedBack || firedBack) vDisc.GreedyRepeeks++;
-                    else vDisc.SwungAfterKill++;
+                    if (repeekedBack || firedBack) { vDisc.GreedyRepeeks++; deathGreedyRepeek = true; }
+                    else { vDisc.SwungAfterKill++; deathSwungAfterKill = true; }
                 }
                 else if (repeekedBack || (wasPeeking && firedBack) || (ownAliveBefore > oppAliveBefore && firedBack))
+                {
                     vDisc.GreedyRepeeks++;
+                    deathGreedyRepeek = true;
+                }
                 else
+                {
                     vDisc.SwungAfterKill++;
+                    deathSwungAfterKill = true;
+                }
             }
 
             if (attacker != null && attacker.SteamID != 0 && attacker.TeamNum != victim.TeamNum)
             {
-                var attEquip = GetEquipValue(attacker);
-                if (attEquip > 0) GetEcon(vs, attEquip).Deaths++;
+                int vicEquip = GetLiveEquipValue(victim);
+                int attEquip = GetLiveEquipValue(attacker);
+                if (attEquip > 0) GetLegacyOppEcon(vs, attEquip).Deaths++;
+                GetContextEcon(vs, vicEquip, attEquip).Deaths++;
             }
 
-            // Heatmap death coordinate
             var vp = victim.PlayerPawn;
-            if (vp != null)
+            if (vp != null && isLive && ownAliveBefore >= 2)
             {
-                var vpos = vp.Origin;
-                AddHeatPoint(vs, vpos.X, vpos.Y, "d", vTeam);
-
-                // Positioning: distance to nearest alive teammate when dying
                 double bestMate = double.MaxValue;
                 foreach (var mate in parser.Players)
                 {
@@ -727,15 +1152,37 @@ internal sealed class CoachingTelemetryAccumulator
                 {
                     vs.DeathTeammateDistSum += bestMate;
                     vs.DeathTeammateDistCount++;
+                    deathMateDist = bestMate;
                 }
             }
 
-            // Crossfire detection already counted above
+            if (isLive)
+            {
+                var (utilCount, utilValue) = CountUnusedUtility(parser, vp);
+                vs.UnusedUtilOnDeath += utilCount;
+                vs.UnusedUtilValueOnDeath += utilValue;
+                deathUtilCount = utilCount;
+                deathUtilValue = utilValue;
+                if (teamDeathOrder <= 2 && ownAliveBefore >= 4)
+                    vs.EarlyUnusedUtilOnDeath += utilCount;
+            }
 
-            // Count unused utility left on the player when dying
-            var (utilCount, utilValue) = CountUnusedUtility(parser, vp);
-            vs.UnusedUtilOnDeath += utilCount;
-            vs.UnusedUtilValueOnDeath += utilValue;
+            // Record interactive radar death point with concrete diagnosis + advice + killer position
+            if (vp != null)
+            {
+                var vpos = vp.Origin;
+                var ap = attacker?.PlayerPawn;
+                float? ax = ap != null ? ap.Origin.X : null;
+                float? ay = ap != null ? ap.Origin.Y : null;
+                var dM = GetDistanceMeters(vp, ap);
+                int? distInt = dM.HasValue ? (int)Math.Round(dM.Value) : null;
+                var killWpn = NormalizeWeapon(rawWeapon);
+                var (reason, tip) = BuildDeathAnalysis(
+                    killWpn, headshot, distInt, deathCaughtItem, deathBadReloadClip, deathSelfBlind,
+                    deathGreedyRepeek, distinctCount, deathUtilCount, deathUtilValue, deathMateDist,
+                    deathManUp, deathPostPlantT, deathB1HitLost, deathSwungAfterKill, ownAliveBefore, oppAliveBefore);
+                AddHeatPoint(vs, vpos.X, vpos.Y, "d", vTeam, _roundNum, killWpn, headshot, ax, ay, distInt, reason, tip);
+            }
         }
 
         if (assister != null && assister.SteamID != 0 && victim != null && assister.SteamID != victim.SteamID && assister.TeamNum != victim.TeamNum)
@@ -744,7 +1191,7 @@ internal sealed class CoachingTelemetryAccumulator
             ass.Assists++;
             if (assistedFlash) ass.FlashAssists++;
             if ((int)assister.TeamNum is 2 or 3) GetSide(ass, (int)assister.TeamNum).Assists++;
-            _roundKast.Add(assister.SteamID);
+            if (isLive) _roundKast.Add(assister.SteamID);
         }
 
         if (attacker == null || victim == null || attacker.SteamID == 0 || attacker.SteamID == victim.SteamID)
@@ -755,20 +1202,23 @@ internal sealed class CoachingTelemetryAccumulator
         var aTeam = (int)attacker.TeamNum;
         var a = GetOrCreate(asid, attacker.PlayerName);
         a.Kills++;
-        _lastKillTick[asid] = tick;
-        if (attacker.PlayerPawn != null)
+        if (isLive) _lastKillTick[asid] = tick;
+        if (isLive && attacker.PlayerPawn != null)
         {
             var kpos = attacker.PlayerPawn.Origin;
             var kvel = attacker.PlayerPawn.Velocity;
             float kYaw = attacker.PlayerPawn.EyeAngles.Yaw;
             double kSpeed = Math.Sqrt(kvel.X * kvel.X + kvel.Y * kvel.Y);
-            // Was moving/peeking if speed > 65 u/s at kill OR last rifle shot was a peek/counter-strafe within 0.6s
-            bool recentBurstMove = _burst.TryGetValue(asid, out var kb) && tick - kb.LastTick <= (int)Math.Ceiling(0.6 * Math.Max(1, tickRate)) && !kb.ProperStrafe;
+            bool recentBurstMove = _bursts.TryGetValue(asid, out var kb) && tick - kb.LastTick <= (int)Math.Ceiling(0.6 * Math.Max(1, tickRate)) && !kb.LastProperStrafe;
             _lastKillCtx[asid] = (tick, kpos.X, kpos.Y, kYaw, NormalizeWeapon(rawWeapon), kSpeed > 65.0 || recentBurstMove, false, false);
         }
-        var aDisc = GetDisc(a);
-        if (_roundNum is >= 1 and <= 12) aDisc.H1Kills++;
-        else if (_roundNum is >= 13 and <= 24) aDisc.H2Kills++;
+
+        if (isLive)
+        {
+            var aDisc = GetDisc(a);
+            if (_roundNum is >= 1 and <= 12) aDisc.H1Kills++;
+            else if (_roundNum is >= 13 and <= 24) aDisc.H2Kills++;
+        }
         if (headshot) a.Headshots++;
         if (aTeam is 2 or 3)
         {
@@ -776,27 +1226,47 @@ internal sealed class CoachingTelemetryAccumulator
             side.Kills++;
             if (headshot) side.Headshots++;
         }
-        var vEq = GetEquipValue(victim);
-        if (vEq > 0) GetEcon(a, vEq).Kills++;
+
+        int aEq = GetLiveEquipValue(attacker);
+        int vEq = GetLiveEquipValue(victim);
+        if (vEq > 0) GetLegacyOppEcon(a, vEq).Kills++;
+        GetContextEcon(a, aEq, vEq).Kills++;
+
         if (attacker.PlayerPawn != null)
         {
             var apos = attacker.PlayerPawn.Origin;
-            AddHeatPoint(a, apos.X, apos.Y, "k", aTeam);
+            var vp2 = victim.PlayerPawn;
+            float? vx = vp2 != null ? vp2.Origin.X : null;
+            float? vy = vp2 != null ? vp2.Origin.Y : null;
+            var kdM = GetDistanceMeters(attacker.PlayerPawn, vp2);
+            int? kDist = kdM.HasValue ? (int)Math.Round(kdM.Value) : null;
+            AddHeatPoint(a, apos.X, apos.Y, "k", aTeam, _roundNum, NormalizeWeapon(rawWeapon), headshot, vx, vy, kDist);
         }
-        _roundKast.Add(asid);
+        if (isLive) _roundKast.Add(asid);
 
         var w = NormalizeWeapon(rawWeapon);
+        int hurtWin = Math.Max(1, (int)(tickRate * 0.25));
+        if (_bursts.TryGetValue(asid, out var ab) && tick - ab.LastTick <= hurtWin)
+        {
+            if (IsAltWeaponAlias(w, ab.Weapon)) w = ab.Weapon;
+            if (ab.Weapon == w && !ab.InCombat)
+            {
+                ab.InCombat = true;
+                FlushBurst(asid, ab);
+            }
+        }
+
         if (IsTrackedFirearm(w))
         {
             var ws = GetWeapon(asid, w);
             ws.Kills++;
             if (headshot) ws.Headshots++;
-            if (_burst.TryGetValue(asid, out var b) && b.Weapon == w && b.BulletIndex >= 4 && tick - b.LastTick <= Math.Max(1, (int)(tickRate * 0.25)))
+            if (ab != null && ab.Weapon == w && ab.BulletIndex >= 4 && tick - ab.LastTick <= hurtWin)
                 a.SprayKills++;
         }
 
-        // Opening duel (first non-teamkill of round)
-        if (!_roundOpeningRecorded && victim.SteamID != 0)
+        // Opening duel: ONLY during live play (never post-round exit kills!)
+        if (isLive && !_roundOpeningRecorded && victim.SteamID != 0)
         {
             _roundOpeningRecorded = true;
             a.OpeningWins++;
@@ -806,14 +1276,17 @@ internal sealed class CoachingTelemetryAccumulator
             if ((int)victim.TeamNum is 2 or 3) GetSide(vs, (int)victim.TeamNum).OpeningLosses++;
         }
 
-        // Trade kill: attacker killed someone who killed a teammate within TradeWindowS
-        int tradeTicks = (int)Math.Ceiling(TradeWindowS * Math.Max(1, tickRate));
-        var tradedDeath = _roundDeaths.LastOrDefault(d => d.Killer == victim.SteamID && d.Team == aTeam && tick - d.Tick <= tradeTicks);
-        if (tradedDeath.Victim != 0)
+        // Trade kill: attacker killed someone who killed a teammate (not self!) within TradeWindowS
+        if (isLive)
         {
-            a.TradeKills++;
-            a.TradeTimeMsSum += Math.Max(0, tick - tradedDeath.Tick) * 1000.0 / Math.Max(1, tickRate);
-            a.TradeTimeCount++;
+            int tradeTicks = (int)Math.Ceiling(TradeWindowS * Math.Max(1, tickRate));
+            var tradedDeath = _roundDeaths.LastOrDefault(d => d.Killer == victim.SteamID && d.Team == aTeam && d.Victim != asid && tick - d.Tick <= tradeTicks);
+            if (tradedDeath.Victim != 0)
+            {
+                a.TradeKills++;
+                a.TradeTimeMsSum += Math.Max(0, tick - tradedDeath.Tick) * 1000.0 / Math.Max(1, tickRate);
+                a.TradeTimeCount++;
+            }
         }
 
         // Range band kills/deaths
@@ -833,7 +1306,9 @@ internal sealed class CoachingTelemetryAccumulator
         long playedAtUtc,
         IReadOnlyList<ParsedRound> parsedRounds)
     {
-        // Merge clutch counts + per-tier breakdown (1v1 / 1v2 / 1v3 / 1v4+)
+        FlushAllBursts();
+
+        // Merge clutch counts + per-tier breakdown (1v1 / 1v2 / 1v3 / 1v4+) including smart 1vX saves
         foreach (var r in parsedRounds)
         {
             foreach (var (sid, opp) in r.Clutch1vXBySteamId)
@@ -842,6 +1317,7 @@ internal sealed class CoachingTelemetryAccumulator
                 var s = GetOrCreate(sid);
                 s.ClutchesAttempted++;
                 bool won = r.ClutchWonBySteamId.TryGetValue(sid, out var w) && w;
+                bool saved = !won && r.SurvivedSteamIds != null && r.SurvivedSteamIds.Contains(sid);
                 if (won) s.ClutchesWon++;
                 var tier = opp switch
                 {
@@ -852,6 +1328,7 @@ internal sealed class CoachingTelemetryAccumulator
                 };
                 tier.Attempts++;
                 if (won) tier.Wins++;
+                else if (saved) tier.Saves++;
             }
         }
 
@@ -865,65 +1342,161 @@ internal sealed class CoachingTelemetryAccumulator
             s.PlayedAtUtc = playedAtUtc;
             s.WonMatch = s.RoundsWon > (s.RoundsPlayed - s.RoundsWon);
             if (_weapons.TryGetValue(sid, out var wd))
-                s.Weapons = wd.Values.OrderByDescending(w => w.Kills).ThenByDescending(w => w.Shots).ToList();
+                s.Weapons = wd.Values
+                    .Where(w => w.Shots > 0 || w.Kills > 0 || w.Damage > 0)
+                    .OrderByDescending(w => w.Kills)
+                    .ThenByDescending(w => w.Shots)
+                    .ToList();
             s.Rating = CoachingEngine.ComputeLocalRating(s);
             result.Add(s);
         }
         return result;
     }
 
-    private void SampleOpeningShotTelemetry(CCSPlayerController shooter, CCSPlayerPawn pawn, IEnumerable<CCSPlayerController> players, int tick, double tickRate)
+    private void SampleOpeningShotTelemetry(CCSPlayerController shooter, CCSPlayerPawn pawn, IReadOnlyList<CCSPlayerController> players, int tick)
     {
         var shooterSid = shooter.SteamID;
-        int ttl = (int)Math.Ceiling(TtdWindowS * Math.Max(1, tickRate));
+        int vSlot = (int)shooter.EntityIndex.Value - 1;
+        int word = vSlot >= 0 ? (vSlot >> 5) : -1;
+        uint bit = vSlot >= 0 ? (1u << (vSlot & 31)) : 0u;
+
         var eye = pawn.EyeAngles;
         var orig = pawn.Origin;
-        double eyeZ = orig.Z + 64.0;
-        float bestTotal = 180f;
-        float bestPitch = 0f;
-        bool found = false;
+        double eyeZ = orig.Z + (pawn.MovementServices?.Ducked == true ? 46.0 : 64.0);
 
-        foreach (var p in players)
+        for (int i = 0; i < players.Count; i++)
         {
-            if (p.SteamID == 0 || p.SteamID == shooterSid || !p.PawnIsAlive || p.TeamNum == shooter.TeamNum) continue;
-
-            // Prefer enemies that are actually spotted (prevents pre-aiming someone hidden behind cover)
-            bool hasAnySpot = _spottedStartTick.Keys.Any(k => k.Viewer == shooterSid);
-            if (hasAnySpot && !_spottedStartTick.ContainsKey((shooterSid, p.SteamID)))
-                continue;
+            var p = players[i];
+            if (p == null || p.SteamID == 0 || p.SteamID == shooterSid || !p.PawnIsAlive || p.TeamNum == shooter.TeamNum) continue;
 
             var vp = p.PlayerPawn;
             if (vp == null) continue;
+
+            // Require actual visibility (live SpottedByMask or recent visibility sample) — never measure pre-aim through solid walls!
+            var mask = vp.EntitySpottedState?.SpottedByMask;
+            bool liveSpotted = mask != null && word >= 0 && word < mask.Length && (mask[word] & bit) != 0;
+            if (!liveSpotted && !_spottedStartTick.ContainsKey((shooterSid, p.SteamID)))
+                continue;
+
             var vo = vp.Origin;
             double dx = vo.X - orig.X;
             double dy = vo.Y - orig.Y;
-            double dz = (vo.Z + 58.0) - eyeZ;
+            double targetHeadZ = vo.Z + (vp.MovementServices?.Ducked == true ? 44.0 : 62.0);
+            double dz = targetHeadZ - eyeZ;
             double horiz = Math.Sqrt(dx * dx + dy * dy);
             if (horiz < 10.0) continue;
 
             double targetYaw = Math.Atan2(dy, dx) * (180.0 / Math.PI);
             double targetPitch = -Math.Atan2(dz, horiz) * (180.0 / Math.PI);
             float dYaw = (float)Math.Abs(NormalizeAngle(eye.Yaw - targetYaw));
-            float dPitch = (float)NormalizeAngle(targetPitch - eye.Pitch); // negative = aiming low
+            float dPitch = (float)NormalizeAngle(targetPitch - eye.Pitch); // negative = aiming below head
             float total = (float)Math.Sqrt(dYaw * dYaw + dPitch * dPitch);
 
-            if (total <= 22f)
-            {
-                var pair = (shooterSid, p.SteamID);
-                if (!_firstFireTick.TryGetValue(pair, out var existing) || tick - existing > ttl)
-                    _firstFireTick[pair] = tick;
-            }
+            // Cap at 32 deg so 140 deg rear-ambush spin flicks do not pollute passive pre-aim error
+            if (total <= 32f)
+                _lastShotAimByPair[(shooterSid, p.SteamID)] = (tick, total, dPitch);
+        }
+    }
 
-            if (total < bestTotal)
-            {
-                bestTotal = total;
-                bestPitch = dPitch;
-                found = true;
-            }
+    private static (string Reason, string Tip) BuildDeathAnalysis(
+        string killWeapon,
+        bool headshot,
+        int? distM,
+        string caughtItem,
+        int badReloadClip,
+        bool selfBlind,
+        bool greedyRepeek,
+        int distinctAttackers,
+        int unusedUtilCount,
+        int unusedUtilValue,
+        double? mateDistM,
+        bool manUp,
+        bool postPlantT,
+        bool b1HitLost,
+        bool swungAfterKill,
+        int ownAlive,
+        int oppAlive)
+    {
+        var tags = new List<string>(3);
+        string? tip = null;
+
+        if (!string.IsNullOrEmpty(caughtItem))
+        {
+            tags.Add($"Caught holding {caughtItem}");
+            tip ??= "Clear danger angles or step behind hard cover before switching off your gun.";
+        }
+        if (badReloadClip >= BadReloadMinClip)
+        {
+            tags.Add($"Died mid-reload ({badReloadClip} bullets left)");
+            tip ??= "Ten bullets is enough for two kills — only reload once behind hard cover.";
+        }
+        if (selfBlind)
+        {
+            tags.Add("Died self-blinded");
+            tip ??= "Throw flashes behind your sightline or bounce them deeper past the corner.";
+        }
+        if (greedyRepeek)
+        {
+            tags.Add("Greedy post-kill re-peek on same angle");
+            tip ??= "Fall back right after kill 1 and reposition instead of re-swinging the same line.";
+        }
+        if (distinctAttackers >= 2)
+        {
+            tags.Add($"Crossfire ({distinctAttackers} enemies within 2.5s)");
+            tip ??= "Slice angles thinner or smoke off one lane so you only fight 1v1s.";
+        }
+        if (unusedUtilCount >= 2)
+        {
+            tags.Add($"{unusedUtilCount} unused nades (${unusedUtilValue})");
+            tip ??= "Spend early smokes, flashes, or molotovs before committing to a dry duel.";
+        }
+        if (mateDistM is >= 16.0)
+        {
+            tags.Add($"Isolated (nearest mate {mateDistM.Value:0}m away)");
+            tip ??= "Play within 8–12m refrag spacing so a teammate can trade your death.";
+        }
+        if (manUp)
+        {
+            tags.Add($"Man-up throw ({ownAlive}v{oppAlive})");
+            tip ??= "When up a player, hold a crossfire and let enemies walk into two guns.";
+        }
+        else if (postPlantT)
+        {
+            tags.Add("Post-plant T death");
+            tip ??= "Play time after the plant — only peek on bomb tap or with a teammate trade.";
+        }
+        if (b1HitLost)
+        {
+            tags.Add("Tagged enemy first but lost duel");
+            tip ??= "Pull down earlier on bullets 2–5 or strafe out after a missed burst.";
+        }
+        else if (swungAfterKill)
+        {
+            tags.Add("Swung immediately after getting a kill");
+            tip ??= "Expect the refrag right after a pick; tuck behind cover before re-engaging.";
         }
 
-        if (found && bestTotal <= 45f)
-            _lastShotAim[shooterSid] = (tick, bestTotal, bestPitch);
+        if (tags.Count == 0)
+        {
+            var distTxt = distM.HasValue ? $" at {distM.Value}m" : "";
+            tags.Add($"Lost 1v1 duel{(headshot ? " (HS)" : "")}{distTxt}");
+            tip = killWeapon is "awp" or "ssg08"
+                ? "Avoid dry-peeking sniper lines; jump-spot, smoke, or flash before crossing."
+                : distM is <= 9
+                    ? "Clear close corners with a pop-flash or molotov before swinging."
+                    : "Hold tighter cover or pair your swing with a teammate flash.";
+        }
+
+        if (tags.Count > 3) tags.RemoveRange(3, tags.Count - 3);
+        return (string.Join(" · ", tags), tip ?? "Hold tighter cover and pair fights with utility or a trade.");
+    }
+
+    private static (double X, double Y, double Z) AngleToForward(float pitchDeg, float yawDeg)
+    {
+        double pitchRad = -pitchDeg * (Math.PI / 180.0);
+        double yawRad = yawDeg * (Math.PI / 180.0);
+        double cp = Math.Cos(pitchRad);
+        return (cp * Math.Cos(yawRad), cp * Math.Sin(yawRad), Math.Sin(pitchRad));
     }
 
     private static (int Count, int Value) CountUnusedUtility(CsDemoParser parser, CCSPlayerPawn? pawn)
@@ -968,11 +1541,18 @@ internal sealed class CoachingTelemetryAccumulator
         return w;
     }
 
-    private static bool IsTrackedFirearm(string w) => w is
+    internal static bool IsTrackedFirearm(string w) => w is
         "ak47" or "m4a1" or "m4a1_silencer" or "aug" or "sg556" or "famas" or "galilar" or
         "awp" or "ssg08" or "scar20" or "g3sg1" or
         "deagle" or "usp_silencer" or "hkp2000" or "glock" or "p250" or "fiveseven" or "tec9" or "cz75a" or "elite" or "revolver" or
-        "mp9" or "mac10" or "mp7" or "mp5sd" or "ump45" or "p90" or "bizon";
+        "mp9" or "mac10" or "mp7" or "mp5sd" or "ump45" or "p90" or "bizon" or
+        "nova" or "xm1014" or "mag7" or "sawedoff" or
+        "m249" or "negev" or "taser";
+
+    internal static bool IsShotgun(string w) => w is "nova" or "xm1014" or "mag7" or "sawedoff";
+
+    internal static bool IsBodyTargetWeapon(string w) => w is
+        "awp" or "scar20" or "g3sg1" or "nova" or "xm1014" or "mag7" or "sawedoff" or "taser";
 
     internal static bool IsAltWeaponAlias(string hurtWeapon, string firedWeapon) => (hurtWeapon, firedWeapon) switch
     {
@@ -985,21 +1565,26 @@ internal sealed class CoachingTelemetryAccumulator
 
     private static bool IsSprayPatternWeapon(string w) => w is
         "ak47" or "m4a1" or "m4a1_silencer" or "aug" or "sg556" or "famas" or "galilar" or
-        "mp9" or "mac10" or "mp7" or "mp5sd" or "ump45" or "p90" or "bizon";
+        "mp9" or "mac10" or "mp7" or "mp5sd" or "ump45" or "p90" or "bizon" or "m249";
 
-    private static bool IsStrafeEligible(string w) => IsTrackedFirearm(w);
+    private static bool IsPrecisionStrafeWeapon(string w) => w is
+        "ak47" or "m4a1" or "m4a1_silencer" or "aug" or "sg556" or "famas" or "galilar" or
+        "awp" or "ssg08" or "scar20" or "g3sg1" or
+        "deagle" or "revolver" or "usp_silencer" or "hkp2000" or "p250" or "cz75a";
 
     private static bool IsPrimaryRifleOrSniper(string w) => w is
         "ak47" or "m4a1" or "m4a1_silencer" or "aug" or "sg556" or "famas" or "galilar" or
         "awp" or "ssg08" or "scar20" or "g3sg1";
 
-    private static double GetStrafeSpeedThreshold(string w) => w switch
+    internal static double GetStrafeSpeedThreshold(string w, bool isScoped = false) => w switch
     {
-        "awp" or "scar20" or "g3sg1" => 68.0,
-        "ak47" or "aug" or "galilar" => 73.0,
-        "m4a1" or "m4a1_silencer" or "famas" => 77.0,
-        "sg556" => 71.0,
-        "ssg08" or "deagle" or "revolver" => 78.0,
-        _ => 82.0,
+        "awp" or "scar20" or "g3sg1" => isScoped ? 34.0 : 68.0,
+        "aug" => isScoped ? 51.0 : 74.8,
+        "sg556" => isScoped ? 51.0 : 71.4,
+        "ak47" or "galilar" => 73.1,
+        "m4a1" or "famas" => 76.5,
+        "m4a1_silencer" or "ssg08" or "deagle" => 78.2,
+        "revolver" => 61.2,
+        _ => 81.6,
     };
 }

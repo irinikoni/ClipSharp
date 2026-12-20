@@ -24,3 +24,6 @@ CS2 Clipper includes or interacts with the following open-source projects and as
 
 ## Counter-Strike 2 Equipment & UI Icons
 - **53 Panorama SVG icons** under `src/CS2Clipper.App/wwwroot/icons/cs2/` (weapons, grenades, equipment, `kill_headshot`, `crosshair`, `shield`, `map_smoke`, `trophy`) - Counter-Strike 2 game assets © Valve Corporation, tracked via `https://github.com/Juknum/counter-strike-icons` for informational display inside CS2 Clipper. Not covered by this repository's MIT License.
+
+## Counter-Strike 2 Radar Overviews
+- **12 compressed radar WebP images** under `src/CS2Clipper.App/wwwroot/radars/` (`de_dust2`, `de_mirage`, `de_inferno`, `de_nuke`, `de_ancient`, `de_anubis`, `de_overpass`, `de_vertigo`, `de_train`, `de_cache`, `cs_office`, `cs_italy`) and overview projection metadata (`pos_x`, `pos_y`, `scale`) - Counter-Strike 2 game assets © Valve Corporation, tracked via `https://github.com/MurkyYT/cs2-map-icons` for offline heatmap display inside CS2 Clipper. Not covered by this repository's MIT License.
