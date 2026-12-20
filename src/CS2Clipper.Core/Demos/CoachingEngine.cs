@@ -89,7 +89,7 @@ public static class CoachingEngine
                     m.OpeningLosses);
             }).ToList();
 
-        var weakSpots = DiagnoseWeakSpots(agg, mapSummaries);
+        // weakSpots computed below once discSum, sideCtDto, sideTDto, and fatigue are ready
 
         static void AddSide(SideMatchStats dst, SideMatchStats? src)
         {
@@ -313,15 +313,17 @@ public static class CoachingEngine
         }
         double? sideAdjH2Delta = sideAdjWeight > 0 ? Math.Round(sideAdjSum / sideAdjWeight, 1) : null;
 
-        // Composite 0-100 Discipline score normalized by kills/deaths/rounds (fair across any match count)
-        double rawDisc = 95.0
-            - greedyPer100K * 1.4
-            - badReloadPct * 2.2
-            - caughtPct * 1.8
-            - manUpPct * 0.7
-            - selfBlindPct * 2.5
-            - Math.Max(0, earlyCrouchPct - 55.0) * 0.4
-            + Math.Min(10.0, discSum.Saves * 1.5);
+        // Composite 0-100 Discipline score normalized by kills/deaths/rounds with low-sample confidence damping
+        double rawDiscPenalty =
+            greedyPer100K * 1.4 +
+            badReloadPct * 2.2 +
+            caughtPct * 1.8 +
+            manUpPct * 0.7 +
+            selfBlindPct * 2.5 +
+            (discSum.PostPlantTDeaths * 100.0 / dDen) * 0.6 +
+            Math.Max(0, earlyCrouchPct - 55.0) * 0.4;
+        double sampleConf = Math.Clamp(agg.Deaths / 15.0, 0.35, 1.0);
+        double rawDisc = 95.0 - rawDiscPenalty * sampleConf + Math.Min(10.0, discSum.Saves * 1.5);
         int discScore = (int)Math.Round(Math.Clamp(rawDisc, 0, 100));
 
         var disciplineDto = new CoachDisciplineSummary(
@@ -349,6 +351,8 @@ public static class CoachingEngine
             badReloadPct,
             caughtPct,
             manUpPct);
+
+        var weakSpots = DiagnoseWeakSpots(agg, mapSummaries, discSum, sideCtDto, sideTDto, fatigue);
 
         return new CoachReport(
             MatchCount: ordered.Count,
@@ -502,12 +506,18 @@ public static class CoachingEngine
         int movementScore = Clamp100(a.CounterStrafePct * 1.12);
         int sprayScore = Clamp100(a.SprayAccPct * 3.1 + a.BurstAccPct * 0.6);
         int utilScore = Clamp100(
-            a.EnemyFlashSPerMatch * 2.4 +
-            a.UtilDmgPerMatch * 0.45 -
+            a.EnemyFlashSPerMatch * 2.2 +
+            a.UtilDmgPerMatch * 0.45 +
+            Math.Min(12.0, (a.EnemiesFlashed / Math.Max(1.0, a.FlashesThrown)) * 8.0) -
             a.TeamFlashSPerMatch * 6.0 -
-            a.UnusedUtilPerDeath * 10.0 + 35.0);
-        int openingScore = Clamp100(a.OpeningWr * 1.4 + 10.0);
-        int teamplayScore = Clamp100(a.KastPct * 1.05 - Math.Max(0, a.UntradedDeathPct - 60.0) * 0.5);
+            a.UnusedUtilPerDeath * 8.5 + 32.0);
+        // Bayesian smoothing toward 50% prior so 1-2 opening duels don't swing Opening to 0 or 100
+        int opTotal = a.OpeningWins + a.OpeningLosses;
+        double smoothedOpWr = (a.OpeningWins + 2.5) / (opTotal + 5.0) * 100.0;
+        int openingScore = Clamp100(smoothedOpWr * 1.4 + 10.0);
+        // Teamplay rewards trading teammates (+trade kills per match) alongside KAST & traded deaths
+        double tradeKillsBonus = Math.Min(12.0, (a.TradeKills / a.M) * 3.5);
+        int teamplayScore = Clamp100(a.KastPct * 1.02 + tradeKillsBonus - Math.Max(0, a.UntradedDeathPct - 60.0) * 0.48);
 
         return
         [
@@ -532,7 +542,13 @@ public static class CoachingEngine
         ];
     }
 
-    private static List<CoachWeakSpot> DiagnoseWeakSpots(Agg a, IReadOnlyList<CoachMapSummary> maps)
+    private static List<CoachWeakSpot> DiagnoseWeakSpots(
+        Agg a,
+        IReadOnlyList<CoachMapSummary> maps,
+        DisciplineStats disc,
+        CoachSideSummary? sideCt,
+        CoachSideSummary? sideT,
+        IReadOnlyList<CoachSessionFatiguePoint> fatigue)
     {
         var spots = new List<(int Priority, CoachWeakSpot Spot)>();
 
@@ -667,6 +683,113 @@ public static class CoachingEngine
                 [ToDrill(WorkshopCatalog.MapUtilitySearch(worstMap.Map)), ToDrill(WorkshopCatalog.YpracHub)])));
         }
 
+        // Discipline & habit-leak Focus Drills (data-driven, normalized by kills/deaths)
+        double dDen = Math.Max(1, a.Deaths);
+        double kDen = Math.Max(1, a.Kills);
+        double greedyPer100K = disc.GreedyRepeeks * 100.0 / kDen;
+        if (disc.GreedyRepeeks >= 3 && greedyPer100K >= 10.0)
+        {
+            spots.Add((disc.GreedyRepeeks >= 6 ? 88 : 66, new CoachWeakSpot(
+                "greedy_repeeks",
+                "Greedy post-kill re-peeks",
+                disc.GreedyRepeeks >= 6 ? "critical" : "warn",
+                string.Create(CultureInfo.InvariantCulture, $"{greedyPer100K:0.0} / 100K"),
+                "Target ≤ 8.0",
+                "You re-peeked the same angle after picking someone. Disengage right after kill 1 and reset.",
+                [ToDrill(WorkshopCatalog.YpracHub)])));
+        }
+
+        double badReloadPct = disc.BadReloadDeaths * 100.0 / dDen;
+        if (disc.BadReloadDeaths >= 2 && badReloadPct >= 6.0)
+        {
+            spots.Add((badReloadPct >= 12.0 ? 86 : 64, new CoachWeakSpot(
+                "bad_reloads",
+                "Dying mid-reload (≥10 bullets)",
+                badReloadPct >= 12.0 ? "critical" : "warn",
+                string.Create(CultureInfo.InvariantCulture, $"{badReloadPct:0.0}% of deaths"),
+                "Target ≤ 4.0%",
+                "Resist habit-reloading with 10+ bullets left. Only reload behind hard cover or after confirming safety.",
+                [ToDrill(WorkshopCatalog.AimRush)])));
+        }
+
+        int caughtTotal = disc.CaughtUtilDeaths + disc.CaughtKnifeDeaths + disc.CaughtC4Deaths;
+        double caughtPct = caughtTotal * 100.0 / dDen;
+        if (caughtTotal >= 3 && caughtPct >= 8.0)
+        {
+            spots.Add((67, new CoachWeakSpot(
+                "caught_out",
+                "Caught holding util / knife / C4",
+                caughtPct >= 15.0 ? "critical" : "warn",
+                string.Create(CultureInfo.InvariantCulture, $"{caughtPct:0.0}% of deaths"),
+                "Target ≤ 6.0%",
+                $"Died {disc.CaughtUtilDeaths}x holding nades, {disc.CaughtKnifeDeaths}x knife, {disc.CaughtC4Deaths}x C4. Clear first or tuck behind cover before switching.",
+                [ToDrill(WorkshopCatalog.YpracHub)])));
+        }
+
+        double earlyCrouchPct = disc.EarlyRifleShots > 0 ? disc.EarlyCrouchShots * 100.0 / disc.EarlyRifleShots : 0;
+        if (disc.EarlyRifleShots >= 30 && earlyCrouchPct >= 65.0)
+        {
+            spots.Add((59, new CoachWeakSpot(
+                "early_crouch",
+                "Instant crouch-commit on duels",
+                "warn",
+                string.Create(CultureInfo.InvariantCulture, $"{earlyCrouchPct:0}% crouched"),
+                "Target ≤ 50%",
+                "You crouch on bullets 1-2, locking your movement. Stay standing so you can strafe out if bullet 1 misses.",
+                [ToDrill(WorkshopCatalog.AimBotz)])));
+        }
+
+        double manUpPct = disc.ManUpDeaths * 100.0 / dDen;
+        if (disc.ManUpDeaths >= 5 && manUpPct >= 38.0)
+        {
+            spots.Add((61, new CoachWeakSpot(
+                "man_up_throws",
+                "Giving away man-up advantages",
+                "warn",
+                string.Create(CultureInfo.InvariantCulture, $"{manUpPct:0}% of deaths"),
+                "Target ≤ 32%",
+                "Too many deaths come when your team is already up a player. Hold crossfires and make them swing into you.",
+                [ToDrill(WorkshopCatalog.YpracHub)])));
+        }
+
+        if (sideCt != null && sideT != null && sideCt.Rounds >= 20 && sideT.Rounds >= 20)
+        {
+            double gap = sideCt.Adr - sideT.Adr;
+            if (Math.Abs(gap) >= 18.0)
+            {
+                string weak = gap < 0 ? "CT" : "T";
+                double low = Math.Min(sideCt.Adr, sideT.Adr);
+                double high = Math.Max(sideCt.Adr, sideT.Adr);
+                spots.Add((57, new CoachWeakSpot(
+                    "weak_side",
+                    $"Weak {weak} side impact",
+                    "warn",
+                    string.Create(CultureInfo.InvariantCulture, $"{low:0.0} vs {high:0.0} ADR"),
+                    "Target gap ≤ 14 ADR",
+                    weak == "CT"
+                        ? "CT ADR lags behind T side. Drill site anchor setups, early util stalling, and crossfire positioning."
+                        : "T ADR lags behind CT side. Use flashes before dry-peeking defaults and trade behind your entry.",
+                    [ToDrill(WorkshopCatalog.YpracHub)])));
+            }
+        }
+
+        if (fatigue.Count >= 3)
+        {
+            var g1 = fatigue[0];
+            var late = fatigue[^1];
+            if (g1.Matches >= 2 && late.Matches >= 2 && g1.AvgAdr - late.AvgAdr >= 10.0)
+            {
+                spots.Add((56, new CoachWeakSpot(
+                    "session_fatigue",
+                    "Late-session fatigue drop-off",
+                    "warn",
+                    string.Create(CultureInfo.InvariantCulture, $"{late.AvgAdr:0.0} vs {g1.AvgAdr:0.0} ADR"),
+                    $"Break after {fatigue.Count - 1} games",
+                    $"Performance drops sharply by {late.GameNum}. Take a 20-minute break or stop queuing earlier.",
+                    [ToDrill(WorkshopCatalog.FastAimReflex)])));
+            }
+        }
+
         if (spots.Count == 0)
         {
             spots.Add((10, new CoachWeakSpot(
@@ -679,7 +802,7 @@ public static class CoachingEngine
                 [ToDrill(WorkshopCatalog.FiveEAimHub), ToDrill(WorkshopCatalog.YpracHub)])));
         }
 
-        return spots.OrderByDescending(s => s.Priority).Take(4).Select(s => s.Spot).ToList();
+        return spots.OrderByDescending(s => s.Priority).Take(6).Select(s => s.Spot).ToList();
     }
 
     private static List<CoachMapSummary> BuildMapSummaries(IReadOnlyList<PlayerMatchStats> matches) =>

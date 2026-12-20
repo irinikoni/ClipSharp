@@ -45,6 +45,7 @@ internal sealed class CoachingTelemetryAccumulator
     private readonly Dictionary<ulong, int> _lastFireAfterKillTick = new();
     private readonly Dictionary<ulong, (int Tick, int Clip)> _lastReload = new();
     private readonly Dictionary<ulong, int> _selfBlindUntilTick = new();
+    private readonly Dictionary<ulong, int> _anyBlindUntilTick = new();
     private bool _roundBombPlanted;
     private int _lastTotalRounds;
     private const int MaxHeatPointsPerPlayer = 80;
@@ -150,6 +151,7 @@ internal sealed class CoachingTelemetryAccumulator
         _lastFireAfterKillTick.Clear();
         _lastReload.Clear();
         _selfBlindUntilTick.Clear();
+        _anyBlindUntilTick.Clear();
         _roundBombPlanted = false;
         _roundInFreezeTime = true;
         _lastVisSampleTick = -100;
@@ -389,10 +391,14 @@ internal sealed class CoachingTelemetryAccumulator
             anchorYaw = prev.AnchorYaw;
         }
 
+        bool isBlind = _anyBlindUntilTick.TryGetValue(sid, out var bUntil) && tick <= bUntil;
         bool isSpray = bulletIdx >= 4;
-        if (isSpray) s.SprayShots++;
-        else s.BurstShots++;
-        if (isSpray) ws.SprayShots++;
+        if (!isBlind)
+        {
+            if (isSpray) s.SprayShots++;
+            else s.BurstShots++;
+            if (isSpray) ws.SprayShots++;
+        }
 
         // Spray pattern compensation relative to bullet 1 (Source +pitch is down; negate yaw so +X is right)
         if (pawn != null && bulletIdx <= MaxSprayBullets && IsSprayPatternWeapon(w))
@@ -408,9 +414,9 @@ internal sealed class CoachingTelemetryAccumulator
             }
         }
 
-        // Counter-strafe velocity check (34% of standing max speed threshold)
+        // Counter-strafe velocity check (34% of standing max speed threshold); skip panic shots fired while blinded
         bool properStrafe = false;
-        if (pawn != null && IsStrafeEligible(w))
+        if (pawn != null && !isBlind && IsStrafeEligible(w))
         {
             var vel = pawn.Velocity;
             double speed = Math.Sqrt(vel.X * vel.X + vel.Y * vel.Y);
@@ -510,7 +516,8 @@ internal sealed class CoachingTelemetryAccumulator
         bool freshEngagement = !_lastHitTick.TryGetValue(pair, out var lastHit) || (tick - lastHit) > ttdMaxTicks;
         _lastHitTick[pair] = tick;
 
-        if (freshEngagement)
+        bool attBlind = _anyBlindUntilTick.TryGetValue(sid, out var attBlindUntil) && tick <= attBlindUntil;
+        if (freshEngagement && !attBlind)
         {
             // True Leetify-style TTD: server-reported visibility (SpottedByMask within FOV/range) -> first damage
             if (_spottedStartTick.TryGetValue(pair, out var visTick) && tick >= visTick)
@@ -553,9 +560,19 @@ internal sealed class CoachingTelemetryAccumulator
                 var sd = GetDisc(GetOrCreate(attacker.SteamID, attacker.PlayerName));
                 sd.SelfFlashes++;
                 if (tick > 0)
-                    _selfBlindUntilTick[attacker.SteamID] = tick + (int)Math.Ceiling(Math.Clamp(blindDuration, 0f, 6f) * Math.Max(1, tickRate));
+                {
+                    int until = tick + (int)Math.Ceiling(Math.Clamp(blindDuration, 0f, 6f) * Math.Max(1, tickRate));
+                    _selfBlindUntilTick[attacker.SteamID] = until;
+                    _anyBlindUntilTick[attacker.SteamID] = Math.Max(_anyBlindUntilTick.GetValueOrDefault(attacker.SteamID), until);
+                }
             }
             return;
+        }
+
+        if (tick > 0 && blindDuration >= 0.8f)
+        {
+            int until = tick + (int)Math.Ceiling(Math.Clamp(blindDuration, 0f, 6f) * Math.Max(1, tickRate));
+            _anyBlindUntilTick[victim.SteamID] = Math.Max(_anyBlindUntilTick.GetValueOrDefault(victim.SteamID), until);
         }
 
         var s = GetOrCreate(attacker.SteamID, attacker.PlayerName);
@@ -869,6 +886,11 @@ internal sealed class CoachingTelemetryAccumulator
         foreach (var p in players)
         {
             if (p.SteamID == 0 || p.SteamID == shooterSid || !p.PawnIsAlive || p.TeamNum == shooter.TeamNum) continue;
+
+            // Prefer enemies that are actually spotted (prevents pre-aiming someone hidden behind cover)
+            bool hasAnySpot = _spottedStartTick.Keys.Any(k => k.Viewer == shooterSid);
+            if (hasAnySpot && !_spottedStartTick.ContainsKey((shooterSid, p.SteamID)))
+                continue;
 
             var vp = p.PlayerPawn;
             if (vp == null) continue;
