@@ -16,8 +16,8 @@ public sealed partial class MainWindow : IDisposable
 {
     private const string WindowClassName = "ClipSharpMainWindow";
     private const string AppHost = "app.clipsharp.local";
-    private const string VideosHost = "videos.cs2clipper.local";
-    private const string ThumbsHost = "thumbs.cs2clipper.local";
+    private const string VideosHost = "videos.clipsharp.local";
+    private const string ThumbsHost = "thumbs.clipsharp.local";
 
     private const uint WS_OVERLAPPEDWINDOW = 0x00CF0000;
     private const uint WS_VISIBLE = 0x10000000;

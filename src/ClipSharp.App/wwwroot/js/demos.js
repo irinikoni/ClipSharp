@@ -224,7 +224,7 @@ function renderHighlights() {
       const on = isSel && chosen.has(vid);
       const rec = (h.suggested_variants || []).includes(vid) && vid !== "live";
       const done = (h.exported_variants || []).includes(vid);
-      const title = `${desc}${rec ? " (suggested)" : ""}${done ? " — already in Exports" : ""}`;
+      const title = `${desc}${rec ? " (suggested)" : ""}${done ? " (already in Exports)" : ""}`;
       return `<button class="var-btn ${on ? "on" : ""} ${rec ? "rec" : ""} ${done ? "exported" : ""}" data-hid="${esc(h.id)}" data-vid="${esc(vid)}" title="${esc(title)}">${esc(lbl)}${done ? `<span class="var-tick" aria-label="already in Exports">✓</span>` : ""}</button>`;
     }).join("");
 

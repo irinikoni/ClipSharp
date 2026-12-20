@@ -282,3 +282,21 @@ async function refreshStatus(syncSettings = false) {
   }
 }
 
+/* Dismissible CoachSharp companion reminder (CS2 / CompanionSharp2 Suite) */
+document.addEventListener("DOMContentLoaded", () => {
+  const banner = $("companion-promo-banner");
+  const dismissBtn = $("btn-dismiss-companion");
+  if (!banner) return;
+  try {
+    if (localStorage.getItem("dismissCoachSharpPromo") !== "1") {
+      banner.classList.remove("hidden");
+    }
+  } catch {
+    banner.classList.remove("hidden");
+  }
+  dismissBtn?.addEventListener("click", () => {
+    banner.classList.add("hidden");
+    try { localStorage.setItem("dismissCoachSharpPromo", "1"); } catch {}
+  });
+});
+

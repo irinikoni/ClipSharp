@@ -1,58 +1,56 @@
 <div align="center">
   <img src="docs/icon.png" alt="ClipSharp" width="64" height="64" />
   <h1>ClipSharp</h1>
-  <p><strong>Native Windows app for CS2 demo scanning, POV clip rendering, and offline coaching.</strong></p>
+  <p><strong>Native Windows app for CS2 demo scanning, highlight triage, and POV clip rendering.</strong></p>
   <p>
     <img src="https://img.shields.io/badge/platform-Windows%20x64-1f2937?style=flat-square&labelColor=0b0e14" alt="Platform" />
     <img src="https://img.shields.io/badge/build-Native%20AOT-f59e0b?style=flat-square&labelColor=0b0e14" alt="Build" />
-    <img src="https://img.shields.io/badge/zip-~10.9%20MB-10b981?style=flat-square&labelColor=0b0e14" alt="ZIP Size" />
+    <img src="https://img.shields.io/badge/exe-24.7%20MB-10b981?style=flat-square&labelColor=0b0e14" alt="EXE Size" />
     <img src="https://img.shields.io/badge/runtime-none-10b981?style=flat-square&labelColor=0b0e14" alt="Runtime" />
-    <img src="https://img.shields.io/badge/tests-225%20passing-38bdf8?style=flat-square&labelColor=0b0e14" alt="Tests" />
+    <img src="https://img.shields.io/badge/tests-232%20passing-38bdf8?style=flat-square&labelColor=0b0e14" alt="Tests" />
     <img src="https://img.shields.io/badge/license-MIT-94a3b8?style=flat-square&labelColor=0b0e14" alt="License" />
   </p>
 </div>
 
 <p align="center">
-  No Python, Node, or .NET runtime required. One standalone Win64 executable with embedded WebView2, offline fonts, and 53 CS2 Panorama SVG icons.
+  Part of the <a href="https://github.com/irinikoni/csharp-suite"><strong>CS# Suite</strong></a> alongside <a href="https://github.com/irinikoni/CoachSharp"><strong>CoachSharp</strong></a>. No Python, Node, or .NET runtime required. One standalone Win64 executable with embedded WebView2, offline fonts, and 53 CS2 Panorama SVG icons.
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/demos.png" alt="ClipSharp Demos view with official CS2 weapon icons, highlight badges, and protocol tags" width="100%" />
+  <img src="docs/screenshots/emu-demos.png" alt="Emulated ClipSharp Demos view with highlight badges, protocol tags, variant toggles, and render bar" width="100%" />
 </p>
 
 <details>
-  <summary><strong>More screenshots (Spray Pattern &amp; Settings)</strong></summary>
+  <summary><strong>More emulated previews (Exports &amp; Archive)</strong></summary>
   <br />
-  <p><strong>Spray Pattern &amp; Coach</strong></p>
-  <img src="docs/screenshots/spray.png" alt="ClipSharp Coach and Spray Pattern visualizer comparing actual pull-down path against ideal CS2 pattern" width="100%" />
+  <p><strong>Exports Theater &amp; Discord Delivery</strong></p>
+  <img src="docs/screenshots/emu-exports.png" alt="Emulated ClipSharp Exports theater player with sibling A/B variants and Discord compression actions" width="100%" />
   <br /><br />
-  <p><strong>Settings</strong></p>
-  <img src="docs/screenshots/settings.png" alt="ClipSharp Settings view" width="100%" />
+  <p><strong>Multi-Build Protocol Archive</strong></p>
+  <img src="docs/screenshots/emu-archive.png" alt="Emulated ClipSharp Archive view showing deduplicated NTFS hardlinked CS2 checkpoint builds" width="100%" />
 </details>
 
 ---
 
 ## Quick Start
-1. Download **`ClipSharp-Win64.zip`** (or **`ClipSharp.exe`**) from the **Releases** page.
-   - Fits in a ~10.9 MB ZIP with zero sidecar installers.
-   - Unsigned builds trigger Windows SmartScreen once: click **More info -> Run anyway**, or verify `SHA256SUMS.txt` (see [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md)).
+1. Download **`ClipSharp.exe`** and **`SHA256SUMS.txt`** from the **Releases** page (or fork/build from source below).
+   - Unsigned builds trigger Windows SmartScreen once: click **More info -> Run anyway**, or verify the SHA-256 checksum first (see [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md)).
 2. Open **`ClipSharp.exe`**. First launch opens the **Setup** modal to install recording tools over HTTPS into `%LOCALAPPDATA%\ClipSharp\deps` (no admin needed for FFmpeg):
    - **`blur + FFmpeg` (recommended):** Installs [`f0e/blur`](https://github.com/f0e/blur/releases) (`blur-cli`, portable VapourSynth/SVP, FFmpeg, and VC++ Redistributable).
    - **`FFmpeg only`:** Lightweight 60/30 FPS output without motion blur.
 3. Click **Scan** for local demos, drag and drop `.dem` files (`.dem`, `.dem.gz`, `.dem.bz2`, and `.zip` auto-extract), or hit **Sync** to pull recent matchmaking matches via Steam QR sign-in.
-4. Pick highlights in **Demos**, hover any row to toggle **Variants** (`Live`, `X-Ray`, `LowFlash`, `Frag`, `Cine`, `0.5x`), pick an export preset (`Local only`, `+ Discord 20 MB`, `+ Discord 50 MB`) in the bottom bar, and click **Render**.
-5. Review finished clips in **Exports** with the centered theater player, draggable timeline scrubber, sibling A/B switching, **Copy** (`CF_HDROP` for pasting straight into Discord), **20 MB / 50 MB** compression, or **Discord** webhook upload.
+4. Pick highlights in **Demos**, hover any row to toggle **Variants** (`Live`, `X-Ray`, `LowFlash`, `Frag`, `Cine`, `0.5x`, `Tight`), pick an export preset (`Local only`, `+ Discord 20 MB`, `+ Discord 50 MB`) in the bottom bar, and click **Render**.
+5. Review finished clips in **Exports** with the theater player, draggable timeline scrubber, sibling A/B switching, **Copy** (`CF_HDROP` for pasting straight into Discord), **20 MB / 50 MB** compression, or **Discord** webhook upload.
 
 ---
 
 ## Key Features
 - **Fast Source 2 `.dem` parsing:** `DemoFile.Game.Cs` reads CS2 replays in under a second, tracks name changes and Unicode aliases, filters teamkills, checks `1vX` clutches, and tags smokes, wallbangs, blinds, noscopes, and air kills.
 - **Persistent render sessions:** Keep CS2 open at the main menu between takes so extra variants and re-renders reuse the running `cs2.exe` process instead of relaunching every time. Changing demos, resolution, or graphics preset recycles the session cleanly.
-- **Offline Coach & Spray Lab:** Single-pass stats saved to SQLite (`player_match_stats`), even for low-value demos deleted right after scanning. Includes a date-range picker, 6 color-coded pillars (`Aim`, `Movement`, `Spray`, `Utility`, `Opening`, `Teamplay`), clickable metric definitions with exact formulas and recent match chips, Focus Drills linking straight to Steam Workshop maps (`Recoil Master`, `CSStats Training`, `Yprac Hub`, `Aim_Rush`), interactive dot-plot trends with X-axis scrubbing, and a **Spray Pattern** viewer comparing your `EyeAngles` pull-down path against measured CS2 `1.41.9.0` ideal patterns (**AK-47**, **M4A1-S**, **M4A4**).
-- **Steam Demo Sync & Value Gate:** Native WebSocket/GC client for QR sign-in and demo URL resolution (works with your own Web API key or the optional Cloudflare Worker proxy in `proxy/worker.js`). Keeps `3K+`, `1v2+` clutches, and high-score special `2K` rounds while saving stats from discarded demos before deleting the `.dem`.
+- **Steam Demo Sync & Value Gate:** Native WebSocket/GC client for QR sign-in and demo URL resolution (works with your own Web API key or the optional Cloudflare Worker proxy in `proxy/worker.js`). Keeps `3K+`, `1v2+` clutches, and high-score special `2K` rounds while preserving telemetry in SQLite before deleting discarded `.dem` files.
 - **CS2 GSI & Discord Webhooks:** Local Game State Integration listener triggers match-end sync automatically when a game finishes, and finished clips can auto-post to a Discord webhook (`20/50/100 MB` limits).
-- **Hardware auto-tuning & low RAM:** Boots with `HardwareAutoTuner` (parallel scan sizing + NVENC/AMF/QSV detection), trims working-set memory after scans and when hidden to tray (`K32EmptyWorkingSet`), and switches WebView2 to low-memory mode when unfocused or minimized. Closing via `X` exits cleanly; the 4th titlebar button hides headless to the tray.
-- **Zero localhost HTTP server:** Serves UI assets (`app.clipsharp.local`), MP4 range streaming (`videos.cs2clipper.local`), and thumbnails (`thumbs.cs2clipper.local`) through WebView2 virtual hosts with strict IPC origin verification and **56** source-generated JSON routes.
+- **Hardware auto-tuning & low RAM:** Boots with `HardwareAutoTuner` (parallel scan sizing + NVENC/AMF/QSV detection), trims working-set memory after scans and when hidden to tray (`K32EmptyWorkingSet`), and switches WebView2 to low-memory mode when unfocused or minimized.
+- **Zero localhost HTTP server:** Serves UI assets (`app.clipsharp.local`), MP4 range streaming (`videos.clipsharp.local`), and thumbnails (`thumbs.clipsharp.local`) through WebView2 virtual hosts with strict IPC origin verification.
 
 ---
 
@@ -94,7 +92,7 @@ When Valve bumps the CS2 demo protocol, older `.dem` files need a matching Steam
 Requires **Windows 10/11 (x64)**, **.NET 10 SDK**, and **Visual Studio Build Tools (C++ Desktop workload)** for Native AOT:
 
 ```powershell
-# Run all 225 unit and regression tests (190 Core + 35 App)
+# Run all 232 unit and regression tests
 dotnet test ClipSharp.sln --nologo -v minimal
 
 # Run Debug build
@@ -103,27 +101,17 @@ dotnet run --project src/ClipSharp.App
 # Publish standalone Native AOT binary (dist/ClipSharp/ClipSharp.exe)
 dotnet publish src/ClipSharp.App/ClipSharp.App.csproj -c Release -r win-x64 -p:PublishAot=true --nologo -o dist/ClipSharp
 
-# Verify the compiled binary end-to-end against any local .dem
-.\dist\ClipSharp\ClipSharp.exe --selftest-demo path\to\match.dem
+# Verify checksum
+Get-FileHash .\dist\ClipSharp\ClipSharp.exe -Algorithm SHA256
 ```
 
-Pushing a version tag (`git tag v2.1.0 && git push --tags`) runs [`.github/workflows/release.yml`](.github/workflows/release.yml) on `windows-latest` to check JS syntax, run tests, compile Native AOT, generate `SHA256SUMS.txt`, and publish the GitHub Release.
-
-## Optional Cloudflare Worker Proxy
-If friends do not want to create their own Steam Web API key, deploy `proxy/worker.js` once and paste the `https://...workers.dev` URL into **Settings -> Proxy URL**:
-
-```powershell
-cd proxy
-npx wrangler secret put STEAM_WEB_API_KEY
-npx wrangler deploy
-```
-
-## Optional Legacy Blueprints
-`blueprints/pack_*.json` holds optional fallback metadata for compatibility labels and checkpoint grouping. You do not need to fill depot `2347770`/`2347771` manifest IDs: Auto Delta pins current branch manifests directly from Steam, and Guided uses Steam betas.
+## Companion App
+Coaching, 2D spray training, interactive maps, and the live round-end overlay live in [**CoachSharp**](https://github.com/irinikoni/CoachSharp). Both apps share the same SQLite database (`matches.db`) and demo archive so CoachSharp automatically pauses its own demo watcher whenever ClipSharp is running.
 
 ---
 
 ## License & Notices
 - Licensed under the [MIT License](LICENSE).
-- See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for NuGet, font, recoil-table, and Valve CS2 Panorama icon attributions.
+- Forked from [`paigedjj/cs2-clipper`](https://github.com/paigedjj/cs2-clipper).
+- See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for NuGet, font, and Valve CS2 Panorama icon attributions.
 - See [ARCHITECTURE.md](ARCHITECTURE.md), [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), and [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md) for technical and release details.

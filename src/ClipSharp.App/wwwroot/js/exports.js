@@ -82,7 +82,7 @@ function selectClip(clip, allClips = []) {
   $("player-wrap").classList.remove("hidden");
   if (changed) $("discord-status").classList.add("hidden");
   $("player-title").textContent = clip.name;
-  $("player-info").textContent = `${clip.size_mb} MB — ${clip.mtime_str}`;
+  $("player-info").textContent = `${clip.size_mb} MB, ${clip.mtime_str}`;
   if (changed) {
     $("inp-trim-start").value = "";
     $("inp-trim-end").value = "";

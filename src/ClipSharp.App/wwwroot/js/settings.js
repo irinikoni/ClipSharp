@@ -230,13 +230,13 @@ function bindEvents() {
     try {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 8000);
-      const resp = await fetch("https://api.github.com/repos/paigedjj/cs2-clipper/releases/latest", { signal: ctrl.signal });
+      const resp = await fetch("https://api.github.com/repos/irinikoni/ClipSharp/releases/latest", { signal: ctrl.signal });
       clearTimeout(timer);
       if (!resp.ok) { out.textContent = resp.status === 404 ? "No releases published yet." : `Check failed (${resp.status}).`; return; }
       const data = await resp.json();
       const tag = String(data.tag_name || "").replace(/^v/i, "");
       if (!tag) { out.textContent = "No release tag found."; return; }
-      const url = String(data.html_url || "https://github.com/paigedjj/cs2-clipper/releases");
+      const url = String(data.html_url || "https://github.com/irinikoni/ClipSharp/releases");
       out.innerHTML = `Latest: <a class="ext-link" href="#" data-open-url="${esc(url)}">v${esc(tag)} ↗</a>`;
     } catch {
       out.textContent = "Offline or GitHub unreachable.";

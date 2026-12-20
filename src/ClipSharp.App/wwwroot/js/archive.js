@@ -169,7 +169,7 @@ function updateAutomaticArchiveRow(p) {
   $("btn-archive-auto-guided").classList.toggle("hidden", !p.can_fallback_guided);
   $("btn-archive-auto-confirm").textContent = p.base_pack_id ? "Download missing chunks" : "Download full build";
   $("archive-auto-msg").textContent = p.awaiting_confirmation
-    ? `${p.base_pack_id ? `Base: ${p.base_pack_id} (proto ${p.base_protocol})` : "No base pack — full download"}\nReused: ${formatArchiveBytes(p.reused_bytes)} (${formatArchiveBytes(p.hardlink_bytes)} hardlinked)\nDelta: ${formatArchiveBytes(p.changed_data_bytes)} · Extra disk: ${formatArchiveBytes(p.additional_disk_bytes)}`
+    ? `${p.base_pack_id ? `Base: ${p.base_pack_id} (proto ${p.base_protocol})` : "No base pack (full download)"}\nReused: ${formatArchiveBytes(p.reused_bytes)} (${formatArchiveBytes(p.hardlink_bytes)} hardlinked)\nDelta: ${formatArchiveBytes(p.changed_data_bytes)} · Extra disk: ${formatArchiveBytes(p.additional_disk_bytes)}`
     : (p.error ? `Error: ${p.error}` : p.message);
   $("archive-qr").classList.toggle("hidden", !p.qr_ascii);
   $("archive-qr").textContent = p.qr_ascii || "";
