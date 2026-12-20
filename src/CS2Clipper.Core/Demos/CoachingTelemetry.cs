@@ -41,7 +41,7 @@ internal sealed class CoachingTelemetryAccumulator
     private readonly Dictionary<ulong, int> _deathTickByVictim = new();
     private readonly Dictionary<ulong, List<(ulong Attacker, int Tick)>> _recentDamagers = new();
     private readonly Dictionary<ulong, int> _lastKillTick = new();
-    private readonly Dictionary<ulong, (int Tick, float X, float Y, bool WasPeeking, bool MovedAway, bool RepeekedBack)> _lastKillCtx = new();
+    private readonly Dictionary<ulong, (int Tick, float X, float Y, float Yaw, string Weapon, bool WasPeeking, bool MovedAway, bool RepeekedBack)> _lastKillCtx = new();
     private readonly Dictionary<ulong, int> _lastFireAfterKillTick = new();
     private readonly Dictionary<ulong, (int Tick, int Clip)> _lastReload = new();
     private readonly Dictionary<ulong, int> _selfBlindUntilTick = new();
@@ -196,9 +196,9 @@ internal sealed class CoachingTelemetryAccumulator
                 double kdy = vOrig.Y - kctx.Y;
                 double kDist = Math.Sqrt(kdx * kdx + kdy * kdy);
                 if (!kctx.MovedAway && kDist >= 95.0)
-                    _lastKillCtx[viewer.SteamID] = (kctx.Tick, kctx.X, kctx.Y, kctx.WasPeeking, true, false);
+                    _lastKillCtx[viewer.SteamID] = (kctx.Tick, kctx.X, kctx.Y, kctx.Yaw, kctx.Weapon, kctx.WasPeeking, true, false);
                 else if (kctx.MovedAway && !kctx.RepeekedBack && kDist <= 75.0)
-                    _lastKillCtx[viewer.SteamID] = (kctx.Tick, kctx.X, kctx.Y, kctx.WasPeeking, true, true);
+                    _lastKillCtx[viewer.SteamID] = (kctx.Tick, kctx.X, kctx.Y, kctx.Yaw, kctx.Weapon, kctx.WasPeeking, true, true);
             }
             var vEye = vp.EyeAngles;
             double vEyeZ = vOrig.Z + 64.0;
@@ -654,13 +654,34 @@ internal sealed class CoachingTelemetryAccumulator
                 bool hasCtx = _lastKillCtx.TryGetValue(victim.SteamID, out var kctx);
                 bool repeekedBack = hasCtx && kctx.RepeekedBack;
                 bool wasPeeking = hasCtx && kctx.WasPeeking;
+                bool isSniper = hasCtx && kctx.Weapon is "awp" or "ssg08" or "scar20" or "g3sg1";
+                float deathYaw = victim.PlayerPawn?.EyeAngles.Yaw ?? (hasCtx ? kctx.Yaw : 0f);
+                bool sameAngle = hasCtx && Math.Abs(NormalizeAngle(deathYaw - kctx.Yaw)) <= (isSniper ? 25.0 : 35.0);
+                bool forcedCtRetake = _roundBombPlanted && vTeam == 3;
+                bool forcedClutch = ownAliveBefore == 1;
 
-                // Separate real bad re-peeks from unwinnable 2v1 swings:
-                // - 2+ attackers within 2.5s -> SwungAfterKill (trade/push, not punished)
-                // - 1 attacker + (stepped back & re-peeked OR peeked->killed->fired again OR man-up re-challenge) -> GreedyRepeek
-                if (distinctCount >= 2) vDisc.SwungAfterKill++;
-                else if (repeekedBack || (wasPeeking && firedBack) || (ownAliveBefore > oppAliveBefore && firedBack)) vDisc.GreedyRepeeks++;
-                else vDisc.SwungAfterKill++;
+                // Multi-layer re-peek classifier:
+                // 1) 2+ distinct attackers within 2.5s -> SwungAfterKill (unwinnable trade/push)
+                // 2) Forced CT post-plant retake -> SwungAfterKill (must challenge bomb)
+                // 3) Flanked / fighting a different angle (>35 deg; >25 deg for snipers) -> SwungAfterKill
+                // 4) Last-alive clutch -> only punish explicit disengage + re-peek of exact same angle
+                // 5) Otherwise 1 attacker + same angle + (re-peeked OR peek->kill->fired OR man-up) -> GreedyRepeek
+                if (distinctCount >= 2 || forcedCtRetake || !sameAngle)
+                    vDisc.SwungAfterKill++;
+                else if (forcedClutch)
+                {
+                    if (repeekedBack && sameAngle) vDisc.GreedyRepeeks++;
+                    else vDisc.SwungAfterKill++;
+                }
+                else if (isSniper)
+                {
+                    if (repeekedBack || firedBack) vDisc.GreedyRepeeks++;
+                    else vDisc.SwungAfterKill++;
+                }
+                else if (repeekedBack || (wasPeeking && firedBack) || (ownAliveBefore > oppAliveBefore && firedBack))
+                    vDisc.GreedyRepeeks++;
+                else
+                    vDisc.SwungAfterKill++;
             }
 
             if (attacker != null && attacker.SteamID != 0 && attacker.TeamNum != victim.TeamNum)
@@ -722,10 +743,11 @@ internal sealed class CoachingTelemetryAccumulator
         {
             var kpos = attacker.PlayerPawn.Origin;
             var kvel = attacker.PlayerPawn.Velocity;
+            float kYaw = attacker.PlayerPawn.EyeAngles.Yaw;
             double kSpeed = Math.Sqrt(kvel.X * kvel.X + kvel.Y * kvel.Y);
             // Was moving/peeking if speed > 65 u/s at kill OR last rifle shot was a peek/counter-strafe within 0.6s
             bool recentBurstMove = _burst.TryGetValue(asid, out var kb) && tick - kb.LastTick <= (int)Math.Ceiling(0.6 * Math.Max(1, tickRate)) && !kb.ProperStrafe;
-            _lastKillCtx[asid] = (tick, kpos.X, kpos.Y, kSpeed > 65.0 || recentBurstMove, false, false);
+            _lastKillCtx[asid] = (tick, kpos.X, kpos.Y, kYaw, NormalizeWeapon(rawWeapon), kSpeed > 65.0 || recentBurstMove, false, false);
         }
         var aDisc = GetDisc(a);
         if (_roundNum is >= 1 and <= 12) aDisc.H1Kills++;
