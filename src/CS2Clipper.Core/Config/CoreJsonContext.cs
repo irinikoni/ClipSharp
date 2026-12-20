@@ -1,0 +1,69 @@
+using System.Text.Json.Serialization;
+using CS2Clipper.Core.Archive;
+using CS2Clipper.Core.Demos;
+using CS2Clipper.Core.Deps;
+using CS2Clipper.Core.Recording;
+using CS2Clipper.Core.Steam;
+using CS2Clipper.Core.Win32;
+
+namespace CS2Clipper.Core.Config;
+
+public sealed record TriageSummaryDto(
+    [property: JsonPropertyName("match_id")] string MatchId,
+    [property: JsonPropertyName("map")] string Map,
+    [property: JsonPropertyName("protocol")] int? Protocol,
+    [property: JsonPropertyName("rounds")] int Rounds,
+    [property: JsonPropertyName("best_score")] int BestScore,
+    [property: JsonPropertyName("best_kills")] int BestKills,
+    [property: JsonPropertyName("reason")] string Reason);
+
+[JsonSourceGenerationOptions(WriteIndented = false, DefaultIgnoreCondition = JsonIgnoreCondition.Never)]
+[JsonSerializable(typeof(AppSettings))]
+[JsonSerializable(typeof(SecretPayload))]
+[JsonSerializable(typeof(LegacyPackBlueprint))]
+[JsonSerializable(typeof(DepotManifestPair))]
+[JsonSerializable(typeof(GuidedSnapshotStatus))]
+[JsonSerializable(typeof(HighlightItem))]
+[JsonSerializable(typeof(List<HighlightItem>))]
+[JsonSerializable(typeof(KillInfo))]
+[JsonSerializable(typeof(List<KillInfo>))]
+[JsonSerializable(typeof(ClipSegment))]
+[JsonSerializable(typeof(List<ClipSegment>))]
+[JsonSerializable(typeof(RenderRequestItem))]
+[JsonSerializable(typeof(List<RenderRequestItem>))]
+[JsonSerializable(typeof(RenderQueueSnapshot))]
+[JsonSerializable(typeof(RenderJobStatus))]
+[JsonSerializable(typeof(List<RenderJobStatus>))]
+[JsonSerializable(typeof(QrLoginState))]
+[JsonSerializable(typeof(SyncStatus))]
+[JsonSerializable(typeof(InstallProgress))]
+[JsonSerializable(typeof(InstallPlan))]
+[JsonSerializable(typeof(InstallPlanItem))]
+[JsonSerializable(typeof(DependencyStatus))]
+[JsonSerializable(typeof(DepComponentStatus))]
+[JsonSerializable(typeof(SafeConfigGuard.BackupManifest))]
+[JsonSerializable(typeof(TriageSummaryDto))]
+[JsonSerializable(typeof(PlayerMatchStats))]
+[JsonSerializable(typeof(List<PlayerMatchStats>))]
+[JsonSerializable(typeof(WeaponCoachingStats))]
+[JsonSerializable(typeof(SprayBulletStat))]
+[JsonSerializable(typeof(List<SprayBulletStat>))]
+[JsonSerializable(typeof(RangeBandStats))]
+[JsonSerializable(typeof(CoachReport))]
+[JsonSerializable(typeof(CoachScoreCard))]
+[JsonSerializable(typeof(CoachDrillDto))]
+[JsonSerializable(typeof(CoachWeakSpot))]
+[JsonSerializable(typeof(CoachTrendPoint))]
+[JsonSerializable(typeof(CoachMapSummary))]
+[JsonSerializable(typeof(CoachSprayBulletSummary))]
+[JsonSerializable(typeof(List<CoachSprayBulletSummary>))]
+[JsonSerializable(typeof(CoachWeaponSummary))]
+[JsonSerializable(typeof(CoachRangeSummary))]
+[JsonSerializable(typeof(List<string>))]
+[JsonSerializable(typeof(Dictionary<string, string>))]
+[JsonSerializable(typeof(Dictionary<string, DepotManifestPair>))]
+public sealed partial class CoreJsonContext : JsonSerializerContext;
+
+[JsonSourceGenerationOptions(WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.Never)]
+[JsonSerializable(typeof(AppSettings))]
+public sealed partial class CoreJsonIndentedContext : JsonSerializerContext;

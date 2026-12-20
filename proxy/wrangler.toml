@@ -1,0 +1,6 @@
+name = "cs2clipper-sharecode-proxy"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+# Secret (do NOT commit here):
+#   npx wrangler secret put STEAM_WEB_API_KEY

@@ -1,0 +1,250 @@
+using CS2Clipper.Core.Data;
+using CS2Clipper.Core.Demos;
+using Xunit;
+
+namespace CS2Clipper.Core.Tests;
+
+public sealed class CoachingTests
+{
+    [Fact]
+    public void CoachingEngine_Diagnoses_WeakSpots_And_Workshop_Urls()
+    {
+        var matches = new List<PlayerMatchStats>();
+        for (int i = 0; i < 6; i++)
+        {
+            matches.Add(new PlayerMatchStats
+            {
+                MatchId = $"m{i}",
+                SteamId64 = 76561198000000001UL,
+                PlayerName = "TestPlayer",
+                Map = "de_mirage",
+                MapDisplay = "Mirage",
+                PlayedAtUtc = 1700000000 + i * 3600,
+                RoundsPlayed = 24,
+                RoundsWon = i % 2 == 0 ? 13 : 9,
+                WonMatch = i % 2 == 0,
+                Kills = 16,
+                Deaths = 18,
+                Assists = 4,
+                Headshots = 5,
+                TotalDamage = 1560,
+                KastRounds = 15,
+                OpeningWins = 1,
+                OpeningLosses = 3,
+                DeathsTraded = 2,
+                TeamFlashes = 3,
+                TeamFlashS = 4.5,
+                UnusedUtilOnDeath = 28,
+                ShotsFired = 180,
+                ShotsHit = 32,
+                HeadHits = 6,
+                ChestHits = 16,
+                StomachHits = 6,
+                LimbHits = 4,
+                RifleStrafeShots = 80,
+                RifleProperStrafeShots = 44,
+                StrafeEligibleShots = 120,
+                ProperStrafeShots = 66,
+                BurstShots = 90,
+                BurstHits = 20,
+                SprayShots = 90,
+                SprayHits = 12,
+                TtdMsSum = 640 * 10,
+                TtdCount = 10,
+                CrosshairErrDegSum = 14.2 * 10,
+                CrosshairPitchErrDegSum = -3.8 * 10,
+                CrosshairErrCount = 10,
+                Weapons = [new WeaponCoachingStats { Weapon = "ak47", Shots = 120, Hits = 22, Kills = 11, Headshots = 4, SprayShots = 60, SprayHits = 8, StrafeEligibleShots = 80, ProperStrafeShots = 44 }],
+            });
+        }
+
+        var report = CoachingEngine.BuildReport(matches);
+        Assert.Equal(6, report.MatchCount);
+        Assert.Equal(144, report.RoundsPlayed);
+        Assert.Equal(6, report.Cards.Count);
+        Assert.True(report.CounterStrafePct < 60.0);
+        Assert.True(report.SprayAccPct < 15.0);
+        Assert.Equal(640, report.AvgTtdMs);
+        Assert.Equal(14.2, report.AvgCrosshairErrDeg);
+        Assert.NotEmpty(report.WeakSpots);
+        Assert.Contains(report.WeakSpots, w => w.Id == "counter_strafe");
+        Assert.Contains(report.WeakSpots, w => w.Id == "crosshair_placement");
+        Assert.All(report.WeakSpots.SelectMany(w => w.Drills), d =>
+            Assert.StartsWith("https://steamcommunity.com/", d.Url, StringComparison.OrdinalIgnoreCase));
+        Assert.Single(report.Maps);
+        Assert.Equal("ak47", report.Weapons[0].Weapon);
+    }
+
+    [Fact]
+    public void MatchLedgerStore_Persists_And_Queries_PlayerMatchStats()
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), $"cs2coach_db_{Guid.NewGuid():N}.db");
+        try
+        {
+            using var ledger = new MatchLedgerStore(tmp);
+            var stats = new PlayerMatchStats
+            {
+                MatchId = "match_1",
+                SteamId64 = 76561198000000099UL,
+                PlayerName = "eirini",
+                Map = "de_inferno",
+                MapDisplay = "Inferno",
+                PlayedAtUtc = 1790000000,
+                RoundsPlayed = 22,
+                RoundsWon = 13,
+                WonMatch = true,
+                Kills = 24,
+                Deaths = 14,
+                Headshots = 12,
+                TotalDamage = 2100,
+                KastRounds = 18,
+                Rating = 1.38,
+            };
+            ledger.UpsertPlayerMatchStats([stats]);
+
+            var players = ledger.ListCoachedPlayers();
+            Assert.Single(players);
+            Assert.Equal("eirini", players[0].Name);
+
+            var rows = ledger.ListPlayerMatchStats(76561198000000099UL, "de_inferno");
+            Assert.Single(rows);
+            Assert.Equal(2100, rows[0].TotalDamage);
+            Assert.Equal(1.38, rows[0].Rating);
+            Assert.Empty(ledger.ListPlayerMatchStats(76561198000000099UL, "de_nuke"));
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { File.Delete(tmp); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task DemoAnalyzer_Populates_Real_Tier1_And_Tier2_Stats_When_Demo_Exists()
+    {
+        const string demoPath = @"F:\CS2Clipper_Archive\demos\14202\match730_003860067113142059054_0000000046_34681.dem";
+        if (!File.Exists(demoPath)) return;
+
+        var parsed = await new DemoAnalyzer().ParseAsync(demoPath);
+        Assert.NotNull(parsed.PlayerStats);
+        Assert.NotEmpty(parsed.PlayerStats);
+        Assert.Contains(parsed.PlayerStats, p => p.ShotsFired > 0 && p.TotalDamage > 0 && p.RoundsPlayed > 0);
+        Assert.Contains(parsed.PlayerStats, p => p.RifleStrafeShots > 0);
+        Assert.Contains(parsed.PlayerStats, p => p.TtdCount > 0 || p.CrosshairErrCount > 0);
+    }
+
+    [Fact]
+    public async Task DemoTriageService_Persists_Coaching_Stats_Before_Discarding_Demo()
+    {
+        const string sourceDemo = @"F:\CS2Clipper_Archive\demos\14202\match730_003860067113142059054_0000000046_34681.dem";
+        if (!File.Exists(sourceDemo)) return;
+
+        var tmp = Path.Combine(Path.GetTempPath(), $"cs2coach_triage_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        var tempDem = Path.Combine(tmp, "discard_me.dem");
+        var dbPath = Path.Combine(tmp, "matches.db");
+        try
+        {
+            File.Copy(sourceDemo, tempDem, overwrite: true);
+            using var ledger = new MatchLedgerStore(dbPath);
+            var triage = new DemoTriageService(new DemoAnalyzer(), ledger, Path.Combine(tmp, "archive"));
+
+            // Impossible value-gate thresholds force discard.
+            var strictPolicy = new ValueGatePolicy { KeepMinKills = 99, KeepClutch1vX = 99, KeepMinScore = 9999 };
+            var outcome = await triage.TriageAsync(
+                matchId: "triage_discard_1",
+                shareCode: null,
+                source: "test",
+                playedAtUtc: 1790001234,
+                tempDemPath: tempDem,
+                targetSteamIds: null,
+                policy: strictPolicy);
+
+            Assert.False(outcome.Kept);
+            Assert.False(File.Exists(tempDem));
+            var players = ledger.ListCoachedPlayers();
+            Assert.NotEmpty(players);
+            var saved = ledger.ListPlayerMatchStats(players[0].SteamId64, limit: 10);
+            Assert.Single(saved);
+            Assert.Equal("triage_discard_1", saved[0].MatchId);
+            Assert.Equal(1790001234, saved[0].PlayedAtUtc);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(tmp, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void BuildReport_PopulatesUtilityOpeningTrends_AndMergesSprayBuckets()
+    {
+        var m1 = new PlayerMatchStats
+        {
+            MatchId = "m_u1", SteamId64 = 1, Map = "de_mirage", MapDisplay = "Mirage", PlayedAtUtc = 1000,
+            RoundsPlayed = 20, RoundsWon = 12, WonMatch = true,
+            EnemyFlashS = 6.4, TeamFlashS = 1.2, HeDamage = 40, FireDamage = 35, UnusedUtilOnDeath = 5,
+            OpeningWins = 3, OpeningLosses = 2,
+            Weapons =
+            [
+                new WeaponCoachingStats
+                {
+                    Weapon = "ak47", Shots = 50, Hits = 10, Kills = 4,
+                    SprayBuckets =
+                    [
+                        new SprayBulletStat { Bullet = 1, Samples = 10, Hits = 5, DPitchSum = 0, DYawSum = 0 },
+                        new SprayBulletStat { Bullet = 5, Samples = 4, Hits = 1, DPitchSum = 12.0, DYawSum = -2.0 },
+                    ],
+                },
+            ],
+        };
+        var m2 = new PlayerMatchStats
+        {
+            MatchId = "m_u2", SteamId64 = 1, Map = "de_inferno", MapDisplay = "Inferno", PlayedAtUtc = 2000,
+            RoundsPlayed = 18, RoundsWon = 8, WonMatch = false,
+            EnemyFlashS = 4.0, TeamFlashS = 0.0, HeDamage = 20, FireDamage = 0, UnusedUtilOnDeath = 3,
+            OpeningWins = 1, OpeningLosses = 3,
+            Weapons =
+            [
+                new WeaponCoachingStats
+                {
+                    Weapon = "ak47", Shots = 30, Hits = 6, Kills = 2,
+                    SprayBuckets =
+                    [
+                        new SprayBulletStat { Bullet = 5, Samples = 6, Hits = 2, DPitchSum = 18.0, DYawSum = -3.0 },
+                    ],
+                },
+            ],
+        };
+
+        var report = CoachingEngine.BuildReport([m1, m2]);
+        Assert.Equal(2, report.Trends.Count);
+        Assert.Equal(6.4, report.Trends[0].EnemyFlashS);
+        Assert.Equal(1.2, report.Trends[0].TeamFlashS);
+        Assert.Equal(75, report.Trends[0].UtilDmg);
+        Assert.Equal(5, report.Trends[0].UnusedUtilOnDeath);
+        Assert.Equal(3, report.Trends[0].OpeningWins);
+        Assert.Equal(2, report.Trends[0].OpeningLosses);
+
+        var ak = Assert.Single(report.Weapons, w => w.Weapon == "ak47");
+        Assert.NotNull(ak.SprayPattern);
+        var b5 = Assert.Single(ak.SprayPattern!, b => b.Bullet == 5);
+        Assert.Equal(10, b5.Samples);
+        Assert.Equal(3, b5.Hits);
+        Assert.Equal(30.0, b5.HitPct);
+        Assert.Equal(3.0, b5.AvgPullDownDeg);
+        Assert.Equal(-0.5, b5.AvgHorizDeg);
+    }
+
+    [Theory]
+    [InlineData("m4a1", "m4a1_silencer", true)]
+    [InlineData("hkp2000", "usp_silencer", true)]
+    [InlineData("mp7", "mp5sd", true)]
+    [InlineData("deagle", "revolver", true)]
+    [InlineData("ak47", "m4a1_silencer", false)]
+    [InlineData("m4a1", "ak47", false)]
+    public void AltWeaponAlias_MatchesExpectedSharedSlotPairs(string hurtWeapon, string firedWeapon, bool expected)
+    {
+        Assert.Equal(expected, CoachingTelemetryAccumulator.IsAltWeaponAlias(hurtWeapon, firedWeapon));
+    }
+}

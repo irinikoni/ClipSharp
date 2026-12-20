@@ -1,0 +1,27 @@
+{
+  "pack_id": "2026",
+  "display_name": "2026 Legacy Pack",
+  "era_description": "Covers 2026 CS2 demos recorded after AnimGraph 2 and before patch 1.42.0.2 (e.g. protocols 14137, 14138, 14141, 14163).",
+  "anchor_protocol": 14141,
+  "anchor_manifests": {
+    "2347770": "",
+    "2347771": ""
+  },
+  "protocol_map": {
+    "14137": { "2347770": "", "2347771": "", "notes": "Early March 2026 (patch 1.41.3.7)" },
+    "14138": { "2347770": "", "2347771": "", "notes": "March 2026 (patch 1.41.3.8)" },
+    "14141": { "2347770": "", "2347771": "", "notes": "Late March–April 2026 (patch 1.41.4.1)" },
+    "14163": { "2347770": "", "2347771": "", "notes": "May 2026 (patch 1.41.6.3)" }
+  },
+  "default_maps": [
+    "game/csgo/maps/de_mirage.vpk",
+    "game/csgo/maps/de_inferno.vpk",
+    "game/csgo/maps/de_dust2.vpk",
+    "game/csgo/maps/de_nuke.vpk",
+    "game/csgo/maps/de_ancient.vpk",
+    "game/csgo/maps/de_anubis.vpk",
+    "game/csgo/maps/de_overpass.vpk",
+    "game/csgo/maps/de_train.vpk"
+  ],
+  "estimated_gb_note": "~15-30 GB delta vs live CS2 (fill manifest IDs from steamdb.info/app/730/depots/)"
+}

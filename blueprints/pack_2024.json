@@ -1,0 +1,21 @@
+{
+  "pack_id": "2024",
+  "display_name": "2024 Legacy Pack",
+  "era_description": "Covers 2024 CS2 demos (Armory / late-2024 era). Shares pre-AnimGraph 2 assets with the 2025 pack when both are installed.",
+  "anchor_protocol": 14030,
+  "anchor_manifests": {
+    "2347770": "",
+    "2347771": ""
+  },
+  "protocol_map": {},
+  "default_maps": [
+    "game/csgo/maps/de_mirage.vpk",
+    "game/csgo/maps/de_inferno.vpk",
+    "game/csgo/maps/de_dust2.vpk",
+    "game/csgo/maps/de_nuke.vpk",
+    "game/csgo/maps/de_ancient.vpk",
+    "game/csgo/maps/de_anubis.vpk",
+    "game/csgo/maps/de_vertigo.vpk"
+  ],
+  "estimated_gb_note": "~+25-35 GB stacked on 2025 pack (fill manifest IDs from steamdb.info/app/730/depots/)"
+}

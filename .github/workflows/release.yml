@@ -1,0 +1,74 @@
+name: Release (Native AOT Win64)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Setup Node.js (JS syntax check)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Check JS syntax
+        shell: pwsh
+        run: |
+          node --check proxy/worker.js
+          Get-ChildItem src/CS2Clipper.App/wwwroot/js/*.js | ForEach-Object {
+            node --check $_.FullName
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Restore & Test
+        run: dotnet test CS2Clipper.sln --nologo -c Release -v minimal
+
+      - name: Publish Native AOT (win-x64)
+        run: dotnet publish src/CS2Clipper.App/CS2Clipper.App.csproj -c Release -r win-x64 -p:PublishAot=true --nologo -o dist/CS2Clipper
+
+      - name: Package & Hash
+        shell: pwsh
+        run: |
+          Remove-Item dist/CS2Clipper/*.pdb, dist/CS2Clipper/*.dll -Force -ErrorAction SilentlyContinue
+          Compress-Archive -Path dist/CS2Clipper/CS2Clipper.exe -DestinationPath dist/CS2Clipper-Win64.zip -Force
+          $exeHash = (Get-FileHash dist/CS2Clipper/CS2Clipper.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $zipHash = (Get-FileHash dist/CS2Clipper-Win64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          @(
+            "$exeHash  CS2Clipper.exe"
+            "$zipHash  CS2Clipper-Win64.zip"
+          ) | Set-Content -Path dist/SHA256SUMS.txt -Encoding ascii
+          Get-Content dist/SHA256SUMS.txt
+
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: CS2Clipper-Win64
+          path: |
+            dist/CS2Clipper/CS2Clipper.exe
+            dist/CS2Clipper-Win64.zip
+            dist/SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/CS2Clipper/CS2Clipper.exe
+            dist/CS2Clipper-Win64.zip
+            dist/SHA256SUMS.txt
+          generate_release_notes: true

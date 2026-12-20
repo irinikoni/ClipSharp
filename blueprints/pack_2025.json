@@ -1,0 +1,24 @@
+{
+  "pack_id": "2025",
+  "display_name": "2025 Legacy Pack (Pre-AnimGraph 2)",
+  "era_description": "Covers 2025 CS2 demos before the July 2025 AnimGraph 2 animation overhaul (e.g. patch 1.40.8.8).",
+  "anchor_protocol": 14088,
+  "anchor_manifests": {
+    "2347770": "",
+    "2347771": ""
+  },
+  "protocol_map": {
+    "14088": { "2347770": "", "2347771": "", "notes": "Pre-AnimGraph 2 cutoff (Steam beta branch 1.40.8.8)" }
+  },
+  "default_maps": [
+    "game/csgo/maps/de_mirage.vpk",
+    "game/csgo/maps/de_inferno.vpk",
+    "game/csgo/maps/de_dust2.vpk",
+    "game/csgo/maps/de_nuke.vpk",
+    "game/csgo/maps/de_ancient.vpk",
+    "game/csgo/maps/de_anubis.vpk",
+    "game/csgo/maps/de_vertigo.vpk",
+    "game/csgo/maps/de_train.vpk"
+  ],
+  "estimated_gb_note": "~+30-45 GB delta (AnimGraph 2 asset churn; fill manifest IDs from steamdb.info/app/730/depots/)"
+}
