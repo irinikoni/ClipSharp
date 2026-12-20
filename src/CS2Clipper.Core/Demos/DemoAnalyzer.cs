@@ -198,8 +198,8 @@ public sealed class DemoAnalyzer
             RecordAction(2, e.Player?.SteamID ?? 0);
             coach.OnPlayerBlind(e.Attacker, e.Player, e.BlindDuration);
         };
-        parser.Source1GameEvents.SmokegrenadeDetonate += e => RecordAction(2, e.Player?.SteamID ?? 0);
-        parser.Source1GameEvents.FlashbangDetonate += e => RecordAction(2, e.Player?.SteamID ?? 0);
+        parser.Source1GameEvents.SmokegrenadeDetonate += e => { RecordAction(2, e.Player?.SteamID ?? 0); coach.OnGrenadeDetonate(e.Player, e.X, e.Y, "s"); };
+        parser.Source1GameEvents.FlashbangDetonate += e => { RecordAction(2, e.Player?.SteamID ?? 0); coach.OnGrenadeDetonate(e.Player, e.X, e.Y, "f"); };
         parser.Source1GameEvents.HegrenadeDetonate += e => RecordAction(2, e.Player?.SteamID ?? 0);
         parser.Source1GameEvents.BombBeginplant += e => RecordAction(4, e.Player?.SteamID ?? 0);
         parser.Source1GameEvents.BombPlanted += e => RecordAction(4, e.Player?.SteamID ?? 0);
@@ -261,7 +261,7 @@ public sealed class DemoAnalyzer
                 aliveTeamBySteam.Remove(vic.SteamID);
                 SnapshotClutches();
             }
-            coach.OnPlayerDeath(parser, att, vic, e.Assister, e.Weapon, e.Headshot, tick, tickRate);
+            coach.OnPlayerDeath(parser, att, vic, e.Assister, e.Weapon, e.Headshot, tick, tickRate, e.Assistedflash);
         };
 
         await using var fs = new FileStream(demoPath, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 128 * 1024, FileOptions.SequentialScan);

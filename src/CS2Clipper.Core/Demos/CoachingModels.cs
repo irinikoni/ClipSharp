@@ -33,6 +33,40 @@ public sealed class RangeBandStats
     [JsonPropertyName("damage")] public int Damage { get; set; }
 }
 
+public sealed class SideMatchStats
+{
+    [JsonPropertyName("rounds")] public int Rounds { get; set; }
+    [JsonPropertyName("rounds_won")] public int RoundsWon { get; set; }
+    [JsonPropertyName("kills")] public int Kills { get; set; }
+    [JsonPropertyName("deaths")] public int Deaths { get; set; }
+    [JsonPropertyName("assists")] public int Assists { get; set; }
+    [JsonPropertyName("headshots")] public int Headshots { get; set; }
+    [JsonPropertyName("damage")] public int Damage { get; set; }
+    [JsonPropertyName("kast_rounds")] public int KastRounds { get; set; }
+    [JsonPropertyName("opening_wins")] public int OpeningWins { get; set; }
+    [JsonPropertyName("opening_losses")] public int OpeningLosses { get; set; }
+}
+
+public sealed class EconBandStats
+{
+    [JsonPropertyName("kills")] public int Kills { get; set; }
+    [JsonPropertyName("deaths")] public int Deaths { get; set; }
+    [JsonPropertyName("damage")] public int Damage { get; set; }
+}
+
+public sealed class ClutchTierStats
+{
+    [JsonPropertyName("attempts")] public int Attempts { get; set; }
+    [JsonPropertyName("wins")] public int Wins { get; set; }
+    [JsonPropertyName("saves")] public int Saves { get; set; }
+}
+
+public sealed record MapHeatPoint(
+    [property: JsonPropertyName("x")] int X,
+    [property: JsonPropertyName("y")] int Y,
+    [property: JsonPropertyName("k")] string Kind,
+    [property: JsonPropertyName("s")] int Side);
+
 /// <summary>
 /// Compact per-player, per-match Tier 1 + Tier 2 telemetry extracted in a single DemoFile pass.
 /// Stored as JSON inside SQLite (<c>player_match_stats</c>) with zero raw tick bloat.
@@ -108,6 +142,26 @@ public sealed class PlayerMatchStats
 
     [JsonPropertyName("weapons")] public List<WeaponCoachingStats> Weapons { get; set; } = [];
     [JsonPropertyName("rating")] public double Rating { get; set; }
+
+    // Extended Leetify-style offline diagnostics (nullable/defaulted for backward compatibility)
+    [JsonPropertyName("side_ct")] public SideMatchStats? SideCt { get; set; }
+    [JsonPropertyName("side_t")] public SideMatchStats? SideT { get; set; }
+    [JsonPropertyName("econ_eco")] public EconBandStats? EconEco { get; set; }
+    [JsonPropertyName("econ_force")] public EconBandStats? EconForce { get; set; }
+    [JsonPropertyName("econ_full")] public EconBandStats? EconFull { get; set; }
+    [JsonPropertyName("clutch_1v1")] public ClutchTierStats? Clutch1v1 { get; set; }
+    [JsonPropertyName("clutch_1v2")] public ClutchTierStats? Clutch1v2 { get; set; }
+    [JsonPropertyName("clutch_1v3")] public ClutchTierStats? Clutch1v3 { get; set; }
+    [JsonPropertyName("clutch_1v4p")] public ClutchTierStats? Clutch1v4Plus { get; set; }
+    [JsonPropertyName("flash_assists")] public int FlashAssists { get; set; }
+    [JsonPropertyName("trade_time_ms_sum")] public double TradeTimeMsSum { get; set; }
+    [JsonPropertyName("trade_time_count")] public int TradeTimeCount { get; set; }
+    [JsonPropertyName("death_traded_ms_sum")] public double DeathTradedMsSum { get; set; }
+    [JsonPropertyName("death_traded_count")] public int DeathTradedCount { get; set; }
+    [JsonPropertyName("death_mate_dist_sum")] public double DeathTeammateDistSum { get; set; }
+    [JsonPropertyName("death_mate_dist_count")] public int DeathTeammateDistCount { get; set; }
+    [JsonPropertyName("crossfire_deaths")] public int CrossfireDeaths { get; set; }
+    [JsonPropertyName("heat_points")] public List<MapHeatPoint>? HeatPoints { get; set; }
 }
 
 public sealed record CoachScoreCard(
@@ -194,6 +248,68 @@ public sealed record CoachRangeSummary(
     [property: JsonPropertyName("kd")] double Kd,
     [property: JsonPropertyName("damage")] int Damage);
 
+public sealed record CoachSideSummary(
+    [property: JsonPropertyName("side")] string Side,
+    [property: JsonPropertyName("rounds")] int Rounds,
+    [property: JsonPropertyName("win_pct")] double WinPct,
+    [property: JsonPropertyName("kills")] int Kills,
+    [property: JsonPropertyName("deaths")] int Deaths,
+    [property: JsonPropertyName("kd")] double Kd,
+    [property: JsonPropertyName("adr")] double Adr,
+    [property: JsonPropertyName("kast_pct")] double KastPct,
+    [property: JsonPropertyName("hs_pct")] double HsPct,
+    [property: JsonPropertyName("opening_wr")] double OpeningWr);
+
+public sealed record CoachEconSummary(
+    [property: JsonPropertyName("band")] string Band,
+    [property: JsonPropertyName("kills")] int Kills,
+    [property: JsonPropertyName("deaths")] int Deaths,
+    [property: JsonPropertyName("kd")] double Kd,
+    [property: JsonPropertyName("damage")] int Damage);
+
+public sealed record CoachClutchTierSummary(
+    [property: JsonPropertyName("tier")] string Tier,
+    [property: JsonPropertyName("attempts")] int Attempts,
+    [property: JsonPropertyName("wins")] int Wins,
+    [property: JsonPropertyName("saves")] int Saves,
+    [property: JsonPropertyName("win_pct")] double WinPct);
+
+public sealed record CoachTradeDetail(
+    [property: JsonPropertyName("trade_kills")] int TradeKills,
+    [property: JsonPropertyName("deaths_traded")] int DeathsTraded,
+    [property: JsonPropertyName("total_deaths")] int TotalDeaths,
+    [property: JsonPropertyName("death_traded_pct")] double DeathTradedPct,
+    [property: JsonPropertyName("avg_trade_ms")] double? AvgTradeMs,
+    [property: JsonPropertyName("avg_traded_ms")] double? AvgTradedMs);
+
+public sealed record CoachPositioningSummary(
+    [property: JsonPropertyName("avg_mate_dist_m")] double? AvgMateDistM,
+    [property: JsonPropertyName("crossfire_deaths")] int CrossfireDeaths,
+    [property: JsonPropertyName("crossfire_pct")] double CrossfirePct);
+
+public sealed record CoachUtilitySummary(
+    [property: JsonPropertyName("flashes_thrown")] int FlashesThrown,
+    [property: JsonPropertyName("enemies_flashed")] int EnemiesFlashed,
+    [property: JsonPropertyName("enemies_per_flash")] double EnemiesPerFlash,
+    [property: JsonPropertyName("flash_assists")] int FlashAssists,
+    [property: JsonPropertyName("enemy_flash_s")] double EnemyFlashS,
+    [property: JsonPropertyName("team_flashes")] int TeamFlashes,
+    [property: JsonPropertyName("team_flash_s")] double TeamFlashS,
+    [property: JsonPropertyName("smokes_thrown")] int SmokesThrown,
+    [property: JsonPropertyName("hes_thrown")] int HesThrown,
+    [property: JsonPropertyName("molotovs_thrown")] int MolotovsThrown,
+    [property: JsonPropertyName("he_damage")] int HeDamage,
+    [property: JsonPropertyName("fire_damage")] int FireDamage,
+    [property: JsonPropertyName("unused_util_count")] int UnusedUtilCount,
+    [property: JsonPropertyName("unused_util_value")] int UnusedUtilValue);
+
+public sealed record CoachHeatmapPoint(
+    [property: JsonPropertyName("map")] string Map,
+    [property: JsonPropertyName("x")] int X,
+    [property: JsonPropertyName("y")] int Y,
+    [property: JsonPropertyName("k")] string Kind,
+    [property: JsonPropertyName("s")] int Side);
+
 public sealed record CoachReport(
     [property: JsonPropertyName("match_count")] int MatchCount,
     [property: JsonPropertyName("rounds_played")] int RoundsPlayed,
@@ -226,4 +342,13 @@ public sealed record CoachReport(
     [property: JsonPropertyName("trends")] List<CoachTrendPoint> Trends,
     [property: JsonPropertyName("maps")] List<CoachMapSummary> Maps,
     [property: JsonPropertyName("weapons")] List<CoachWeaponSummary> Weapons,
-    [property: JsonPropertyName("ranges")] List<CoachRangeSummary> Ranges);
+    [property: JsonPropertyName("ranges")] List<CoachRangeSummary> Ranges,
+    [property: JsonPropertyName("side_ct")] CoachSideSummary? SideCt = null,
+    [property: JsonPropertyName("side_t")] CoachSideSummary? SideT = null,
+    [property: JsonPropertyName("econ")] List<CoachEconSummary>? Econ = null,
+    [property: JsonPropertyName("eco_adjusted_rating")] double? EcoAdjustedRating = null,
+    [property: JsonPropertyName("clutch_tiers")] List<CoachClutchTierSummary>? ClutchTiers = null,
+    [property: JsonPropertyName("trade_detail")] CoachTradeDetail? TradeDetail = null,
+    [property: JsonPropertyName("positioning")] CoachPositioningSummary? Positioning = null,
+    [property: JsonPropertyName("utility")] CoachUtilitySummary? Utility = null,
+    [property: JsonPropertyName("heatmap_points")] List<CoachHeatmapPoint>? HeatmapPoints = null);

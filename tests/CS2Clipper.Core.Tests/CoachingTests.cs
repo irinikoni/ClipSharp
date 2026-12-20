@@ -247,4 +247,68 @@ public sealed class CoachingTests
     {
         Assert.Equal(expected, CoachingTelemetryAccumulator.IsAltWeaponAlias(hurtWeapon, firedWeapon));
     }
+
+    [Fact]
+    public void BuildReport_AggregatesSidesEconClutchTradesPositioningUtilityAndHeatmaps()
+    {
+        var m = new PlayerMatchStats
+        {
+            MatchId = "leet1",
+            SteamId64 = 76561198000000001UL,
+            Map = "de_mirage",
+            MapDisplay = "Mirage",
+            PlayedAtUtc = 1796000000,
+            RoundsPlayed = 20,
+            RoundsWon = 12,
+            WonMatch = true,
+            Kills = 20,
+            Deaths = 10,
+            TotalDamage = 1800,
+            KastRounds = 15,
+            TradeKills = 4,
+            DeathsTraded = 3,
+            TradeTimeMsSum = 4000,
+            TradeTimeCount = 4,
+            DeathTradedMsSum = 6000,
+            DeathTradedCount = 3,
+            DeathTeammateDistSum = 65.0,
+            DeathTeammateDistCount = 10,
+            CrossfireDeaths = 2,
+            FlashesThrown = 10,
+            EnemiesFlashed = 12,
+            FlashAssists = 3,
+            EnemyFlashS = 18.0,
+            SmokesThrown = 6,
+            HesThrown = 4,
+            MolotovsThrown = 3,
+            HeDamage = 90,
+            FireDamage = 60,
+            UnusedUtilOnDeath = 5,
+            UnusedUtilValueOnDeath = 1400,
+            SideCt = new SideMatchStats { Rounds = 10, RoundsWon = 6, Kills = 11, Deaths = 4, Damage = 950, KastRounds = 8, OpeningWins = 2, OpeningLosses = 1 },
+            SideT = new SideMatchStats { Rounds = 10, RoundsWon = 6, Kills = 9, Deaths = 6, Damage = 850, KastRounds = 7, OpeningWins = 1, OpeningLosses = 2 },
+            EconEco = new EconBandStats { Kills = 4, Deaths = 1, Damage = 350 },
+            EconFull = new EconBandStats { Kills = 16, Deaths = 9, Damage = 1450 },
+            Clutch1v1 = new ClutchTierStats { Attempts = 2, Wins = 1 },
+            Clutch1v2 = new ClutchTierStats { Attempts = 1, Wins = 1 },
+            HeatPoints = [new MapHeatPoint(100, 200, "k", 3), new MapHeatPoint(-50, 80, "d", 2)],
+            Weapons = [new WeaponCoachingStats { Weapon = "mag7", Shots = 3, Hits = 2, Kills = 1, Damage = 110 }],
+        };
+
+        var r = CoachingEngine.BuildReport([m]);
+        Assert.NotNull(r.SideCt);
+        Assert.Equal(60.0, r.SideCt!.WinPct);
+        Assert.NotNull(r.SideT);
+        Assert.Equal(85.0, r.SideT!.Adr);
+        Assert.NotNull(r.EcoAdjustedRating);
+        Assert.Equal(4, r.ClutchTiers!.Count);
+        Assert.Equal(100.0, r.ClutchTiers.First(c => c.Tier == "1v2").WinPct);
+        Assert.Equal(1000.0, r.TradeDetail!.AvgTradeMs);
+        Assert.Equal(6.5, r.Positioning!.AvgMateDistM);
+        Assert.Equal(20.0, r.Positioning.CrossfirePct);
+        Assert.Equal(1.2, r.Utility!.EnemiesPerFlash);
+        Assert.Equal(1400, r.Utility.UnusedUtilValue);
+        Assert.Equal(2, r.HeatmapPoints!.Count);
+        Assert.Contains(r.Weapons, w => w.Weapon == "mag7");
+    }
 }

@@ -91,6 +91,150 @@ public static class CoachingEngine
 
         var weakSpots = DiagnoseWeakSpots(agg, mapSummaries);
 
+        static void AddSide(SideMatchStats dst, SideMatchStats? src)
+        {
+            if (src == null) return;
+            dst.Rounds += src.Rounds;
+            dst.RoundsWon += src.RoundsWon;
+            dst.Kills += src.Kills;
+            dst.Deaths += src.Deaths;
+            dst.Assists += src.Assists;
+            dst.Headshots += src.Headshots;
+            dst.Damage += src.Damage;
+            dst.KastRounds += src.KastRounds;
+            dst.OpeningWins += src.OpeningWins;
+            dst.OpeningLosses += src.OpeningLosses;
+        }
+        static void AddEcon(EconBandStats dst, EconBandStats? src)
+        {
+            if (src == null) return;
+            dst.Kills += src.Kills;
+            dst.Deaths += src.Deaths;
+            dst.Damage += src.Damage;
+        }
+        static void AddClutch(ClutchTierStats dst, ClutchTierStats? src)
+        {
+            if (src == null) return;
+            dst.Attempts += src.Attempts;
+            dst.Wins += src.Wins;
+            dst.Saves += src.Saves;
+        }
+        static CoachSideSummary? ToSide(string label, SideMatchStats s)
+        {
+            if (s.Rounds == 0 && s.Kills == 0 && s.Deaths == 0) return null;
+            double r = Math.Max(1, s.Rounds);
+            int opTot = s.OpeningWins + s.OpeningLosses;
+            return new CoachSideSummary(
+                label, s.Rounds,
+                Math.Round(s.RoundsWon * 100.0 / r, 1),
+                s.Kills, s.Deaths,
+                Math.Round(s.Deaths > 0 ? s.Kills / (double)s.Deaths : s.Kills, 2),
+                Math.Round(s.Damage / r, 1),
+                Math.Round(s.KastRounds * 100.0 / r, 1),
+                Math.Round(s.Kills > 0 ? s.Headshots * 100.0 / s.Kills : 0, 1),
+                Math.Round(opTot > 0 ? s.OpeningWins * 100.0 / opTot : 0, 1));
+        }
+        static CoachEconSummary ToEcon(string band, EconBandStats e) =>
+            new(band, e.Kills, e.Deaths, Math.Round(e.Deaths > 0 ? e.Kills / (double)e.Deaths : e.Kills, 2), e.Damage);
+        static CoachClutchTierSummary ToClutch(string tier, ClutchTierStats c) =>
+            new(tier, c.Attempts, c.Wins, c.Saves, Math.Round(c.Attempts > 0 ? c.Wins * 100.0 / c.Attempts : 0, 1));
+
+        var ct = new SideMatchStats();
+        var t = new SideMatchStats();
+        var eco = new EconBandStats();
+        var force = new EconBandStats();
+        var full = new EconBandStats();
+        var c1 = new ClutchTierStats();
+        var c2 = new ClutchTierStats();
+        var c3 = new ClutchTierStats();
+        var c4 = new ClutchTierStats();
+        int flashAssists = 0, smokes = 0, hes = 0, mollies = 0, unusedVal = 0, cfDeaths = 0;
+        double tradeMsSum = 0, tradedMsSum = 0, mateDistSum = 0;
+        int tradeMsCnt = 0, tradedMsCnt = 0, mateDistCnt = 0;
+        var heatPts = new List<CoachHeatmapPoint>(256);
+
+        foreach (var m in ordered)
+        {
+            AddSide(ct, m.SideCt);
+            AddSide(t, m.SideT);
+            AddEcon(eco, m.EconEco);
+            AddEcon(force, m.EconForce);
+            AddEcon(full, m.EconFull);
+            AddClutch(c1, m.Clutch1v1);
+            AddClutch(c2, m.Clutch1v2);
+            AddClutch(c3, m.Clutch1v3);
+            AddClutch(c4, m.Clutch1v4Plus);
+            flashAssists += m.FlashAssists;
+            smokes += m.SmokesThrown;
+            hes += m.HesThrown;
+            mollies += m.MolotovsThrown;
+            unusedVal += m.UnusedUtilValueOnDeath;
+            cfDeaths += m.CrossfireDeaths;
+            tradeMsSum += m.TradeTimeMsSum; tradeMsCnt += m.TradeTimeCount;
+            tradedMsSum += m.DeathTradedMsSum; tradedMsCnt += m.DeathTradedCount;
+            mateDistSum += m.DeathTeammateDistSum; mateDistCnt += m.DeathTeammateDistCount;
+            if (m.HeatPoints is { Count: > 0 } && heatPts.Count < 800)
+            {
+                foreach (var hp in m.HeatPoints)
+                {
+                    heatPts.Add(new CoachHeatmapPoint(m.Map, hp.X, hp.Y, hp.Kind, hp.Side));
+                    if (heatPts.Count >= 800) break;
+                }
+            }
+        }
+
+        // Economy-adjusted rating modifier: downweight eco frags vs full-buy frags
+        double? ecoAdj = null;
+        int econKillsTotal = eco.Kills + force.Kills + full.Kills;
+        if (econKillsTotal > 0)
+        {
+            double weightedK = eco.Kills * 0.65 + force.Kills * 0.90 + full.Kills * 1.15;
+            double factor = Math.Clamp(weightedK / econKillsTotal, 0.78, 1.15);
+            ecoAdj = Math.Round(agg.AvgRating * factor, 2);
+        }
+
+        var sideCtDto = ToSide("CT", ct);
+        var sideTDto = ToSide("T", t);
+        var econList = new List<CoachEconSummary>
+        {
+            ToEcon("Eco (<$2000)", eco),
+            ToEcon("Force ($2000-$3899)", force),
+            ToEcon("Full Buy ($3900+)", full),
+        };
+        var clutchTiers = new List<CoachClutchTierSummary>
+        {
+            ToClutch("1v1", c1),
+            ToClutch("1v2", c2),
+            ToClutch("1v3", c3),
+            ToClutch("1v4+", c4),
+        };
+        var tradeDetail = new CoachTradeDetail(
+            agg.TradeKills,
+            agg.DeathsTraded,
+            agg.Deaths,
+            Math.Round(agg.Deaths > 0 ? agg.DeathsTraded * 100.0 / agg.Deaths : 0, 1),
+            tradeMsCnt > 0 ? Math.Round(tradeMsSum / tradeMsCnt, 0) : null,
+            tradedMsCnt > 0 ? Math.Round(tradedMsSum / tradedMsCnt, 0) : null);
+        var positioning = new CoachPositioningSummary(
+            mateDistCnt > 0 ? Math.Round(mateDistSum / mateDistCnt, 1) : null,
+            cfDeaths,
+            Math.Round(agg.Deaths > 0 ? cfDeaths * 100.0 / agg.Deaths : 0, 1));
+        var utilityDto = new CoachUtilitySummary(
+            agg.FlashesThrown,
+            agg.EnemiesFlashed,
+            Math.Round(agg.FlashesThrown > 0 ? agg.EnemiesFlashed / (double)agg.FlashesThrown : 0, 2),
+            flashAssists,
+            Math.Round(agg.EnemyFlashS, 1),
+            agg.TeamFlashes,
+            Math.Round(agg.TeamFlashS, 1),
+            smokes,
+            hes,
+            mollies,
+            agg.HeDmg,
+            agg.FireDmg,
+            agg.UnusedUtilOnDeath,
+            unusedVal);
+
         return new CoachReport(
             MatchCount: ordered.Count,
             RoundsPlayed: agg.Rounds,
@@ -123,7 +267,16 @@ public static class CoachingEngine
             Trends: trends,
             Maps: mapSummaries,
             Weapons: weaponSummaries,
-            Ranges: rangeSummaries);
+            Ranges: rangeSummaries,
+            SideCt: sideCtDto,
+            SideT: sideTDto,
+            Econ: econList,
+            EcoAdjustedRating: ecoAdj,
+            ClutchTiers: clutchTiers,
+            TradeDetail: tradeDetail,
+            Positioning: positioning,
+            Utility: utilityDto,
+            HeatmapPoints: heatPts);
     }
 
     private sealed class Agg

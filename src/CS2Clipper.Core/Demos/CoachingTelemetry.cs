@@ -32,7 +32,37 @@ internal sealed class CoachingTelemetryAccumulator
     private readonly HashSet<ulong> _roundKast = new();
     private readonly List<(ulong Victim, ulong Killer, int Team, int Tick)> _roundDeaths = new();
     private readonly Dictionary<ulong, int> _deathTickByVictim = new();
+    private readonly Dictionary<ulong, List<(ulong Attacker, int Tick)>> _recentDamagers = new();
     private int _lastTotalRounds;
+    private const int MaxHeatPointsPerPlayer = 80;
+
+    private static SideMatchStats GetSide(PlayerMatchStats s, int team)
+    {
+        if (team == 3) return s.SideCt ??= new SideMatchStats();
+        return s.SideT ??= new SideMatchStats();
+    }
+
+    private static EconBandStats GetEcon(PlayerMatchStats s, int equipValue)
+    {
+        if (equipValue < 2000) return s.EconEco ??= new EconBandStats();
+        if (equipValue < 3900) return s.EconForce ??= new EconBandStats();
+        return s.EconFull ??= new EconBandStats();
+    }
+
+    private static void AddHeatPoint(PlayerMatchStats s, float x, float y, string kind, int side)
+    {
+        if (!float.IsFinite(x) || !float.IsFinite(y)) return;
+        var list = s.HeatPoints ??= new List<MapHeatPoint>(32);
+        if (list.Count >= MaxHeatPointsPerPlayer) return;
+        list.Add(new MapHeatPoint((int)Math.Round(x), (int)Math.Round(y), kind, side));
+    }
+
+    private static int GetEquipValue(CCSPlayerController? p)
+    {
+        if (p == null) return 0;
+        try { return p.ActionTrackingServices?.MatchStats?.EquipmentValue ?? 0; }
+        catch { return 0; }
+    }
 
     private PlayerMatchStats GetOrCreate(ulong sid, string? name = null)
     {
@@ -95,6 +125,7 @@ internal sealed class CoachingTelemetryAccumulator
         _roundKast.Clear();
         _roundDeaths.Clear();
         _deathTickByVictim.Clear();
+        _recentDamagers.Clear();
         _firstFireTick.Clear();
         _lastHitTick.Clear();
         _burst.Clear();
@@ -149,22 +180,35 @@ internal sealed class CoachingTelemetryAccumulator
                 later.Tick - d.Tick <= tradeTicks);
             if (traded)
             {
-                GetOrCreate(d.Victim).DeathsTraded++;
+                var vs = GetOrCreate(d.Victim);
+                vs.DeathsTraded++;
+                var later = _roundDeaths.First(l => l.Victim == d.Killer && l.Tick >= d.Tick && l.Tick - d.Tick <= tradeTicks);
+                vs.DeathTradedMsSum += (later.Tick - d.Tick) * 1000.0 / Math.Max(1, tickRate);
+                vs.DeathTradedCount++;
                 _roundKast.Add(d.Victim);
             }
         }
 
-        // Credit Survived, RoundsPlayed, RoundsWon, KAST
+        // Credit Survived, RoundsPlayed, RoundsWon, KAST (overall + CT/T side split)
         foreach (var sid in _roundParticipants)
         {
             var s = GetOrCreate(sid);
             s.RoundsPlayed++;
-            if (_playerTeam.TryGetValue(sid, out var team) && team == winnerTeam)
+            bool hasTeam = _playerTeam.TryGetValue(sid, out var team);
+            SideMatchStats? side = hasTeam ? GetSide(s, team) : null;
+            if (side != null) side.Rounds++;
+            if (hasTeam && team == winnerTeam)
+            {
                 s.RoundsWon++;
+                if (side != null) side.RoundsWon++;
+            }
             if (_roundAlive.Contains(sid))
                 _roundKast.Add(sid);
             if (_roundKast.Contains(sid))
+            {
                 s.KastRounds++;
+                if (side != null) side.KastRounds++;
+            }
         }
 
         ResetRoundState();
@@ -264,6 +308,18 @@ internal sealed class CoachingTelemetryAccumulator
         var s = GetOrCreate(sid, attacker.PlayerName);
         var clampedDmg = Math.Clamp(dmgHealth, 0, 100);
         s.TotalDamage += clampedDmg;
+        if ((int)attacker.TeamNum is 2 or 3)
+            GetSide(s, (int)attacker.TeamNum).Damage += clampedDmg;
+        var vicEquip = GetEquipValue(victim);
+        if (vicEquip > 0) GetEcon(s, vicEquip).Damage += clampedDmg;
+
+        // Track recent distinct attackers for crossfire detection (2.5s window)
+        if (!_recentDamagers.TryGetValue(victim.SteamID, out var dmgrs))
+        {
+            dmgrs = new List<(ulong, int)>(4);
+            _recentDamagers[victim.SteamID] = dmgrs;
+        }
+        dmgrs.Add((sid, tick));
 
         var w = NormalizeWeapon(rawWeapon);
         if (w == "hegrenade") { s.HeDamage += clampedDmg; return; }
@@ -351,25 +407,76 @@ internal sealed class CoachingTelemetryAccumulator
         }
     }
 
-    public void OnPlayerDeath(CsDemoParser parser, CCSPlayerController? attacker, CCSPlayerController? victim, CCSPlayerController? assister, string? rawWeapon, bool headshot, int tick, double tickRate)
+    public void OnGrenadeDetonate(CCSPlayerController? player, float x, float y, string kind)
+    {
+        if (player == null || player.SteamID == 0) return;
+        var s = GetOrCreate(player.SteamID, player.PlayerName);
+        AddHeatPoint(s, x, y, kind, (int)player.TeamNum);
+    }
+
+    public void OnPlayerDeath(CsDemoParser parser, CCSPlayerController? attacker, CCSPlayerController? victim, CCSPlayerController? assister, string? rawWeapon, bool headshot, int tick, double tickRate, bool assistedFlash = false)
     {
         if (victim != null && victim.SteamID != 0)
         {
             var vs = GetOrCreate(victim.SteamID, victim.PlayerName);
             vs.Deaths++;
+            var vTeam = (int)victim.TeamNum;
+            if (vTeam is 2 or 3) GetSide(vs, vTeam).Deaths++;
             _roundAlive.Remove(victim.SteamID);
             _deathTickByVictim[victim.SteamID] = tick;
-            _roundDeaths.Add((victim.SteamID, attacker?.SteamID ?? 0, (int)victim.TeamNum, tick));
+            _roundDeaths.Add((victim.SteamID, attacker?.SteamID ?? 0, vTeam, tick));
+
+            if (attacker != null && attacker.SteamID != 0 && attacker.TeamNum != victim.TeamNum)
+            {
+                var attEquip = GetEquipValue(attacker);
+                if (attEquip > 0) GetEcon(vs, attEquip).Deaths++;
+            }
+
+            // Heatmap death coordinate
+            var vp = victim.PlayerPawn;
+            if (vp != null)
+            {
+                var vpos = vp.Origin;
+                AddHeatPoint(vs, vpos.X, vpos.Y, "d", vTeam);
+
+                // Positioning: distance to nearest alive teammate when dying
+                double bestMate = double.MaxValue;
+                foreach (var mate in parser.Players)
+                {
+                    if (mate == null || mate.SteamID == 0 || mate.SteamID == victim.SteamID) continue;
+                    if ((int)mate.TeamNum != vTeam || !mate.PawnIsAlive) continue;
+                    var dist = GetDistanceMeters(vp, mate.PlayerPawn);
+                    if (dist.HasValue && dist.Value < bestMate) bestMate = dist.Value;
+                }
+                if (bestMate < double.MaxValue && bestMate < 200.0)
+                {
+                    vs.DeathTeammateDistSum += bestMate;
+                    vs.DeathTeammateDistCount++;
+                }
+            }
+
+            // Crossfire detection: 2+ distinct enemy attackers damaged victim within 2.5s
+            if (_recentDamagers.TryGetValue(victim.SteamID, out var dmgrs))
+            {
+                int cfWindow = (int)Math.Ceiling(2.5 * Math.Max(1, tickRate));
+                var distinct = new HashSet<ulong>();
+                for (int i = 0; i < dmgrs.Count; i++)
+                    if (tick - dmgrs[i].Tick <= cfWindow) distinct.Add(dmgrs[i].Attacker);
+                if (distinct.Count >= 2) vs.CrossfireDeaths++;
+            }
 
             // Count unused utility left on the player when dying
-            var (utilCount, utilValue) = CountUnusedUtility(parser, victim.PlayerPawn);
+            var (utilCount, utilValue) = CountUnusedUtility(parser, vp);
             vs.UnusedUtilOnDeath += utilCount;
             vs.UnusedUtilValueOnDeath += utilValue;
         }
 
         if (assister != null && assister.SteamID != 0 && victim != null && assister.SteamID != victim.SteamID && assister.TeamNum != victim.TeamNum)
         {
-            GetOrCreate(assister.SteamID, assister.PlayerName).Assists++;
+            var ass = GetOrCreate(assister.SteamID, assister.PlayerName);
+            ass.Assists++;
+            if (assistedFlash) ass.FlashAssists++;
+            if ((int)assister.TeamNum is 2 or 3) GetSide(ass, (int)assister.TeamNum).Assists++;
             _roundKast.Add(assister.SteamID);
         }
 
@@ -378,9 +485,23 @@ internal sealed class CoachingTelemetryAccumulator
         if (attacker.TeamNum == victim.TeamNum) return;
 
         var asid = attacker.SteamID;
+        var aTeam = (int)attacker.TeamNum;
         var a = GetOrCreate(asid, attacker.PlayerName);
         a.Kills++;
         if (headshot) a.Headshots++;
+        if (aTeam is 2 or 3)
+        {
+            var side = GetSide(a, aTeam);
+            side.Kills++;
+            if (headshot) side.Headshots++;
+        }
+        var vEq = GetEquipValue(victim);
+        if (vEq > 0) GetEcon(a, vEq).Kills++;
+        if (attacker.PlayerPawn != null)
+        {
+            var apos = attacker.PlayerPawn.Origin;
+            AddHeatPoint(a, apos.X, apos.Y, "k", aTeam);
+        }
         _roundKast.Add(asid);
 
         var w = NormalizeWeapon(rawWeapon);
@@ -398,13 +519,21 @@ internal sealed class CoachingTelemetryAccumulator
         {
             _roundOpeningRecorded = true;
             a.OpeningWins++;
-            GetOrCreate(victim.SteamID, victim.PlayerName).OpeningLosses++;
+            if (aTeam is 2 or 3) GetSide(a, aTeam).OpeningWins++;
+            var vs = GetOrCreate(victim.SteamID, victim.PlayerName);
+            vs.OpeningLosses++;
+            if ((int)victim.TeamNum is 2 or 3) GetSide(vs, (int)victim.TeamNum).OpeningLosses++;
         }
 
         // Trade kill: attacker killed someone who killed a teammate within TradeWindowS
         int tradeTicks = (int)Math.Ceiling(TradeWindowS * Math.Max(1, tickRate));
-        if (_roundDeaths.Any(d => d.Killer == victim.SteamID && d.Team == (int)attacker.TeamNum && tick - d.Tick <= tradeTicks))
+        var tradedDeath = _roundDeaths.LastOrDefault(d => d.Killer == victim.SteamID && d.Team == aTeam && tick - d.Tick <= tradeTicks);
+        if (tradedDeath.Victim != 0)
+        {
             a.TradeKills++;
+            a.TradeTimeMsSum += Math.Max(0, tick - tradedDeath.Tick) * 1000.0 / Math.Max(1, tickRate);
+            a.TradeTimeCount++;
+        }
 
         // Range band kills/deaths
         var distM = GetDistanceMeters(attacker.PlayerPawn, victim.PlayerPawn);
@@ -423,7 +552,7 @@ internal sealed class CoachingTelemetryAccumulator
         long playedAtUtc,
         IReadOnlyList<ParsedRound> parsedRounds)
     {
-        // Merge clutch counts from the existing authoritative clutch detector
+        // Merge clutch counts + per-tier breakdown (1v1 / 1v2 / 1v3 / 1v4+)
         foreach (var r in parsedRounds)
         {
             foreach (var (sid, opp) in r.Clutch1vXBySteamId)
@@ -431,8 +560,17 @@ internal sealed class CoachingTelemetryAccumulator
                 if (opp < 1 || sid == 0) continue;
                 var s = GetOrCreate(sid);
                 s.ClutchesAttempted++;
-                if (r.ClutchWonBySteamId.TryGetValue(sid, out var won) && won)
-                    s.ClutchesWon++;
+                bool won = r.ClutchWonBySteamId.TryGetValue(sid, out var w) && w;
+                if (won) s.ClutchesWon++;
+                var tier = opp switch
+                {
+                    1 => s.Clutch1v1 ??= new ClutchTierStats(),
+                    2 => s.Clutch1v2 ??= new ClutchTierStats(),
+                    3 => s.Clutch1v3 ??= new ClutchTierStats(),
+                    _ => s.Clutch1v4Plus ??= new ClutchTierStats(),
+                };
+                tier.Attempts++;
+                if (won) tier.Wins++;
             }
         }
 
@@ -446,7 +584,7 @@ internal sealed class CoachingTelemetryAccumulator
             s.PlayedAtUtc = playedAtUtc;
             s.WonMatch = s.RoundsWon > (s.RoundsPlayed - s.RoundsWon);
             if (_weapons.TryGetValue(sid, out var wd))
-                s.Weapons = wd.Values.OrderByDescending(w => w.Kills).ThenByDescending(w => w.Shots).Take(12).ToList();
+                s.Weapons = wd.Values.OrderByDescending(w => w.Kills).ThenByDescending(w => w.Shots).ToList();
             s.Rating = CoachingEngine.ComputeLocalRating(s);
             result.Add(s);
         }

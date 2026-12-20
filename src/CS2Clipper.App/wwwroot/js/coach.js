@@ -564,13 +564,25 @@ function renderCoachDetailTable() {
   const body = $("coach-detail-body");
   const tblWrap = $("coach-table-wrap");
   const sprayWrap = $("coach-spray-wrap");
-  if (!r) { head.innerHTML = ""; body.innerHTML = ""; if (sprayWrap) sprayWrap.innerHTML = ""; return; }
+  const extraWrap = $("coach-extra-wrap");
+  if (!r) {
+    head.innerHTML = ""; body.innerHTML = "";
+    if (sprayWrap) sprayWrap.innerHTML = "";
+    if (extraWrap) extraWrap.innerHTML = "";
+    return;
+  }
 
   const isSpray = state.coachSubtab === "spray";
-  if (tblWrap) tblWrap.classList.toggle("hidden", isSpray);
+  const isExtra = ["sides", "trades", "utility", "benchmarks", "heatmaps"].includes(state.coachSubtab);
+  if (tblWrap) tblWrap.classList.toggle("hidden", isSpray || isExtra);
   if (sprayWrap) sprayWrap.classList.toggle("hidden", !isSpray);
+  if (extraWrap) extraWrap.classList.toggle("hidden", !isExtra);
   if (isSpray) {
     renderCoachSpray();
+    return;
+  }
+  if (isExtra && typeof renderCoachExtraTab === "function") {
+    renderCoachExtraTab(state.coachSubtab, r, extraWrap);
     return;
   }
 

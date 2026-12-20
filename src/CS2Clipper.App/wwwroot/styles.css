@@ -1054,6 +1054,50 @@ body.is-maximized .resize-handle { display: none; }
 .spray-bar-fill.hit-err { background: var(--err); }
 .spray-wpn-row { cursor: pointer; }
 
+/* Extended Coach sub-tabs (flat, hairline-divided, zero bento boxes) */
+.coach-extra-wrap { flex: 1; min-height: 200px; display: flex; flex-direction: column; gap: 10px; padding-top: 2px; }
+.coach-extra-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0; }
+.ce-pane { padding: 0 16px 0 0; min-width: 0; }
+.ce-pane + .ce-pane { padding: 0 0 0 16px; border-left: 1px solid var(--border-hairline); }
+.ce-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  min-height: 26px; padding-bottom: 5px; margin-bottom: 8px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+.ce-hi { color: var(--accent-hi); }
+.ce-kv-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
+.ce-util-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 16px; }
+.ce-kv {
+  display: flex; flex-direction: column; gap: 2px;
+  padding-bottom: 8px; border-bottom: 1px solid var(--border-hairline);
+}
+.ce-k {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-family: var(--font-display); font-size: 11px; font-weight: 700;
+  letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted);
+}
+.ce-k .cs-mask-sq { width: 12px; height: 12px; opacity: 0.85; color: var(--accent-hi); }
+.ce-v { font-size: 18px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+.side-tag {
+  display: inline-block; min-width: 30px; text-align: center;
+  padding: 1px 6px; border-radius: 2px; font-family: var(--mono); font-size: 11px; font-weight: 700;
+}
+.side-tag.side-ct { color: var(--blue); background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.35); }
+.side-tag.side-t { color: var(--accent-hi); background: var(--accent-bg); border: 1px solid var(--accent-bd); }
+.bench-bar-cell { width: 42%; min-width: 160px; }
+.bench-track {
+  position: relative; height: 6px; border-radius: 2px;
+  background: linear-gradient(90deg, rgba(239,68,68,0.28) 0%, rgba(245,158,11,0.28) 40%, rgba(16,185,129,0.32) 100%);
+  border: 1px solid var(--border-hairline);
+}
+.bench-tick { position: absolute; top: -2px; bottom: -2px; width: 1px; background: rgba(255,255,255,0.16); }
+.bench-marker {
+  position: absolute; top: 50%; width: 8px; height: 12px; border-radius: 1px;
+  transform: translate(-50%, -50%); background: var(--text); border: 1px solid var(--bg-canvas);
+}
+.heat-stage { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 6px 0; }
+.heat-svg { width: 100%; max-width: 360px; height: auto; aspect-ratio: 1; background: var(--bg-canvas); border: 1px solid var(--border-hairline); }
+
 /* Inline table fill bars for Kills / Acc% / HS% */
 .cell-bar {
   background-repeat: no-repeat;
@@ -1289,6 +1333,10 @@ code {
     margin-top: 10px; padding: 10px 0 2px;
     border-left: none; border-top: 1px solid var(--border-hairline);
   }
+  .coach-extra-grid { grid-template-columns: 1fr; gap: 12px; }
+  .ce-pane { padding: 0; }
+  .ce-pane + .ce-pane { padding: 10px 0 0; border-left: none; border-top: 1px solid var(--border-hairline); }
+  .ce-util-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cmd-body { grid-template-columns: 1fr; gap: 12px; }
   .spray-grid { grid-template-columns: 1fr; gap: 10px; }
   .spray-panel { padding: 4px 0; }
