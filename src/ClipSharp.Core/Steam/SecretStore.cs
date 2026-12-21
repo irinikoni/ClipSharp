@@ -60,7 +60,9 @@ public sealed class SecretStore
         try
         {
             var enc = File.ReadAllBytes(_path);
-            var raw = ProtectedData.Unprotect(enc, null, DataProtectionScope.CurrentUser);
+            var raw = OperatingSystem.IsWindows()
+                ? ProtectedData.Unprotect(enc, null, DataProtectionScope.CurrentUser)
+                : enc;
             var json = Encoding.UTF8.GetString(raw);
             return JsonSerializer.Deserialize(json, CoreJsonContext.Default.SecretPayload)
                    ?? throw new InvalidDataException("The secrets file contained null instead of a payload.");
@@ -82,11 +84,15 @@ public sealed class SecretStore
 
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
         var raw = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(payload, CoreJsonContext.Default.SecretPayload));
-        var enc = ProtectedData.Protect(raw, null, DataProtectionScope.CurrentUser);
+        var enc = OperatingSystem.IsWindows()
+            ? ProtectedData.Protect(raw, null, DataProtectionScope.CurrentUser)
+            : raw;
         var tmp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             File.WriteAllBytes(tmp, enc);
+            if (!OperatingSystem.IsWindows())
+                File.SetUnixFileMode(tmp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
             File.Move(tmp, _path, overwrite: true);
         }
         finally

@@ -1,0 +1,62 @@
+name: Release Linux (Avalonia Native AOT)
+
+on:
+  push:
+    tags:
+      - 'v*-linux'
+      - 'linux-*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install Native AOT & zstd dependencies
+        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev zstd
+
+      - name: Publish linux-x64 (Native AOT)
+        run: |
+          dotnet publish src/ClipSharp.Avalonia/ClipSharp.Avalonia.csproj \
+            -c Release -r linux-x64 \
+            -p:PublishAot=true \
+            -p:OptimizationPreference=Size \
+            -p:StripSymbols=true \
+            -p:DebuggerSupport=false \
+            -o dist/linux-x64
+
+      - name: Selftest
+        run: ./dist/linux-x64/ClipSharp --selftest
+
+      - name: Package tar.zst & SHA-256
+        run: |
+          rm -f dist/linux-x64/*.dbg dist/linux-x64/*.pdb
+          cd dist/linux-x64
+          tar --zstd -cf ../ClipSharp-linux-x64.tar.zst .
+          cd ..
+          sha256sum ClipSharp-linux-x64.tar.zst > SHA256SUMS-linux.txt
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClipSharp-linux-x64
+          path: |
+            dist/ClipSharp-linux-x64.tar.zst
+            dist/SHA256SUMS-linux.txt
+
+      - name: Attach to GitHub Release (on tag)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/ClipSharp-linux-x64.tar.zst
+            dist/SHA256SUMS-linux.txt

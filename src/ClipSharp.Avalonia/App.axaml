@@ -1,0 +1,9 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="ClipSharp.Avalonia.App"
+             RequestedThemeVariant="Dark">
+  <Application.Styles>
+    <SimpleTheme />
+    <StyleInclude Source="avares://ClipSharp/Theme.axaml" />
+  </Application.Styles>
+</Application>

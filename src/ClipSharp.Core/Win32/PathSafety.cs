@@ -101,22 +101,25 @@ public static class PathSafety
         try
         {
             var full = FullPath(rawPath.Trim().Trim('"'));
+            static bool HasCs2Binary(string gameDir) =>
+                File.Exists(Path.Combine(gameDir, "bin", "win64", "cs2.exe")) ||
+                File.Exists(Path.Combine(gameDir, "bin", "linuxsteamrt64", "cs2"));
+
             // game/csgo: the executable is in the sibling game/bin directory.
-            var csgoExe = Path.GetFullPath(Path.Combine(full, "..", "bin", "win64", "cs2.exe"));
+            var parentGame = Path.GetFullPath(Path.Combine(full, ".."));
             if (string.Equals(Path.GetFileName(full), "csgo", StringComparison.OrdinalIgnoreCase) &&
-                Directory.Exists(full) && File.Exists(csgoExe))
+                Directory.Exists(full) && HasCs2Binary(parentGame))
                 return full;
 
-            // CS2 root: <root>/game/csgo and <root>/game/bin/win64/cs2.exe.
-            var rootCsgo = Path.Combine(full, "game", "csgo");
-            var rootExe = Path.Combine(full, "game", "bin", "win64", "cs2.exe");
-            if (Directory.Exists(rootCsgo) && File.Exists(rootExe))
+            // CS2 root: <root>/game/csgo and <root>/game/bin/{win64|linuxsteamrt64}/cs2(.exe).
+            var rootGame = Path.Combine(full, "game");
+            var rootCsgo = Path.Combine(rootGame, "csgo");
+            if (Directory.Exists(rootCsgo) && HasCs2Binary(rootGame))
                 return FullPath(rootCsgo);
 
-            // game folder: <root>/game/csgo and <root>/game/bin/win64/cs2.exe.
+            // game folder: <root>/game/csgo and <root>/game/bin/{win64|linuxsteamrt64}/cs2(.exe).
             var gameCsgo = Path.Combine(full, "csgo");
-            var gameExe = Path.Combine(full, "bin", "win64", "cs2.exe");
-            if (Directory.Exists(gameCsgo) && File.Exists(gameExe))
+            if (Directory.Exists(gameCsgo) && HasCs2Binary(full))
                 return FullPath(gameCsgo);
         }
         catch { }

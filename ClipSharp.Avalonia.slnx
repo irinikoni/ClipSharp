@@ -1,0 +1,6 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/ClipSharp.Core/ClipSharp.Core.csproj" />
+    <Project Path="src/ClipSharp.Avalonia/ClipSharp.Avalonia.csproj" />
+  </Folder>
+</Solution>

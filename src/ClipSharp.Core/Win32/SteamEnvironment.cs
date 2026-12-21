@@ -48,32 +48,52 @@ public static partial class SteamEnvironment
 
     public static string? FindSteamPath()
     {
-        var registryLocations = new (RegistryKey Root, string SubKey, string ValueName)[]
+        if (OperatingSystem.IsWindows())
         {
-            (Registry.CurrentUser, @"Software\Valve\Steam", "SteamPath"),
-            (Registry.LocalMachine, @"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath"),
-            (Registry.LocalMachine, @"SOFTWARE\Valve\Steam", "InstallPath"),
-        };
-
-        foreach (var (root, subKey, valueName) in registryLocations)
-        {
-            try
+            var registryLocations = new (RegistryKey Root, string SubKey, string ValueName)[]
             {
-                using var k = root.OpenSubKey(subKey);
-                if (k?.GetValue(valueName) is string val && Directory.Exists(val))
-                    return Path.GetFullPath(val);
+                (Registry.CurrentUser, @"Software\Valve\Steam", "SteamPath"),
+                (Registry.LocalMachine, @"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath"),
+                (Registry.LocalMachine, @"SOFTWARE\Valve\Steam", "InstallPath"),
+            };
+
+            foreach (var (root, subKey, valueName) in registryLocations)
+            {
+                try
+                {
+                    using var k = root.OpenSubKey(subKey);
+                    if (k?.GetValue(valueName) is string val && Directory.Exists(val))
+                        return Path.GetFullPath(val);
+                }
+                catch { }
             }
-            catch { }
+
+            string[] winFallbacks =
+            [
+                @"C:\Program Files (x86)\Steam",
+                @"C:\Program Files\Steam",
+            ];
+            foreach (var cand in winFallbacks)
+                if (Directory.Exists(cand))
+                    return cand;
+
+            return null;
         }
 
-        string[] fallbacks =
-        [
-            @"C:\Program Files (x86)\Steam",
-            @"C:\Program Files\Steam",
-        ];
-        foreach (var cand in fallbacks)
-            if (Directory.Exists(cand))
-                return cand;
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (!string.IsNullOrEmpty(home))
+        {
+            string[] linuxFallbacks =
+            [
+                Path.Combine(home, ".local", "share", "Steam"),
+                Path.Combine(home, ".steam", "steam"),
+                Path.Combine(home, ".steam", "root"),
+                Path.Combine(home, ".var", "app", "com.valvesoftware.Steam", ".local", "share", "Steam"),
+            ];
+            foreach (var cand in linuxFallbacks)
+                if (Directory.Exists(cand))
+                    return Path.GetFullPath(cand);
+        }
 
         return null;
     }
@@ -462,10 +482,8 @@ public static partial class SteamEnvironment
 
     private static List<Cs2BetaBranch> ParseTextAppInfoFallback(string path)
     {
-        // No binary appinfo magic (plain-text fixture): cap size so a corrupt file cannot OOM.
-        var fi = new FileInfo(path);
-        if (fi.Length > 16L * 1024 * 1024)
-            return [];
+        // No binary appinfo magic (plain-text fixture): keep the legacy whole-file scan,
+        // gated on CS2 markers so unrelated text files are ignored.
         var ascii = System.Text.Encoding.ASCII.GetString(File.ReadAllBytes(path));
         if (!ascii.Contains("Counter-Strike 2", StringComparison.Ordinal) &&
             !ascii.Contains("2347770", StringComparison.Ordinal))
@@ -648,6 +666,8 @@ public static partial class SteamEnvironment
     public static List<string> DetectGpuNames()
     {
         var names = new List<string>();
+        if (!OperatingSystem.IsWindows())
+            return names;
         try
         {
             using var k = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}");

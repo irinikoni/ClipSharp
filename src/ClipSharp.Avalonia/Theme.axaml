@@ -1,0 +1,56 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Styles.Resources>
+    <SolidColorBrush x:Key="BgCanvas" Color="#0B0E14" />
+    <SolidColorBrush x:Key="BgSurface" Color="#11151E" />
+    <SolidColorBrush x:Key="BgElevated" Color="#161B26" />
+    <SolidColorBrush x:Key="BorderHairline" Color="#242B3A" />
+    <SolidColorBrush x:Key="TextPrimary" Color="#E6EDF3" />
+    <SolidColorBrush x:Key="TextDim" Color="#8B96A8" />
+    <SolidColorBrush x:Key="AccentAmber" Color="#F5A623" />
+    <SolidColorBrush x:Key="AccentEmerald" Color="#34D399" />
+    <SolidColorBrush x:Key="AccentCyan" Color="#4FD1C5" />
+    <SolidColorBrush x:Key="AccentRed" Color="#F87171" />
+  </Styles.Resources>
+
+  <Style Selector="Window">
+    <Setter Property="Background" Value="{StaticResource BgCanvas}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+    <Setter Property="FontSize" Value="13" />
+  </Style>
+  <Style Selector="TextBlock.title">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="FontWeight" Value="Bold" />
+    <Setter Property="LetterSpacing" Value="1.1" />
+    <Setter Property="Foreground" Value="{StaticResource TextDim}" />
+  </Style>
+  <Style Selector="Button.nav">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{StaticResource TextDim}" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0,0,0,2" />
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="Padding" Value="12,8" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="FontSize" Value="12" />
+  </Style>
+  <Style Selector="Button.nav.active">
+    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+    <Setter Property="BorderBrush" Value="{StaticResource AccentAmber}" />
+  </Style>
+  <Style Selector="Button.pill">
+    <Setter Property="Background" Value="{StaticResource BgElevated}" />
+    <Setter Property="Foreground" Value="{StaticResource TextDim}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderHairline}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="3" />
+    <Setter Property="Padding" Value="10,4" />
+    <Setter Property="FontSize" Value="11.5" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+  <Style Selector="Button.pill.active">
+    <Setter Property="Foreground" Value="{StaticResource AccentAmber}" />
+    <Setter Property="BorderBrush" Value="{StaticResource AccentAmber}" />
+    <Setter Property="Background" Value="#2A1F0E" />
+  </Style>
+</Styles>
