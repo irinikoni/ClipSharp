@@ -10,7 +10,7 @@ namespace ClipSharp.Core.Win32;
 /// Each automatic backup gets its own directory. A pending backup is never overwritten:
 /// it must be recovered successfully before another render can start.
 /// </summary>
-public sealed class SafeConfigGuard : IDisposable
+public sealed partial class SafeConfigGuard : IDisposable
 {
     public static readonly string[] TrackedFiles =
     [
@@ -229,11 +229,11 @@ public sealed class SafeConfigGuard : IDisposable
         var txt = File.ReadAllText(videoTxt);
         foreach (var (key, val) in overrides)
         {
-            var pat = new Regex($@"(""{Regex.Escape(key)}""\s+)""[^""]*""");
+            var pat = KeyOverrideRegexCache.GetOrAdd(key, static k => new Regex($@"(""{Regex.Escape(k)}""\s+)""[^""]*""", RegexOptions.Compiled | RegexOptions.CultureInvariant));
             if (pat.IsMatch(txt))
                 txt = pat.Replace(txt, $"$1\"{val}\"");
             else
-                txt = Regex.Replace(txt, @"\}\s*$", $"\t\"{key}\"\t\t\"{val}\"\n}}\n");
+                txt = TrailingBraceRegex().Replace(txt, $"\t\"{key}\"\t\t\"{val}\"\n}}\n");
         }
 
         ClearReadOnly(videoTxt);
@@ -316,7 +316,7 @@ public sealed class SafeConfigGuard : IDisposable
                     File.SetAttributes(dst, File.GetAttributes(dst) | FileAttributes.ReadOnly);
 
                 // Do not discard the only good copy if a copy failed or was truncated.
-                if (!File.Exists(dst) || !File.ReadAllBytes(src).SequenceEqual(File.ReadAllBytes(dst)))
+                if (!File.Exists(dst) || !FilesAreEqual(src, dst))
                     success = false;
                 if (roSet.Contains(fn) && (File.GetAttributes(dst) & FileAttributes.ReadOnly) == 0)
                     success = false;
@@ -327,6 +327,28 @@ public sealed class SafeConfigGuard : IDisposable
             }
         }
         return success;
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Regex> KeyOverrideRegexCache = new(StringComparer.Ordinal);
+
+    [GeneratedRegex(@"\}\s*$")]
+    private static partial Regex TrailingBraceRegex();
+
+    private static bool FilesAreEqual(string pathA, string pathB)
+    {
+        using var fsA = File.OpenRead(pathA);
+        using var fsB = File.OpenRead(pathB);
+        if (fsA.Length != fsB.Length) return false;
+        var bufA = new byte[16 * 1024];
+        var bufB = new byte[16 * 1024];
+        while (true)
+        {
+            int nA = fsA.Read(bufA, 0, bufA.Length);
+            int nB = fsB.Read(bufB, 0, bufB.Length);
+            if (nA != nB) return false;
+            if (nA == 0) return true;
+            if (!bufA.AsSpan(0, nA).SequenceEqual(bufB.AsSpan(0, nB))) return false;
+        }
     }
 
     public static void ClearReadOnly(string path)

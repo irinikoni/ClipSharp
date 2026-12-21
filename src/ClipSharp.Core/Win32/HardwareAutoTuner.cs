@@ -121,7 +121,7 @@ public static class HardwareAutoTuner
     private static void GCSettings_Compact()
     {
         System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
-        GC.Collect(2, GCCollectionMode.Aggressive, blocking: false, compacting: true);
+        GC.Collect(2, GCCollectionMode.Optimized, blocking: false, compacting: true);
     }
 
     [DllImport("kernel32.dll")]

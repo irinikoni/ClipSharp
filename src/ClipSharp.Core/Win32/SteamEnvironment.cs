@@ -462,8 +462,10 @@ public static partial class SteamEnvironment
 
     private static List<Cs2BetaBranch> ParseTextAppInfoFallback(string path)
     {
-        // No binary appinfo magic (plain-text fixture): keep the legacy whole-file scan,
-        // gated on CS2 markers so unrelated text files are ignored.
+        // No binary appinfo magic (plain-text fixture): cap size so a corrupt file cannot OOM.
+        var fi = new FileInfo(path);
+        if (fi.Length > 16L * 1024 * 1024)
+            return [];
         var ascii = System.Text.Encoding.ASCII.GetString(File.ReadAllBytes(path));
         if (!ascii.Contains("Counter-Strike 2", StringComparison.Ordinal) &&
             !ascii.Contains("2347770", StringComparison.Ordinal))
