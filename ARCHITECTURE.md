@@ -97,8 +97,8 @@ ClipSharp/
 - **`MainWindow.cs`**: Raw Win32 `CreateWindowExW` frameless window (`980x620` min size, persisted bounds, 4 top-bar controls: `Tray · Min · Max · Close`), `Shell_NotifyIconW` system tray balloon notifications, `WM_TIMER`-driven `TaskbarProgress` (`ITaskbarList3` via `CoCreateInstance` + vtable slots `3/9/10`), and a `ConcurrentQueue<Action>` + `WM_APP_DISPATCH` UI thread marshaler. `X` / `Alt+F4` always exits fully (prompting if a render is running); the dedicated **Minimize to Tray** button disposes WebView2 and trims working set via `HardwareAutoTuner.TrimWorkingSet()`.
 - **`WebView2Host.cs`**: Minimal unsafe COM wrapper over `WebView2Loader.dll` using verified `WebView2.h` (`1.0.4402.50`) IIDs & vtable slots, including `ICoreWebView2_19.put_MemoryUsageTargetLevel` (slot `120`) to drop WebView2 to low-memory mode on minimize/unfocus, plus lightweight `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` flags (extensions/sync/spellcheck/telemetry disabled, V8 old-space capped at `128 MB`, GPU decode intact). Exposes 3 virtual hosts (no open localhost HTTP port):
   - `https://app.clipsharp.local/` - UI assets (IPC origin strictly verified)
-  - `https://videos.cs2clipper.local/` - exported MP4 streaming with native range requests
-  - `https://thumbs.cs2clipper.local/` - cached JPEG export thumbnails
+  - `https://videos.clipsharp.local/` - exported MP4 streaming with native range requests
+  - `https://thumbs.clipsharp.local/` - cached JPEG export thumbnails
   - Release builds disable DevTools and default context menus.
 - **`NativeDialogs.cs`**: `GetOpenFileNameW` multi-select demo picker (`.dem;*.dem.gz;*.dem.bz2;*.zip`), `SHBrowseForFolderW` folder picker, `OpenClipboard` text reader (for Share Code auto-seed), and `MessageBoxW`.
 - **`IpcBridge.cs`**: Thin `postMessage` JSON envelopes and the **56-method** router using `JsonObject`/`JsonArray` (`Add(JsonNode?)` non-generic overload) and `CoreJsonContext` source-gen. Zero reflection serialization and zero `IL2026`/`IL3050` warnings.
@@ -144,6 +144,12 @@ ClipSharp/
 - **SHA-1 CAS Pool & Safety Guards (`CasPoolManager.cs`)**:
   - Immutable read-only SHA-1 `pool\`, hardlink trees in `anchors\`/`overlays\`, `nlink == 1` garbage collection.
   - `DeleteArchivedBuildSafe` strictly refuses to delete live Steam CS2, any `steamapps\common\counter-strike global offensive` path, the Archive Root, container directories (`pool`, `anchors`, `overlays`, `staging`, `demos`), or external folders outside Archive Root.
+- **Archive Health (`ArchiveHealthService.cs`)**:
+  - Scan and **Repair Hardlinks** find identical files across `anchors\`, `pool\` and the live CS2 install by size, then SHA-256, and merge them into one on-disk copy. Mutable runtime files, `steam.inf`, snapshot markers and `overlays\` are excluded.
+  - The copy that stays on disk anyway wins: one that live CS2 (or an overlay) already uses, then the pool, then by name. A file is never moved off such a copy, because that would free nothing.
+  - Live CS2 files of 1 MiB and up can be shared; they are only read or used as the link source, never replaced. Repair needs Steam to be idle, re-checks that before each group that uses a live file, rehashes both files, and confirms the new link points at the hashed file before replacing anything.
+- **Demo Vault (`DemoVaultService.cs`)**:
+  - Opt-in lossless `.dem.gz` under `vault\<protocol>\` (about 70% of the raw size). The archive is decompressed and compared by SHA-256, and every step that can fail runs before the raw demo is deleted. After that the archive is never rolled back, because it is the only copy.
 - **Protocol Compatibility Router (`ProtocolRouter.cs`)**:
   - Exact checkpoint rule: build `X` can play demo `D` iff `X >= D`, no Valve checkpoint branch `B` satisfies `D <= B < X`, and `X - D <= 25` (or `<= 10` without branch info).
   - Routes in order: live CS2 (including a compatible override) → closest compatible archived build → `needs_branch_<ver>` → blueprint metadata → `incompatible`. When a compatible Steam checkpoint exists but is not archived, `render.start` prepares its automatic nearest-pack delta and resumes after confirmed download and verification; Guided remains available as a fallback. Multiple required checkpoints are sequential, and repeated attempt keys are rejected before another worker is reserved.

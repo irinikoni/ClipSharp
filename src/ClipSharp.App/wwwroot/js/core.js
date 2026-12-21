@@ -107,6 +107,7 @@ const state = {
   wasRendering: false,
   renderAcquisition: null,
   renderRequestInFlight: false,
+  retryAwaitingCs2: false,
   allClips: [],
   clipSearch: "",
   settingsSnapshot: "",
@@ -278,6 +279,7 @@ async function refreshStatus(syncSettings = false) {
   const auth = st.steam_auth || {};
   $("steam-auth-label").textContent = auth.logged_in ? auth.username || "Signed in" : "Signed out";
   $("btn-steam-logout").classList.toggle("hidden", !auth.logged_in);
+  $("btn-steam-qr").classList.toggle("btn-primary", !auth.logged_in);
   $("tag-match-auth-saved").classList.toggle("hidden", !auth.has_match_auth_code);
   $("sec-match_auth_code").placeholder = auth.has_match_auth_code ? "Saved" : "AAAA-AAAAA-AAAA";
   $("tag-api-key-saved").classList.toggle("hidden", !auth.has_web_api_key);

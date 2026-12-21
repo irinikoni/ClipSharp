@@ -108,20 +108,18 @@ public static class HardwareAutoTuner
     /// Releases idle committed/working-set pages back to Windows after heavy bursts (demo scans,
     /// hiding to tray). Safe no-op on error.
     /// </summary>
+    /// <summary>
+    /// Gives memory back to Windows after a scan or when hiding. Aggressive is the only GC mode that
+    /// also releases the free heap space, which would otherwise stay reserved after every scan.
+    /// </summary>
     public static void TrimWorkingSet()
     {
         try
         {
-            GCSettings_Compact();
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
             _ = K32EmptyWorkingSet(GetCurrentProcess());
         }
         catch { }
-    }
-
-    private static void GCSettings_Compact()
-    {
-        System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
-        GC.Collect(2, GCCollectionMode.Optimized, blocking: false, compacting: true);
     }
 
     [DllImport("kernel32.dll")]

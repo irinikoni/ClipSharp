@@ -187,6 +187,7 @@ function bindEvents() {
       btn.setAttribute("aria-selected", "true");
       $(`view-${btn.dataset.tab}`).classList.add("active");
       if (btn.dataset.tab === "clips") refreshClips();
+      else unloadClipVideo();
       if (btn.dataset.tab === "packs") { refreshPacks(); refreshVault(); refreshLedger(); }
       if (btn.dataset.tab === "settings") refreshGsiStatus();
     });
@@ -424,17 +425,14 @@ function bindEvents() {
   $("btn-render-start").addEventListener("click", () => startRender(false));
   $("btn-cs2-cancel").addEventListener("click", () => {
     clearRenderAcquisition();
-    $("modal-cs2").classList.add("hidden");
+    closeModalEl("modal-cs2");
   });
-  $("btn-cs2-close-and-go").addEventListener("click", () => startRender(true, true));
+  $("btn-cs2-close-and-go").addEventListener("click", () => {
+    if (state.retryAwaitingCs2) retryFailedRenders(true);
+    else startRender(true, true);
+  });
   $("btn-toggle-logs").addEventListener("click", () => $("render-logs").classList.toggle("hidden"));
-  $("btn-render-retry").addEventListener("click", async () => {
-    try {
-      await ipc("render.retryFailed");
-      state.wasRendering = true;
-      startRenderPolling();
-    } catch (e) { toast(e.message, 4000); }
-  });
+  $("btn-render-retry").addEventListener("click", () => retryFailedRenders(false));
   $("btn-render-cancel").addEventListener("click", async () => {
     try {
       const st = await ipc("render.status");
@@ -512,10 +510,7 @@ function bindEvents() {
     if (!state.selectedClip) return;
     const targetName = state.selectedClip.name;
     if (!confirm(`Delete ${targetName}?`)) return;
-    const vid = $("clip-video");
-    vid.pause();
-    vid.removeAttribute("src");
-    vid.load();
+    unloadClipVideo();
     try {
       await ipc("clips.delete", { name: targetName });
       state.selectedClip = null;

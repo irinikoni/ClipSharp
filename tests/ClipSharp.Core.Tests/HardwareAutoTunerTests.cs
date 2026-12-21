@@ -26,6 +26,23 @@ public sealed class HardwareAutoTunerTests
     }
 
     [Fact]
+    public void TrimWorkingSet_GivesScanMemoryBackToWindows()
+    {
+        static void Allocate()
+        {
+            var buffers = new List<byte[]>();
+            for (int i = 0; i < 3000; i++) buffers.Add(new byte[64 * 1024]); // ~190 MB, like a large scan
+            GC.KeepAlive(buffers);
+        }
+        Allocate();
+        GC.Collect();
+        long before = GC.GetGCMemoryInfo(GCKind.Any).TotalCommittedBytes;
+        HardwareAutoTuner.TrimWorkingSet();
+        long after = GC.GetGCMemoryInfo(GCKind.Any).TotalCommittedBytes;
+        Assert.True(after < 100L << 20, $"committed heap {before >> 20} MB -> {after >> 20} MB");
+    }
+
+    [Fact]
     public void ApplyFirstRunDefaults_Adapts_To_Hardware_Without_Breaking_Values()
     {
         var fresh = new AppSettings();

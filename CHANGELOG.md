@@ -19,6 +19,16 @@ All notable changes across the full evolution of **ClipSharp**, from the initial
 - **Coach date ranges:** the Coach tab gets a date-range picker (All time, Today, Last 7/14/30 days, Last 3/6/12 months, This week, This month, Last month, This year, Custom From/Until). The header shows the match count, the total in range, and the first and last match dates. The "All" match limit now covers up to 5000 matches instead of 200.
 
 ### Fixed
+- **Clip player and thumbnails:** Exports pointed at `*.cs2clipper.local` while the app serves `*.clipsharp.local`, so clips and thumbnails never loaded. Both now use the same constants, with a test.
+- **Repair Hardlinks could duplicate the live game:** it chose the copy to keep by name and could move snapshots off the files shared with live CS2. It now keeps the copy that stays on disk anyway, relinks builds that lost that link (live files of 1 MiB and up), and only runs while Steam is idle.
+- **Demo Vault data loss:** a ledger error after the raw demo was deleted also rolled back the archive. Everything that can fail now runs before the deletion.
+- **Archives over 64 demos:** the full scan cache dropped recent demos. It now keeps the newest ones, and the Demos tab says how many older demos are hidden.
+- **Retry Failed asks before closing CS2**, like a normal render, and the prompt says that CS2 is force-closed after 8 seconds.
+- **Exports player:** the clip is unloaded when you leave Exports and reopens at the same position, instead of staying in memory.
+- **Memory after scans:** scan memory is now returned to Windows instead of staying reserved, and a minimized window stops rendering.
+- **Spray pattern jumps:** compensation is measured relative to the enemy being sprayed. It no longer jumps when that enemy dies or when someone crouches, and it follows a switch to another enemy as proven by the bullets that hit.
+- **Text `appinfo` files over 16 MB are skipped again** (the cap was lost in `863b480`).
+- **Demos table in small windows:** the Weapons column no longer collapses. Native controls are dark, variant buttons use the app font, and settings labels are linked to their fields.
 - **Coach `:0.1` format specifier bug (commit `9f862f4`):** fixed `{a.TeamFlashSPerMatch:0.1}` and `{a.UnusedUtilPerDeath:0.1}` → `:0.0` in `CoachingEngine.cs` (previously formatted `7.1s / match` as `71s / match`).
 - **GPU encoding never engaged on NVIDIA:** the encoder probe tested NVENC with a 128×128 frame, which is below NVENC's minimum size ("Frame Dimension less than the minimum supported value"). Every NVIDIA GPU therefore fell back to CPU libx264. The probe now uses 256×256, so the high-FPS master, the final encode and blur all use NVENC. Verified on an RTX 3070.
 - **Archived demos are protected:** the replay importer ignores the renderer's `_clip_tmp_*.dem` copies, which it previously could have moved mid-render. Triage never deletes a demo inside the Archive. "Delete demo after render" only removes demos that Auto-Sync downloaded and tracks in the ledger. Imported CS2 replays and picked or dropped demos are always kept.

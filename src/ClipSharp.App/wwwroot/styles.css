@@ -50,6 +50,7 @@
 }
 
 :root {
+  color-scheme: dark; /* native checkboxes, pickers, dropdown lists and scroll corners */
   --bg-canvas: #0B0E14;
   --bg-surface: #111620;
   --bg-elevated: #171D2A;
@@ -92,6 +93,8 @@
 }
 
 * { box-sizing: border-box; }
+/* Form controls do not inherit fonts by default (they fall back to Arial). */
+button, input, select, textarea { font-family: inherit; }
 html, body {
   margin: 0; padding: 0; height: 100%;
   background: var(--bg-canvas); color: var(--text);
@@ -1483,4 +1486,21 @@ code {
   .main { padding: 8px 12px 12px; }
   .toolbar-hl { margin-bottom: 6px; }
   .companion-banner { padding: 6px 10px; margin-bottom: 6px; }
+}
+
+/* Compact Demos table: at these widths the fixed columns would leave Weapons no room.
+   Variant toggles wrap to two lines; inline nudges stay available under "Kills". */
+@media (max-width: 1240px) {
+  #highlights-table-wrap .hl-table:not(.hide-player-col) { min-width: 980px; }
+  #highlights-table-wrap .nudge-inline { display: none; }
+  #highlights-table-wrap .col-span { width: 130px; }
+  #highlights-table-wrap .col-vars { width: 158px; }
+  #highlights-table-wrap .var-cell { height: 38px; }
+  #highlights-table-wrap .var-toggles { flex-wrap: wrap; gap: 2px 3px; }
+  #highlights-table-wrap .var-btn { padding: 0 5px; line-height: 16px; }
+}
+.table-note { padding: 6px 0 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }

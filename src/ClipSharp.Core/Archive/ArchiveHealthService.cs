@@ -46,29 +46,46 @@ public sealed record ArchiveMoveResult(
 /// Read-only archive hardlink health scanner, safe SHA-256-verified hardlink deduplicator,
 /// and same-volume archive folder mover. Repair strictly operates inside anchors\* and pool\*
 /// and excludes mutable runtime paths, steam.inf, snapshot markers, overlays\, and reparse points.
+/// Live CS2 files are only ever read or used as a hardlink source; they are never replaced.
 /// </summary>
 public static class ArchiveHealthService
 {
     private const int HashBufferBytes = 128 * 1024;
     private const int MaxRecordedErrors = 25;
+    /// <summary>
+    /// Smallest live CS2 file the archive may share. Practically all of the size is in large VPKs;
+    /// small files are the ones tools and users edit in place, so those stay independent.
+    /// </summary>
+    internal const long MinLiveShareBytes = 1024 * 1024;
     private const string SteamCs2FragmentWin = @"steamapps\common\counter-strike global offensive";
     private const string SteamCs2FragmentUnix = "steamapps/common/counter-strike global offensive";
 
-    private sealed record CandidateFile(string Path, (uint Volume, uint IdHigh, uint IdLow) FileId, long Size);
+    private sealed record CandidateFile(string Path, (uint Volume, uint IdHigh, uint IdLow) FileId, long Size, uint Links, bool IsLive = false);
+
+    /// <param name="Paths">Names inside anchors\ and pool\ (empty for a file that only live CS2 has).</param>
+    /// <param name="LivePath">Name inside the live CS2 install, when it has one.</param>
+    /// <param name="HeldElsewhere">Something outside anchors\ and pool\ also uses this copy, so relinking away frees nothing.</param>
+    private sealed record InodeEntry(
+        (uint Volume, uint IdHigh, uint IdLow) FileId,
+        List<string> Paths,
+        string? LivePath,
+        bool HeldElsewhere);
 
     private sealed record DuplicateGroup(
         long Size,
         byte[] Sha256,
-        List<( (uint Volume, uint IdHigh, uint IdLow) FileId, List<string> Paths )> Inodes);
+        InodeEntry Canonical,
+        List<InodeEntry> Targets);
 
     private sealed record ScanInternalResult(ArchiveHealthReport Report, List<DuplicateGroup> DuplicateGroups);
 
     public static async Task<ArchiveHealthReport> ScanAsync(
         string archiveRoot,
         CancellationToken ct,
-        IProgress<ArchiveHealthProgress>? progress = null)
+        IProgress<ArchiveHealthProgress>? progress = null,
+        string? liveCsgoDir = null)
     {
-        var result = await ScanInternalAsync(archiveRoot, ct, progress).ConfigureAwait(false);
+        var result = await ScanInternalAsync(archiveRoot, ct, progress, liveCsgoDir).ConfigureAwait(false);
         return result.Report;
     }
 
@@ -76,7 +93,8 @@ public static class ArchiveHealthService
         string archiveRoot,
         CancellationToken ct,
         IProgress<ArchiveHealthProgress>? progress = null,
-        string? liveCsgoDir = null)
+        string? liveCsgoDir = null,
+        Func<bool>? isLiveIdle = null)
     {
         if (string.IsNullOrWhiteSpace(archiveRoot))
             return EmptyRepairResult("");
@@ -94,7 +112,11 @@ public static class ArchiveHealthService
         EnsureNotReparseIfExists(anchorsDir);
         EnsureNotReparseIfExists(poolDir);
 
-        var scan = await ScanInternalAsync(fullRoot, ct, progress).ConfigureAwait(false);
+        isLiveIdle ??= () => IsLiveCs2Idle(liveCsgoDir);
+        if (ResolveLiveRoot(liveCsgoDir) != null && !isLiveIdle())
+            throw new InvalidOperationException("Steam is updating CS2, or its state is unknown. Wait until Steam is idle, then repair again.");
+
+        var scan = await ScanInternalAsync(fullRoot, ct, progress, liveCsgoDir).ConfigureAwait(false);
         var errors = new List<string>();
         int repairedFiles = 0;
         long reclaimedBytes = 0;
@@ -113,17 +135,19 @@ public static class ArchiveHealthService
                 totalGroups,
                 $"Repairing duplicate group {doneGroups}/{totalGroups}..."));
 
-            var orderedInodes = group.Inodes
-                .OrderBy(i => i.Paths.Any(p => PathSafety.IsWithin(poolDir, p)) ? 0 : 1)
-                .ThenBy(i => i.Paths.Min(StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase)
-                .ToList();
-
-            var canonicalPath = orderedInodes[0].Paths
+            var archiveCanonical = group.Canonical.Paths
                 .OrderBy(p => PathSafety.IsWithin(poolDir, p) ? 0 : 1)
                 .ThenBy(p => p, StringComparer.OrdinalIgnoreCase)
-                .First();
+                .FirstOrDefault();
+            var canonicalPath = archiveCanonical ?? group.Canonical.LivePath!;
 
-            if (!IsRepairablePath(canonicalPath, anchorsDir, poolDir, overlaysDir))
+            if (group.Canonical.LivePath != null && !isLiveIdle())
+            {
+                RecordError(ref skippedErrors, errors, "Stopped: Steam started updating CS2. Run the repair again when it is idle.");
+                break;
+            }
+
+            if (archiveCanonical != null && !IsRepairablePath(canonicalPath, anchorsDir, poolDir, overlaysDir))
             {
                 RecordError(ref skippedErrors, errors, $"Skipped unsafe canonical path: {canonicalPath}");
                 continue;
@@ -155,8 +179,9 @@ public static class ArchiveHealthService
             }
 
             bool groupRepairedAny = false;
-            foreach (var inode in orderedInodes.Skip(1))
+            foreach (var inode in group.Targets)
             {
+                bool contentVerified = false; // every path of one inode has the same content
                 foreach (var targetPath in inode.Paths.OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
                 {
                     ct.ThrowIfCancellationRequested();
@@ -202,34 +227,47 @@ public static class ArchiveHealthService
                     }
                     if (targetId == canonicalId)
                         continue;
+                    if (targetId != inode.FileId)
+                    {
+                        RecordError(ref skippedErrors, errors, $"Target replaced since scan: {targetPath}");
+                        continue;
+                    }
                     if (targetSize != canonicalSize)
                     {
                         RecordError(ref skippedErrors, errors, $"Target size changed before repair: {targetPath}");
                         continue;
                     }
 
-                    byte[] targetHash;
-                    try
+                    if (!contentVerified)
                     {
-                        targetHash = await ComputeSha256Async(targetPath, ct).ConfigureAwait(false);
-                    }
-                    catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-                    catch (Exception ex)
-                    {
-                        RecordError(ref skippedErrors, errors, $"Could not verify {targetPath}: {ex.Message}");
-                        continue;
-                    }
+                        byte[] targetHash;
+                        try
+                        {
+                            targetHash = await ComputeSha256Async(targetPath, ct).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                        catch (Exception ex)
+                        {
+                            RecordError(ref skippedErrors, errors, $"Could not verify {targetPath}: {ex.Message}");
+                            continue;
+                        }
 
-                    if (!CryptographicOperations.FixedTimeEquals(targetHash, canonicalHash))
-                    {
-                        RecordError(ref skippedErrors, errors, $"Target content changed before repair: {targetPath}");
-                        continue;
+                        if (!CryptographicOperations.FixedTimeEquals(targetHash, canonicalHash))
+                        {
+                            RecordError(ref skippedErrors, errors, $"Target content changed before repair: {targetPath}");
+                            continue;
+                        }
+                        contentVerified = true;
                     }
 
                     var tmpPath = Path.Combine(targetDir, $".clipsharp_hl_{Guid.NewGuid():N}.tmp");
                     try
                     {
                         NativeMethods.CreateHardLinkOrThrow(tmpPath, canonicalPath);
+                        // The name may have been given to a new file (a Steam update) since it was hashed.
+                        if (!NativeMethods.TryGetFileInfo(tmpPath, out var linkedId, out _, out var linkedSize) ||
+                            linkedId != canonicalId || linkedSize != canonicalSize)
+                            throw new IOException("the source file was replaced during repair");
                         File.Move(tmpPath, targetPath, overwrite: true);
                         repairedFiles++;
                         groupRepairedAny = true;
@@ -366,7 +404,8 @@ public static class ArchiveHealthService
     private static async Task<ScanInternalResult> ScanInternalAsync(
         string archiveRoot,
         CancellationToken ct,
-        IProgress<ArchiveHealthProgress>? progress)
+        IProgress<ArchiveHealthProgress>? progress,
+        string? liveCsgoDir)
     {
         if (string.IsNullOrWhiteSpace(archiveRoot))
             return new ScanInternalResult(EmptyReport(""), []);
@@ -400,7 +439,7 @@ public static class ArchiveHealthService
             foreach (var fp in anchorFiles)
             {
                 ct.ThrowIfCancellationRequested();
-                if (!NativeMethods.TryGetFileInfo(fp, out var fileId, out _, out var size))
+                if (!NativeMethods.TryGetFileInfo(fp, out var fileId, out var links, out var size))
                 {
                     skippedErrors++;
                     continue;
@@ -420,7 +459,7 @@ public static class ArchiveHealthService
                 if (IsExcludedFromDedup(rel))
                     continue;
                 if (size > 0)
-                    AddCandidate(bySize, new CandidateFile(fp, fileId, size));
+                    AddCandidate(bySize, new CandidateFile(fp, fileId, size, links));
             }
         }
 
@@ -431,7 +470,7 @@ public static class ArchiveHealthService
             foreach (var fp in poolFiles)
             {
                 ct.ThrowIfCancellationRequested();
-                if (!NativeMethods.TryGetFileInfo(fp, out var fileId, out _, out var size))
+                if (!NativeMethods.TryGetFileInfo(fp, out var fileId, out var links, out var size))
                 {
                     skippedErrors++;
                     continue;
@@ -451,7 +490,7 @@ public static class ArchiveHealthService
                 if (IsExcludedFromDedup(rel))
                     continue;
                 if (size > 0)
-                    AddCandidate(bySize, new CandidateFile(fp, fileId, size));
+                    AddCandidate(bySize, new CandidateFile(fp, fileId, size, links));
             }
         }
 
@@ -477,12 +516,29 @@ public static class ArchiveHealthService
             }
         }
 
-        var candidateGroups = new List<(long Size, List<IGrouping<(uint Volume, uint IdHigh, uint IdLow), CandidateFile>> Inodes)>();
+        // Live CS2 files take part as possible sources only; they are not counted in the totals.
+        var liveRoot = ResolveLiveRoot(liveCsgoDir);
+        if (liveRoot != null && !IsReparsePoint(liveRoot))
+        {
+            foreach (var fp in EnumerateFilesNoReparse(liveRoot, ct, out _))
+            {
+                ct.ThrowIfCancellationRequested();
+                var rel = Path.GetRelativePath(liveRoot, fp).Replace('\\', '/');
+                if (CasPoolManager.IsMutableRuntimePath(rel) || IsExcludedFromDedup(rel))
+                    continue;
+                if (!NativeMethods.TryGetFileInfo(fp, out var fileId, out var links, out var size) || size < MinLiveShareBytes)
+                    continue;
+                if (bySize.TryGetValue(size, out var sameSize) && sameSize[0].FileId.Volume == fileId.Volume)
+                    sameSize.Add(new CandidateFile(fp, fileId, size, links, IsLive: true));
+            }
+        }
+
+        var candidateGroups = new List<(long Size, List<InodeEntry> Inodes)>();
         int totalToHash = 0;
         foreach (var kv in bySize)
         {
-            var inodes = kv.Value.GroupBy(c => c.FileId).ToList();
-            if (inodes.Count >= 2)
+            var inodes = kv.Value.GroupBy(c => c.FileId).Select(ToInodeEntry).ToList();
+            if (inodes.Count >= 2 && inodes.Any(i => !i.HeldElsewhere))
             {
                 candidateGroups.Add((kv.Key, inodes));
                 totalToHash += inodes.Count;
@@ -496,12 +552,12 @@ public static class ArchiveHealthService
 
         foreach (var (size, inodes) in candidateGroups)
         {
-            var byHash = new Dictionary<string, (byte[] Hash, List<((uint Volume, uint IdHigh, uint IdLow) FileId, List<string> Paths)> Inodes)>(StringComparer.Ordinal);
+            var byHash = new Dictionary<string, (byte[] Hash, List<InodeEntry> Inodes)>(StringComparer.Ordinal);
             foreach (var inode in inodes)
             {
                 ct.ThrowIfCancellationRequested();
                 hashed++;
-                var repPath = inode.OrderBy(c => c.Path, StringComparer.OrdinalIgnoreCase).First().Path;
+                var repPath = inode.Paths.Min(StringComparer.OrdinalIgnoreCase) ?? inode.LivePath!;
                 progress?.Report(new ArchiveHealthProgress(
                     "hash",
                     hashed,
@@ -526,20 +582,23 @@ public static class ArchiveHealthService
                     bucket = (hash, []);
                     byHash[key] = bucket;
                 }
-                bucket.Inodes.Add((inode.Key, inode.Select(c => c.Path).ToList()));
+                bucket.Inodes.Add(inode);
             }
 
             foreach (var bucket in byHash.Values)
             {
-                if (bucket.Inodes.Count < 2) continue;
-                duplicateGroups.Add(new DuplicateGroup(size, bucket.Hash, bucket.Inodes));
-                reclaimableBytes += (long)(bucket.Inodes.Count - 1) * size;
-
-                var canonicalInode = bucket.Inodes
-                    .OrderBy(i => i.Paths.Any(p => PathSafety.IsWithin(poolDir, p)) ? 0 : 1)
-                    .ThenBy(i => i.Paths.Min(StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase)
+                // Keep the copy that stays on disk anyway (live CS2, overlays), then the pool, then by name.
+                var canonical = bucket.Inodes
+                    .OrderBy(i => i.HeldElsewhere ? 0 : 1)
+                    .ThenBy(i => i.Paths.Any(p => PathSafety.IsWithin(poolDir, p)) ? 0 : 1)
+                    .ThenBy(i => i.Paths.Min(StringComparer.OrdinalIgnoreCase) ?? i.LivePath, StringComparer.OrdinalIgnoreCase)
                     .First();
-                duplicateFileCount += bucket.Inodes.Sum(i => i.Paths.Count) - canonicalInode.Paths.Count;
+                var targets = bucket.Inodes.Where(i => i != canonical && !i.HeldElsewhere).ToList();
+                if (targets.Count == 0) continue;
+
+                duplicateGroups.Add(new DuplicateGroup(size, bucket.Hash, canonical, targets));
+                reclaimableBytes += targets.Count * size;
+                duplicateFileCount += targets.Sum(i => i.Paths.Count);
             }
         }
 
@@ -570,6 +629,34 @@ public static class ArchiveHealthService
             bySize[candidate.Size] = list;
         }
         list.Add(candidate);
+    }
+
+    private static InodeEntry ToInodeEntry(IGrouping<(uint Volume, uint IdHigh, uint IdLow), CandidateFile> group)
+    {
+        var paths = group.Where(c => !c.IsLive).Select(c => c.Path).ToList();
+        return new InodeEntry(
+            group.Key,
+            paths,
+            group.FirstOrDefault(c => c.IsLive)?.Path,
+            HeldElsewhere: group.Max(c => c.Links) > paths.Count);
+    }
+
+    /// <summary>The CS2 install root for a <c>game\csgo</c> folder, or null when there is none.</summary>
+    private static string? ResolveLiveRoot(string? liveCsgoDir)
+    {
+        if (string.IsNullOrWhiteSpace(liveCsgoDir)) return null;
+        var root = PathSafety.FullPath(Path.Combine(PathSafety.FullPath(liveCsgoDir), "..", ".."));
+        return Directory.Exists(root) ? root : null;
+    }
+
+    private static bool IsLiveCs2Idle(string? liveCsgoDir)
+    {
+        try
+        {
+            var state = SteamEnvironment.ReadSteamAppState(liveCsgoDir, SteamEnvironment.FindSteamPath());
+            return state.IsKnown && !state.Updating;
+        }
+        catch { return false; }
     }
 
     private static string GetRelativeToAnchorBuild(string anchorsDir, string filePath)

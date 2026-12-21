@@ -149,7 +149,7 @@ public sealed class IpcBridge : IDisposable
             "scan.start" => _scan.StartScan(args),
             "scan.status" => _scan.GetStatus(args),
             "render.start" => await _render.StartAsync(args),
-            "render.retryFailed" => _render.RetryFailed(),
+            "render.retryFailed" => await _render.RetryFailedAsync(args),
             "render.status" => JsonSerializer.SerializeToNode(_render.GetSnapshot(), CoreJsonContext.Default.RenderQueueSnapshot),
             "render.cancel" => await _render.CancelAsync(),
             "clips.list" => await _clips.ListAsync(),

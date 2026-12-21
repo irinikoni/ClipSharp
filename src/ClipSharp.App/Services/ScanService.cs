@@ -31,6 +31,9 @@ internal sealed class ScanService : IAppWorker
     private string? _scanError;
     private const int MaxParsedCacheEntries = 64;
     private readonly Dictionary<string, (long Size, long MtimeTicks, bool IncludeWarmup, ParsedMatch Match)> _parsedCache = new(StringComparer.OrdinalIgnoreCase);
+    // Demos parsed this session but older than everything the full cache holds. Remembering them
+    // avoids re-parsing the tail of a large archive on every scan. Guarded by _scanGate.
+    private readonly Dictionary<string, (long Size, long MtimeTicks, bool IncludeWarmup)> _evictedParses = new(StringComparer.OrdinalIgnoreCase);
 
     // MainWindow dispatches every IPC message on its own thread-pool thread. Serialize status
     // builds so overlapping polls never duplicate expensive Steam cache reads concurrently.
@@ -103,8 +106,32 @@ internal sealed class ScanService : IAppWorker
 
     private void ClearParsedCache()
     {
-        lock (_scanGate) _parsedCache.Clear();
+        lock (_scanGate)
+        {
+            _parsedCache.Clear();
+            _evictedParses.Clear();
+        }
     }
+
+    /// <summary>The least recently played match, so a full cache always keeps the newest demos.</summary>
+    internal static string? PickEvictionVictim(IEnumerable<(string Path, long PlayedAtUnix)> entries)
+    {
+        string? victim = null;
+        long oldest = 0;
+        foreach (var (path, playedAt) in entries)
+        {
+            if (victim == null || playedAt < oldest ||
+                (playedAt == oldest && string.Compare(path, victim, StringComparison.OrdinalIgnoreCase) < 0))
+            {
+                victim = path;
+                oldest = playedAt;
+            }
+        }
+        return victim;
+    }
+
+    private static long PlayedAt(ParsedMatch match) =>
+        DemoAnalyzer.TryGetMatchUnixTime(match.MatchId) ?? match.MtimeUnix;
 
     internal JsonObject StartScan(JsonElement args)
     {
@@ -216,6 +243,9 @@ internal sealed class ScanService : IAppWorker
             foreach (var f in files) seen.Add(f);
             foreach (var stale in _parsedCache.Keys.Where(k => !File.Exists(k)).ToList())
                 _parsedCache.Remove(stale);
+            // Room again (demos were deleted or vaulted): let older demos back in.
+            if (_parsedCache.Count < MaxParsedCacheEntries)
+                _evictedParses.Clear();
             _scanDone = 0;
             _scanTotal = files.Count;
         }
@@ -271,10 +301,10 @@ internal sealed class ScanService : IAppWorker
                 bool needParse;
                 lock (_scanGate)
                 {
-                    needParse = !_parsedCache.TryGetValue(fp, out var c) ||
-                                c.Size != fi.Length ||
-                                c.MtimeTicks != fi.LastWriteTimeUtc.Ticks ||
-                                c.IncludeWarmup != incWarmup;
+                    needParse = _parsedCache.TryGetValue(fp, out var c)
+                        ? c.Size != fi.Length || c.MtimeTicks != fi.LastWriteTimeUtc.Ticks || c.IncludeWarmup != incWarmup
+                        : !_evictedParses.TryGetValue(fp, out var e) ||
+                          e != (fi.Length, fi.LastWriteTimeUtc.Ticks, incWarmup);
                     if (needParse)
                         _parsedCache.Remove(fp); // never serve an old parse after a failed reparse
                 }
@@ -319,11 +349,12 @@ internal sealed class ScanService : IAppWorker
                                 lock (_scanGate)
                                 {
                                     _parsedCache[fp] = (fi.Length, fi.LastWriteTimeUtc.Ticks, incWarmup, cachedMatch);
+                                    _evictedParses.Remove(fp);
                                     while (_parsedCache.Count > MaxParsedCacheEntries)
                                     {
-                                        var victim = _parsedCache.Keys.FirstOrDefault(k => !string.Equals(k, fp, StringComparison.OrdinalIgnoreCase));
-                                        if (victim == null) break;
-                                        _parsedCache.Remove(victim);
+                                        var victim = PickEvictionVictim(_parsedCache.Select(kv => (kv.Key, PlayedAt(kv.Value.Match))));
+                                        if (victim == null || !_parsedCache.Remove(victim, out var evicted)) break;
+                                        _evictedParses[victim] = (evicted.Size, evicted.MtimeTicks, evicted.IncludeWarmup);
                                     }
                                 }
                             }
@@ -430,13 +461,14 @@ internal sealed class ScanService : IAppWorker
         }
 
         List<ParsedMatch> matches;
-        bool running; int done; int total; string msg;
+        bool running; int done; int total; string msg; int hiddenOlder;
         lock (_scanGate)
         {
             running = _scanRunning; done = _scanDone; total = _scanTotal; msg = _scanMessage;
             foreach (var stale in _parsedCache.Keys.Where(k => !File.Exists(k)).ToList())
                 _parsedCache.Remove(stale);
             matches = _parsedCache.Values.Select(v => v.Match).ToList();
+            hiddenOlder = _evictedParses.Keys.Count(File.Exists);
         }
 
         IReadOnlyCollection<ulong>? filterSids = null;
@@ -525,7 +557,7 @@ internal sealed class ScanService : IAppWorker
 
         return new JsonObject
         {
-            ["scan"] = new JsonObject { ["running"] = running, ["done"] = done, ["total"] = total, ["message"] = msg },
+            ["scan"] = new JsonObject { ["running"] = running, ["done"] = done, ["total"] = total, ["message"] = msg, ["hidden_older"] = hiddenOlder },
             ["demos"] = demosArr,
             ["highlights"] = JsonSerializer.SerializeToNode(sortedHl, CoreJsonContext.Default.ListHighlightItem),
             ["nudges"] = JsonSerializer.SerializeToNode(_registry.Settings.Current.HighlightNudges, CoreJsonContext.Default.DictionaryStringHighlightNudge),

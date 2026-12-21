@@ -43,6 +43,12 @@ function applyScanResponse(data) {
   state.demosScanned = (data.demos || []).length;
   state.highlights = data.highlights || [];
   state.nudges = data.nudges || {};
+  const older = Number(data.scan?.hidden_older || 0);
+  const note = $("highlights-note");
+  note.textContent = older > 0
+    ? `Only your ${state.demosScanned} newest demos are listed. ${older} older demo${older === 1 ? " is" : "s are"} hidden.`
+    : "";
+  note.classList.toggle("hidden", older === 0);
   state.highlightIndex.clear();
   for (const h of state.highlights) state.highlightIndex.set(h.id, h);
   for (const hid of Array.from(state.selected.keys())) {
@@ -412,6 +418,7 @@ function activateTab(name) {
 function clearRenderAcquisition(returnToTab = false) {
   const acquisition = state.renderAcquisition;
   state.renderAcquisition = null;
+  state.retryAwaitingCs2 = false;
   if (returnToTab && acquisition?.returnTab && activeTabName() === "packs")
     activateTab(acquisition.returnTab);
 }
@@ -476,7 +483,7 @@ async function startRender(allowCloseCs2 = false, isResume = false, explicitItem
       }
       if (res.started === false) throw new Error(res.message || "Render did not start.");
       clearRenderAcquisition(true);
-      $("modal-cs2").classList.add("hidden");
+      closeModalEl("modal-cs2");
       state.wasRendering = true;
       startRenderPolling();
     } catch (e) {
@@ -497,7 +504,8 @@ async function startRender(allowCloseCs2 = false, isResume = false, explicitItem
         });
         pending.items = items;
         pending.disableAutoCut = requestDisableAutoCut;
-        $("modal-cs2").classList.remove("hidden");
+        state.retryAwaitingCs2 = false;
+        openModalEl("modal-cs2");
         return;
       }
       clearRenderAcquisition();
@@ -505,6 +513,24 @@ async function startRender(allowCloseCs2 = false, isResume = false, explicitItem
     }
   } finally {
     state.renderRequestInFlight = false;
+  }
+}
+
+async function retryFailedRenders(allowCloseCs2) {
+  state.retryAwaitingCs2 = false;
+  try {
+    await ipc("render.retryFailed", { allow_close_cs2: allowCloseCs2 });
+    closeModalEl("modal-cs2");
+    state.wasRendering = true;
+    startRenderPolling();
+  } catch (e) {
+    if (e.status === 409 && e.message === "CS2_RUNNING") {
+      state.retryAwaitingCs2 = true;
+      openModalEl("modal-cs2");
+      return;
+    }
+    closeModalEl("modal-cs2");
+    toast(e.message, 5000, "err");
   }
 }
 
