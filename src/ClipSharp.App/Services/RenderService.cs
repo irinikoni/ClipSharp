@@ -152,9 +152,13 @@ internal sealed class RenderService
             : $"CS2 {target.Name} (protocol {target.Protocol}) is required. Preparing an automatic nearest-pack delta; rendering will resume after verification.",
     };
 
-    internal async Task<JsonObject> StartAsync(JsonElement args)
+    /// <summary>
+    /// Shared guard for every user-started render: a CS2 the user is playing is never touched
+    /// unless they confirmed closing it (<c>allow_close_cs2</c>); otherwise throws CS2_RUNNING.
+    /// </summary>
+    private async Task EnsureCs2AvailableAsync(JsonElement args)
     {
-        bool allowClose = args.TryGetProperty("allow_close_cs2", out var ac) && ac.GetBoolean();
+        bool allowClose = AllowsClosingCs2(args);
         // Our own persistent render session (kept open for fast re-takes) must not trigger
         // the close-and-reopen modal; only a foreign CS2 process does.
         var bundle = _registry.CurrentBundle;
@@ -169,6 +173,16 @@ internal sealed class RenderService
             if (SteamEnvironment.IsCs2Running())
                 throw new InvalidOperationException("CS2 could not be closed safely; no render was started.");
         }
+    }
+
+    internal static bool AllowsClosingCs2(JsonElement args) =>
+        args.ValueKind == JsonValueKind.Object &&
+        args.TryGetProperty("allow_close_cs2", out var allow) &&
+        allow.ValueKind == JsonValueKind.True;
+
+    internal async Task<JsonObject> StartAsync(JsonElement args)
+    {
+        await EnsureCs2AvailableAsync(args);
 
         while (true)
         {
@@ -454,8 +468,12 @@ internal sealed class RenderService
             variant: "review");
     }
 
-    internal JsonObject RetryFailed()
+    internal async Task<JsonObject> RetryFailedAsync(JsonElement args)
     {
+        if (_registry.CurrentBundle.Queue.GetLastFailedItems().Count == 0)
+            throw new InvalidOperationException("No failed jobs to retry.");
+        await EnsureCs2AvailableAsync(args);
+
         while (true)
         {
             var svc = _registry.CurrentBundle;

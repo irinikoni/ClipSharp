@@ -362,6 +362,29 @@ public sealed class DemoVaultTests : IDisposable
     }
 
     [Fact]
+    public async Task Vault_WhenLedgerReadFailsAfterIndexing_NeverLosesBothCopies()
+    {
+        var demPath = WriteSampleDemo("ledger-read.dem", CreateSampleDemoBytes());
+        using var ledger = new MatchLedgerStore(_dbPath);
+        using (var conn = new SqliteConnection($"Data Source={_dbPath}"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            // Makes the read that follows SetVaultInfo throw (steamid64 is parsed as ulong).
+            cmd.CommandText = """
+                CREATE TRIGGER break_read AFTER UPDATE OF vault_path ON matches WHEN NEW.vault_path IS NOT NULL
+                BEGIN UPDATE matches SET steamid64 = 'bad' WHERE match_id = NEW.match_id; END;
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        var svc = new DemoVaultService(_archiveRoot, ledger);
+        await Assert.ThrowsAsync<FormatException>(() => svc.VaultAsync("ledger-read", demPath, 14030));
+
+        Assert.True(File.Exists(demPath), "The raw demo must survive when vaulting fails.");
+    }
+
+    [Fact]
     public async Task Vault_WhenRawDeleteFails_RollsBackDbAndArchiveAndPreservesOriginalDemo()
     {
         using var ledger = new MatchLedgerStore(_dbPath);

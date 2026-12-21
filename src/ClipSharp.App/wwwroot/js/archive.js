@@ -371,7 +371,7 @@ function setArchiveHealthBusy(busy) {
 
 window.scanArchiveHealth = async function () {
   setArchiveHealthBusy(true);
-  $("health-status-msg").textContent = "Scanning anchors and pool...";
+  $("health-status-msg").textContent = "Comparing files. This can take several minutes for large archives...";
   try {
     const report = await ipc("archive.health.scan");
     renderArchiveHealthReport(report);
@@ -391,11 +391,11 @@ window.scanArchiveHealth = async function () {
 };
 
 window.repairArchiveHardlinks = async function () {
-  if (!confirm("Deduplicate identical non-mutable files in anchors and pool using SHA-256 verified hardlinks? Overlays and mutable runtime files are skipped.")) {
+  if (!confirm("Merge identical files in your archived CS2 builds?\n\nEvery file is checked with SHA-256 first. Large files that match your installed CS2 will share its copy on disk. Your installed game is not changed. This can take several minutes.")) {
     return;
   }
   setArchiveHealthBusy(true);
-  $("health-status-msg").textContent = "Verifying SHA-256 and repairing hardlinks...";
+  $("health-status-msg").textContent = "Checking and linking files. This can take several minutes...";
   try {
     const res = await ipc("archive.health.repair");
     const errPart = Number(res.skipped_errors || 0) > 0 ? `, ${res.skipped_errors} skipped/err` : "";

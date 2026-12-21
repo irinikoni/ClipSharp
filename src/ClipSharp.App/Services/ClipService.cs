@@ -66,7 +66,7 @@ internal sealed partial class ClipService
             var thumbKey = ComputeThumbKey(f);
             var thumbFile = Path.Combine(_registry.ThumbsDir, $"{thumbKey}.jpg");
             string? thumbUrl = File.Exists(thumbFile)
-                ? $"https://thumbs.cs2clipper.local/{thumbKey}.jpg"
+                ? BuildThumbUrl(thumbKey)
                 : null;
 
             var sibArr = new JsonArray();
@@ -80,7 +80,7 @@ internal sealed partial class ClipService
                 ["name"] = f.Name,
                 ["size_mb"] = Math.Round(f.Length / (1024.0 * 1024.0), 1),
                 ["mtime_str"] = f.LastWriteTime.ToString("yyyy-MM-dd HH:mm"),
-                ["url"] = $"https://videos.cs2clipper.local/{Uri.EscapeDataString(f.Name)}",
+                ["url"] = BuildVideoUrl(f.Name),
                 ["thumb_url"] = thumbUrl,
                 ["siblings"] = sibArr,
             });
@@ -151,6 +151,13 @@ internal sealed partial class ClipService
         Process.Start(new ProcessStartInfo("explorer.exe", $"\"{_registry.Settings.Current.OutputDir}\"") { UseShellExecute = true });
         return new JsonObject { ["ok"] = true };
     }
+
+    // Must use the hosts MainWindow maps to the output/thumbnail folders, or WebView2 cannot load them.
+    internal static string BuildVideoUrl(string fileName) =>
+        $"https://{MainWindow.VideosHost}/{Uri.EscapeDataString(fileName)}";
+
+    internal static string BuildThumbUrl(string thumbKey) =>
+        $"https://{MainWindow.ThumbsHost}/{thumbKey}.jpg";
 
     private static string ComputeThumbKey(FileInfo f) =>
         Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(string.Create(CultureInfo.InvariantCulture, $"{f.FullName}|{f.Length}|{f.LastWriteTimeUtc.Ticks}")))).ToLowerInvariant()[..16];

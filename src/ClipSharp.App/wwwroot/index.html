@@ -135,7 +135,7 @@
             <span class="meta-text" id="companion-banner-sub">Review deaths, practice real CS2 recoil patterns, and catch live round mistakes. Shares your demo archive automatically.</span>
           </div>
           <div class="bar-group companion-banner-actions">
-            <button class="btn btn-primary btn-sm" type="button" id="btn-companion-action">Get CoachSharp</button>
+            <button class="btn btn-sm" type="button" id="btn-companion-action">Get CoachSharp</button>
             <button class="btn btn-sm" type="button" data-open-url="https://github.com/irinikoni/csharp-suite">CS2 Suite</button>
             <button class="btn-ghost" type="button" id="btn-dismiss-companion" title="Dismiss reminder" aria-label="Dismiss CoachSharp reminder">✕</button>
           </div>
@@ -165,6 +165,7 @@
             <tbody id="highlights-list"></tbody>
           </table>
         </div>
+        <div id="highlights-note" class="meta-text table-note hidden"></div>
       </section>
 
       <!-- EXPORTS -->
@@ -290,7 +291,7 @@
             </div>
             <div class="bar-group">
               <button class="btn btn-sm" id="btn-health-scan">Scan Health</button>
-              <button class="btn btn-sm btn-primary" id="btn-health-repair">Repair Hardlinks</button>
+              <button class="btn btn-sm" id="btn-health-repair">Repair Hardlinks</button>
             </div>
           </div>
           <div class="health-metrics">
@@ -385,19 +386,19 @@
               </div>
             </div>
             <div class="form-row">
-              <label>Auth code <a class="ext-link" href="#" data-open-url="https://help.steampowered.com/en/wizard/HelpWithGameIssue/?appid=730&issueid=128" title="Open Steam Match Auth Code page">(find)</a><span class="saved-dot-tag hidden" id="tag-match-auth-saved">Saved</span></label>
+              <label for="sec-match_auth_code">Auth code <a class="ext-link" href="#" data-open-url="https://help.steampowered.com/en/wizard/HelpWithGameIssue/?appid=730&issueid=128" title="Open Steam Match Auth Code page">(find)</a><span class="saved-dot-tag hidden" id="tag-match-auth-saved">Saved</span></label>
               <input id="sec-match_auth_code" class="input" type="password" placeholder="AAAA-AAAAA-AAAA" />
             </div>
             <div class="form-row">
-              <label>Proxy URL</label>
+              <label for="cfg-proxy_url">Proxy URL</label>
               <input id="cfg-proxy_url" class="input" type="text" placeholder="https://..." />
             </div>
             <div class="form-row">
-              <label>Web API key <a class="ext-link" href="#" data-open-url="https://steamcommunity.com/dev/apikey" title="Open Steam Web API Key page">(find)</a><span class="saved-dot-tag hidden" id="tag-api-key-saved">Saved</span></label>
+              <label for="sec-steam_web_api_key">Web API key <a class="ext-link" href="#" data-open-url="https://steamcommunity.com/dev/apikey" title="Open Steam Web API Key page">(find)</a><span class="saved-dot-tag hidden" id="tag-api-key-saved">Saved</span></label>
               <input id="sec-steam_web_api_key" class="input" type="password" placeholder="Optional with proxy" />
             </div>
             <div class="form-row">
-              <label>Seed share code <a class="ext-link" href="#" data-open-url="https://steamcommunity.com/my/gcpd/730?tab=matchhistorypremier" title="Open Premier match history (or CS2 → Watch → Your Matches → Copy Link)">(find)</a></label>
+              <label for="inp-seed-share">Seed share code <a class="ext-link" href="#" data-open-url="https://steamcommunity.com/my/gcpd/730?tab=matchhistorypremier" title="Open Premier match history (or CS2 → Watch → Your Matches → Copy Link)">(find)</a></label>
               <input id="inp-seed-share" class="input" type="text" placeholder="CSGO-xxxxx-xxxxx-xxxxx-xxxxx-xxxxx" />
             </div>
             <div class="form-row">
@@ -420,19 +421,19 @@
               <label class="chk-row"><input type="checkbox" id="cfg-auto_snapshot_live" /> Auto-snapshot live CS2</label>
             </div>
             <div class="form-row mt8" id="row-sync-interval">
-              <label>Sync interval (min)</label>
+              <label for="cfg-auto_sync_interval_minutes">Sync interval (min)</label>
               <input id="cfg-auto_sync_interval_minutes" class="input input-num-sm" type="number" min="5" max="240" />
             </div>
             <div class="section-foot">
               <span class="meta-text">Encrypted locally.</span>
-              <button class="btn btn-sm btn-primary" id="btn-save-auth">Save Auth</button>
+              <button class="btn btn-sm" id="btn-save-auth">Save Auth</button>
             </div>
           </fieldset>
 
           <fieldset class="box">
             <legend>Video</legend>
             <div class="form-row">
-              <label>Graphics</label>
+              <label for="cfg-graphics_preset">Graphics</label>
               <select id="cfg-graphics_preset" class="select">
                 <option value="max-fast">Max Fast (2x MSAA)</option>
                 <option value="max-ultra">Max Ultra (4x MSAA)</option>
@@ -440,7 +441,7 @@
               </select>
             </div>
             <div class="form-row">
-              <label>Capture FPS</label>
+              <label for="cfg-fps">Capture FPS</label>
               <select id="cfg-fps" class="select">
                 <option value="120">120 FPS</option>
                 <option value="60">60 FPS</option>
@@ -449,14 +450,14 @@
               </select>
             </div>
             <div class="form-row">
-              <label>Output FPS</label>
+              <label for="cfg-blur_output_fps">Output FPS</label>
               <select id="cfg-blur_output_fps" class="select">
                 <option value="60">60 FPS</option>
                 <option value="30">30 FPS</option>
               </select>
             </div>
             <div class="form-row">
-              <label>Capture Res</label>
+              <label for="cfg-render_res">Capture Res</label>
               <select id="cfg-render_res" class="select">
                 <option value="auto">Auto</option>
                 <option value="1280x1024">1280x1024</option>
@@ -467,7 +468,7 @@
               </select>
             </div>
             <div class="form-row">
-              <label>Output Res</label>
+              <label for="cfg-stretch">Output Res</label>
               <select id="cfg-stretch" class="select">
                 <option value="1920x1080">1920x1080</option>
                 <option value="2560x1440">2560x1440</option>
@@ -475,11 +476,11 @@
               </select>
             </div>
             <div class="form-row">
-              <label>Quality (<span class="mono" id="val-quality">16</span>)</label>
+              <label for="cfg-quality">Quality (<span class="mono" id="val-quality">16</span>)</label>
               <input id="cfg-quality" type="range" min="12" max="24" step="1" value="16" />
             </div>
             <div class="form-row">
-              <label>Auto Discord Copy</label>
+              <label for="cfg-discord_mb">Auto Discord Copy</label>
               <select id="cfg-discord_mb" class="select">
                 <option value="0">Off</option>
                 <option value="20">20 MB (Free)</option>
@@ -491,7 +492,7 @@
             <label class="chk-row"><input type="checkbox" id="cfg-background_cs2" /> Record in background</label>
             <label class="chk-row"><input type="checkbox" id="cfg-keep_cs2_open" /> Keep CS2 open between renders</label>
             <div class="form-row" id="row-idle-minutes">
-              <label>Idle close (min)</label>
+              <label for="cfg-session_idle_minutes">Idle close (min)</label>
               <input id="cfg-session_idle_minutes" type="number" min="1" max="240" class="input input-num-sm" />
             </div>
           </fieldset>
@@ -501,11 +502,11 @@
             <label class="chk-row"><input type="checkbox" id="cfg-blur" /> Motion blur</label>
             <div id="blur-dependent-group" class="dep-group">
               <div class="form-row">
-                <label>Amount (<span class="mono" id="val-blur_amount">0.49</span>)</label>
+                <label for="cfg-blur_amount">Amount (<span class="mono" id="val-blur_amount">0.49</span>)</label>
                 <input id="cfg-blur_amount" type="range" min="0" max="1.2" step="0.01" value="0.49" />
               </div>
               <div class="form-row">
-                <label>SVP FPS</label>
+                <label for="cfg-blur_interp_fps">SVP FPS</label>
                 <select id="cfg-blur_interp_fps" class="select">
                   <option value="600">600</option>
                   <option value="1200">1200</option>
@@ -513,14 +514,14 @@
                 </select>
               </div>
               <div class="form-row">
-                <label>Block size</label>
+                <label for="cfg-blur_block_size">Block size</label>
                 <select id="cfg-blur_block_size" class="select">
                   <option value="16">16</option>
                   <option value="8">8</option>
                 </select>
               </div>
               <div class="form-row">
-                <label>Weighting</label>
+                <label for="cfg-blur_weighting">Weighting</label>
                 <select id="cfg-blur_weighting" class="select">
                   <option value="equal">Equal</option>
                   <option value="gaussian">Gaussian</option>
@@ -541,7 +542,7 @@
           <fieldset class="box">
             <legend>HUD</legend>
             <div class="form-row">
-              <label>Radar</label>
+              <label for="cfg-radar">Radar</label>
               <select id="cfg-radar" class="select">
                 <option value="live">Live rotating</option>
                 <option value="off">Off</option>
@@ -549,7 +550,7 @@
               </select>
             </div>
             <div class="form-row">
-              <label>HUD mode</label>
+              <label for="cfg-hud">HUD mode</label>
               <select id="cfg-hud" class="select">
                 <option value="alive-count">Alive count</option>
                 <option value="full">Full spectator</option>
@@ -558,7 +559,7 @@
               </select>
             </div>
             <div class="form-row">
-              <label>Overhead</label>
+              <label for="cfg-overhead_mode">Overhead</label>
               <select id="cfg-overhead_mode" class="select">
                 <option value="2">Pips + names</option>
                 <option value="1">Pips only</option>
@@ -567,7 +568,7 @@
               </select>
             </div>
             <div class="form-row">
-              <label>Flash opacity (<span class="mono" id="val-flash_opacity">1.00</span>)</label>
+              <label for="cfg-flash_opacity">Flash opacity (<span class="mono" id="val-flash_opacity">1.00</span>)</label>
               <input id="cfg-flash_opacity" type="range" min="0" max="1" step="0.05" value="1" />
             </div>
             <div class="chk-grid">
@@ -589,21 +590,21 @@
           <fieldset class="box box-wide">
             <legend>Paths</legend>
             <div class="form-row">
-              <label>Output</label>
+              <label for="cfg-output_dir">Output</label>
               <div class="path-row">
                 <input id="cfg-output_dir" class="input" type="text" readonly />
                 <button class="btn btn-sm" id="btn-browse-out">Browse</button>
               </div>
             </div>
             <div class="form-row">
-              <label>CS2 override</label>
+              <label for="cfg-csgo_dir_override">CS2 override</label>
               <div class="path-row">
                 <input id="cfg-csgo_dir_override" class="input" type="text" placeholder="Auto" />
                 <button class="btn btn-sm" id="btn-browse-csgo">Browse</button>
               </div>
             </div>
             <div class="form-row">
-              <label>Archive folder</label>
+              <label for="cfg-archive_root">Archive folder</label>
               <div class="path-row">
                 <input id="cfg-archive_root" class="input" type="text" placeholder="Auto" />
                 <button class="btn btn-sm" id="btn-browse-archive">Browse</button>
@@ -615,7 +616,7 @@
             <legend>Integrations</legend>
             <label class="chk-row" title="Writes gamestate_integration_cs2clipper.cfg to live CS2 cfg/ and listens on 127.0.0.1 for instant match-end sync"><input type="checkbox" id="cfg-gsi_enabled" /> CS2 GSI local listener</label>
             <div class="form-row" id="row-gsi-port">
-              <label>GSI port</label>
+              <label for="cfg-gsi_port">GSI port</label>
               <input id="cfg-gsi_port" class="input input-num-sm" type="number" min="1024" max="65535" />
             </div>
             <div class="form-row">
@@ -624,11 +625,11 @@
             </div>
             <div class="form-divider"></div>
             <div class="form-row">
-              <label>Discord webhook<span class="saved-dot-tag hidden" id="tag-webhook-saved">Saved</span></label>
+              <label for="sec-discord_webhook_url">Discord webhook<span class="saved-dot-tag hidden" id="tag-webhook-saved">Saved</span></label>
               <input id="sec-discord_webhook_url" class="input" type="password" placeholder="https://discord.com/api/webhooks/..." />
             </div>
             <div class="form-row">
-              <label>Webhook limit</label>
+              <label for="cfg-discord_webhook_max_mb">Webhook limit</label>
               <select id="cfg-discord_webhook_max_mb" class="select">
                 <option value="20">20 MB (Free)</option>
                 <option value="50">50 MB (Boost L2)</option>
@@ -640,7 +641,7 @@
               <button class="btn btn-sm" id="btn-clear-webhook">Clear</button>
               <div class="bar-group">
                 <button class="btn btn-sm" id="btn-test-webhook">Test</button>
-                <button class="btn btn-sm btn-primary" id="btn-save-webhook">Save Webhook</button>
+                <button class="btn btn-sm" id="btn-save-webhook">Save Webhook</button>
               </div>
             </div>
           </fieldset>
@@ -731,7 +732,7 @@
     <div class="modal-backdrop" data-close-modal="modal-cs2"></div>
     <div class="modal-box modal-sm">
       <div class="modal-head"><strong id="cs2-modal-title">CS2 Running</strong></div>
-      <p class="meta-text">Close CS2 to start rendering? Configs restore automatically.</p>
+      <p class="meta-text">ClipSharp has to close CS2 to render. If CS2 does not exit within 8 seconds it is forced to close, and you leave any match in progress. Your configs are restored afterwards.</p>
       <div class="modal-foot">
         <button class="btn btn-sm" id="btn-cs2-cancel">Cancel</button>
         <button class="btn btn-sm btn-primary" id="btn-cs2-close-and-go">Close &amp; Render</button>

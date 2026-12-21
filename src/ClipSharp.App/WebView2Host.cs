@@ -145,6 +145,18 @@ public sealed unsafe class WebView2Host : IDisposable
         }
     }
 
+    /// <summary>
+    /// Tells WebView2 whether its content can be seen (put_IsVisible, controller slot 4). While hidden
+    /// it stops rendering and drops its drawing surfaces; scripts and messages keep working.
+    /// </summary>
+    public void SetVisible(bool visible)
+    {
+        if (_disposed || _controller == IntPtr.Zero) return;
+        var vtbl = *(void***)_controller;
+        var putVisible = (delegate* unmanaged[Stdcall]<IntPtr, int, int>)vtbl[4];
+        putVisible(_controller, visible ? 1 : 0);
+    }
+
     public void SetVirtualHostNameToFolderMapping(string hostName, string folderPath)
     {
         if (_disposed || _webView == IntPtr.Zero) return;

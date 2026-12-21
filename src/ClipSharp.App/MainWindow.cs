@@ -17,8 +17,8 @@ public sealed partial class MainWindow : IDisposable
 {
     private const string WindowClassName = "ClipSharpMainWindow";
     private const string AppHost = "app.clipsharp.local";
-    private const string VideosHost = "videos.clipsharp.local";
-    private const string ThumbsHost = "thumbs.clipsharp.local";
+    internal const string VideosHost = "videos.clipsharp.local";
+    internal const string ThumbsHost = "thumbs.clipsharp.local";
 
     private const uint WS_OVERLAPPEDWINDOW = 0x00CF0000;
     private const uint WS_VISIBLE = 0x10000000;
@@ -995,8 +995,10 @@ public sealed partial class MainWindow : IDisposable
             case WM_SIZE:
                 if (_webView is { IsReady: true })
                 {
-                    int sizeType = (int)(wParam.ToInt64() & 0xFFFF);
-                    _webView.SetLowMemoryUsage(sizeType == 1); // SIZE_MINIMIZED
+                    bool minimized = (wParam.ToInt64() & 0xFFFF) == 1; // SIZE_MINIMIZED
+                    _webView.SetVisible(!minimized);
+                    _webView.SetLowMemoryUsage(minimized);
+                    if (minimized) return IntPtr.Zero; // reported as 0x0; keep the layout for restore
                     int w = (int)(lParam.ToInt64() & 0xFFFF);
                     int h = (int)((lParam.ToInt64() >> 16) & 0xFFFF);
                     _webView.Resize(w, h);

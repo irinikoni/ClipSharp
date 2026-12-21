@@ -23,9 +23,6 @@ internal sealed class CoachingTelemetryAccumulator
         public bool IsPrimaryRifleOrSniper;
         public bool EvalEarlyCrouch;
         public bool EarlyCrouched;
-        public bool HasPatternSample;
-        public double DPitch;
-        public double DYaw;
     }
 
     private sealed class ActiveBurst
@@ -34,8 +31,7 @@ internal sealed class CoachingTelemetryAccumulator
         public int LastTick;
         public int BulletIndex;
         public bool LastProperStrafe;
-        public float AnchorPitch;
-        public float AnchorYaw;
+        public SprayTrack? Track;
         public bool InCombat;
         public readonly List<PendingShot> Pending = new(16);
     }
@@ -253,8 +249,29 @@ internal sealed class CoachingTelemetryAccumulator
     private void FlushAllBursts()
     {
         foreach (var (sid, b) in _bursts)
-            FlushBurst(sid, b);
+            EndBurst(sid, b);
         _bursts.Clear();
+    }
+
+    /// <summary>
+    /// Flushes a finished burst. The spray pattern is only recorded here, because a later hit can show
+    /// that earlier bullets were already aimed at another enemy.
+    /// </summary>
+    private void EndBurst(ulong sid, ActiveBurst b)
+    {
+        FlushBurst(sid, b);
+        if (!b.InCombat || b.Track == null) return;
+
+        var ws = GetWeapon(sid, b.Weapon);
+        foreach (var (bulletIdx, dPitch, dYaw) in b.Track.Resolve())
+        {
+            if (Math.Abs(dPitch) > 22.0 || Math.Abs(dYaw) > 22.0) continue;
+            var bucket = GetSprayBucket(ws, bulletIdx);
+            bucket.Samples++;
+            bucket.DPitchSum += dPitch;
+            bucket.DYawSum += dYaw;
+        }
+        b.Track = null;
     }
 
     private void FlushBurst(ulong sid, ActiveBurst b)
@@ -279,14 +296,6 @@ internal sealed class CoachingTelemetryAccumulator
             {
                 if (p.IsSpray) { s.SprayShots++; ws.SprayShots++; }
                 else s.BurstShots++;
-            }
-
-            if (p.HasPatternSample)
-            {
-                var bucket = GetSprayBucket(ws, p.BulletIndex);
-                bucket.Samples++;
-                bucket.DPitchSum += p.DPitch;
-                bucket.DYawSum += p.DYaw;
             }
 
             if (p.EvalStrafe)
@@ -607,21 +616,22 @@ internal sealed class CoachingTelemetryAccumulator
 
         int gapMax = (int)Math.Ceiling(BurstGapS * Math.Max(1, tickRate));
         var pawn = shooter.PlayerPawn;
+        var playersList = players as IReadOnlyList<CCSPlayerController> ?? players.ToList();
         float eyePitch = pawn?.EyeAngles.Pitch ?? 0f;
         float eyeYaw = pawn?.EyeAngles.Yaw ?? 0f;
 
         if (!_bursts.TryGetValue(sid, out var burst) || burst.Weapon != w || tick - burst.LastTick > gapMax)
         {
-            if (burst != null) FlushBurst(sid, burst);
+            if (burst != null) EndBurst(sid, burst);
             burst = new ActiveBurst
             {
                 Weapon = w,
                 LastTick = tick,
                 BulletIndex = 1,
                 LastProperStrafe = true,
-                AnchorPitch = eyePitch,
-                AnchorYaw = eyeYaw,
             };
+            if (pawn != null && IsSprayPatternWeapon(w))
+                burst.Track = new SprayTrack(PickSprayTarget(shooter, pawn, playersList));
             _bursts[sid] = burst;
         }
         else
@@ -634,15 +644,8 @@ internal sealed class CoachingTelemetryAccumulator
         bool isBlind = _anyBlindUntilTick.TryGetValue(sid, out var bUntil) && tick <= bUntil;
         bool isSpray = bulletIdx >= 4;
 
-        bool hasPattern = false;
-        double dPitch = 0, dYaw = 0;
-        if (pawn != null && bulletIdx <= MaxSprayBullets && IsSprayPatternWeapon(w))
-        {
-            dPitch = bulletIdx == 1 ? 0.0 : NormalizeAngle(eyePitch - burst.AnchorPitch);
-            dYaw = bulletIdx == 1 ? 0.0 : -NormalizeAngle(eyeYaw - burst.AnchorYaw);
-            if (Math.Abs(dPitch) <= 22.0 && Math.Abs(dYaw) <= 22.0)
-                hasPattern = true;
-        }
+        if (pawn != null && bulletIdx <= MaxSprayBullets)
+            burst.Track?.AddBullet(bulletIdx, EyePoint(pawn), eyePitch, eyeYaw, LivingEnemies(shooter, playersList));
 
         // Precision counter-strafe check:
         // - Only evaluates precision firearms (excludes run-and-gun SMGs, shotguns, glock/tec9/fiveseven, Zeus)
@@ -676,7 +679,6 @@ internal sealed class CoachingTelemetryAccumulator
             }
         }
 
-        var playersList = players as IReadOnlyList<CCSPlayerController> ?? players.ToList();
         if (pawn != null && bulletIdx == 1 && !isBlind)
             SampleOpeningShotTelemetry(shooter, pawn, playersList, tick);
 
@@ -701,9 +703,6 @@ internal sealed class CoachingTelemetryAccumulator
             IsPrimaryRifleOrSniper = isPrimary,
             EvalEarlyCrouch = evalEarlyCrouch,
             EarlyCrouched = earlyCrouched,
-            HasPatternSample = hasPattern,
-            DPitch = dPitch,
-            DYaw = dYaw,
         });
 
         if (burst.InCombat)
@@ -857,7 +856,10 @@ internal sealed class CoachingTelemetryAccumulator
                 if (b.BulletIndex >= 4) { s.SprayHits++; ws.SprayHits++; }
                 else s.BurstHits++;
                 if (b.BulletIndex is >= 1 and <= MaxSprayBullets && IsSprayPatternWeapon(w))
+                {
                     GetSprayBucket(ws, b.BulletIndex).Hits++;
+                    b.Track?.AddHit(b.BulletIndex, vsid);
+                }
             }
         }
 
@@ -991,7 +993,7 @@ internal sealed class CoachingTelemetryAccumulator
         {
             if (_bursts.TryGetValue(victim.SteamID, out var vb))
             {
-                FlushBurst(victim.SteamID, vb);
+                EndBurst(victim.SteamID, vb);
                 _bursts.Remove(victim.SteamID);
             }
 
@@ -1364,6 +1366,74 @@ internal sealed class CoachingTelemetryAccumulator
         return result;
     }
 
+    /// <summary>Eye position; uses the crouch amount because the ducked flag flips by 18 units at once.</summary>
+    private static AimPoint EyePoint(CCSPlayerPawn pawn)
+    {
+        var o = pawn.Origin;
+        return new AimPoint(o.X, o.Y, o.Z + 64.0 - 18.0 * (pawn.MovementServices?.DuckAmount ?? 0f));
+    }
+
+    private static AimPoint ChestPoint(CCSPlayerPawn pawn)
+    {
+        var o = pawn.Origin;
+        return new AimPoint(o.X, o.Y, o.Z + 48.0 - 14.0 * (pawn.MovementServices?.DuckAmount ?? 0f));
+    }
+
+    private static List<(ulong Sid, AimPoint Chest)> LivingEnemies(CCSPlayerController shooter, IReadOnlyList<CCSPlayerController> players)
+    {
+        var enemies = new List<(ulong, AimPoint)>(5);
+        for (int i = 0; i < players.Count; i++)
+        {
+            var p = players[i];
+            if (p != null && p.SteamID != 0 && p.PawnIsAlive && p.TeamNum != shooter.TeamNum && p.PlayerPawn is { } pawn)
+                enemies.Add((p.SteamID, ChestPoint(pawn)));
+        }
+        return enemies;
+    }
+
+    /// <summary>The visible enemy closest to the crosshair (within 22 degrees) when a spray starts, or 0.</summary>
+    private ulong PickSprayTarget(CCSPlayerController shooter, CCSPlayerPawn pawn, IReadOnlyList<CCSPlayerController> players)
+    {
+        ulong targetSid = 0;
+
+        var shooterSid = shooter.SteamID;
+        int vSlot = (int)shooter.EntityIndex.Value - 1;
+        int word = vSlot >= 0 ? (vSlot >> 5) : -1;
+        uint bit = vSlot >= 0 ? (1u << (vSlot & 31)) : 0u;
+
+        var look = pawn.EyeAngles;
+        var eye = EyePoint(pawn);
+        double bestErr = 22.0;
+
+        for (int i = 0; i < players.Count; i++)
+        {
+            var p = players[i];
+            if (p == null || p.SteamID == 0 || p.SteamID == shooterSid || !p.PawnIsAlive || p.TeamNum == shooter.TeamNum)
+                continue;
+
+            var vp = p.PlayerPawn;
+            if (vp == null) continue;
+
+            var mask = vp.EntitySpottedState?.SpottedByMask;
+            bool liveSpotted = mask != null && word >= 0 && word < mask.Length && (mask[word] & bit) != 0;
+            if (!liveSpotted && !_spottedStartTick.ContainsKey((shooterSid, p.SteamID)))
+                continue;
+
+            if (!SprayTrack.TryAngles(eye, ChestPoint(vp), out var pitch, out var yaw))
+                continue;
+
+            double dYaw = NormalizeAngle(look.Yaw - yaw);
+            double dPitch = NormalizeAngle(look.Pitch - pitch);
+            double err = Math.Sqrt(dYaw * dYaw + dPitch * dPitch);
+            if (err < bestErr)
+            {
+                bestErr = err;
+                targetSid = p.SteamID;
+            }
+        }
+        return targetSid;
+    }
+
     private void SampleOpeningShotTelemetry(CCSPlayerController shooter, CCSPlayerPawn pawn, IReadOnlyList<CCSPlayerController> players, int tick)
     {
         var shooterSid = shooter.SteamID;
@@ -1537,7 +1607,7 @@ internal sealed class CoachingTelemetryAccumulator
         return Math.Sqrt(dx * dx + dy * dy + dz * dz) / UnitsPerMeter;
     }
 
-    private static double NormalizeAngle(double deg)
+    internal static double NormalizeAngle(double deg)
     {
         while (deg > 180.0) deg -= 360.0;
         while (deg < -180.0) deg += 360.0;
@@ -1598,4 +1668,129 @@ internal sealed class CoachingTelemetryAccumulator
         "revolver" => 61.2,
         _ => 81.6,
     };
+}
+
+internal readonly record struct AimPoint(double X, double Y, double Z);
+
+/// <summary>
+/// One spray, bullet by bullet. Recoil compensation is measured relative to the enemy being sprayed, so
+/// tracking a moving enemy or switching to another one is not mistaken for recoil control.
+/// Hits decide which enemy that is; see <see cref="Resolve"/>.
+/// </summary>
+internal sealed class SprayTrack(ulong startTarget)
+{
+    /// <param name="Enemies">Last known position of every enemy seen since the spray started; the dead keep theirs.</param>
+    private sealed record Bullet(int Index, AimPoint Eye, double Pitch, double Yaw, Dictionary<ulong, AimPoint> Enemies)
+    {
+        public List<ulong> Hits { get; } = [];
+    }
+
+    private readonly List<Bullet> _bullets = [];
+
+    public void AddBullet(int index, AimPoint eye, double pitch, double yaw, IEnumerable<(ulong Sid, AimPoint Chest)> livingEnemies)
+    {
+        var enemies = _bullets.Count > 0 ? new Dictionary<ulong, AimPoint>(_bullets[^1].Enemies) : [];
+        foreach (var (sid, chest) in livingEnemies)
+            enemies[sid] = chest;
+        _bullets.Add(new Bullet(index, eye, pitch, yaw, enemies));
+    }
+
+    public void AddHit(int bulletIndex, ulong victim)
+    {
+        if (_bullets.Count > 0 && _bullets[^1].Index == bulletIndex)
+            _bullets[^1].Hits.Add(victim);
+    }
+
+    /// <summary>
+    /// Pull-down and sideways compensation per bullet, relative to the first bullet. After a switch the new
+    /// enemy is measured with the same aim offset (such as head height) the spray started with.
+    /// </summary>
+    public IEnumerable<(int BulletIndex, double DPitch, double DYaw)> Resolve()
+    {
+        if (_bullets.Count == 0) yield break;
+        var first = _bullets[0];
+        if (startTarget == 0 || !first.Enemies.ContainsKey(startTarget))
+        {
+            // Nobody in sight at the start (wallbang, smoke): plain mouse movement.
+            foreach (var b in _bullets)
+                yield return (b.Index,
+                    CoachingTelemetryAccumulator.NormalizeAngle(b.Pitch - first.Pitch),
+                    -CoachingTelemetryAccumulator.NormalizeAngle(b.Yaw - first.Yaw));
+            yield break;
+        }
+
+        var (anchorPitch, anchorYaw) = AimOffset(first, startTarget);
+        var targets = ResolveTargets(anchorYaw);
+        double pitch = 0, yaw = 0;
+        for (int i = 0; i < _bullets.Count; i++)
+        {
+            var b = _bullets[i];
+            // On top of the enemy there is no meaningful direction, so the previous value carries on.
+            if (i > 0 && TryAngles(b.Eye, b.Enemies[targets[i]], out _, out _))
+            {
+                var (offPitch, offYaw) = AimOffset(b, targets[i]);
+                pitch = CoachingTelemetryAccumulator.NormalizeAngle(offPitch - anchorPitch);
+                yaw = -CoachingTelemetryAccumulator.NormalizeAngle(offYaw - anchorYaw);
+            }
+            yield return (b.Index, pitch, yaw);
+        }
+    }
+
+    /// <summary>
+    /// The enemy each bullet was meant for. A hit on someone else proves a switch; the bullets between the
+    /// last hit on the old enemy and that hit are split where the aim moved from one to the other.
+    /// </summary>
+    private ulong[] ResolveTargets(double anchorYaw)
+    {
+        var targets = new ulong[_bullets.Count];
+        ulong current = startTarget;
+        int lastConfirmed = 0;
+        for (int i = 0; i < _bullets.Count; i++)
+        {
+            targets[i] = current;
+            var hits = _bullets[i].Hits;
+            if (hits.Contains(current)) lastConfirmed = i;
+            else if (hits.Find(_bullets[i].Enemies.ContainsKey) is var next and not 0)
+            {
+                for (int k = FindSwitch(lastConfirmed + 1, i, current, next, anchorYaw); k <= i; k++)
+                    targets[k] = next;
+                current = next;
+                lastConfirmed = i;
+            }
+        }
+        return targets;
+    }
+
+    private int FindSwitch(int from, int hit, ulong oldEnemy, ulong newEnemy, double anchorYaw)
+    {
+        double Miss(int i, ulong enemy) => _bullets[i].Enemies.ContainsKey(enemy)
+            ? Math.Abs(CoachingTelemetryAccumulator.NormalizeAngle(AimOffset(_bullets[i], enemy).Yaw - anchorYaw))
+            : 180.0;
+
+        // Start with every bullet on the new enemy, then hand them to the old one while that fits better.
+        int best = from;
+        double cost = 0, bestCost = 0;
+        for (int i = from; i < hit; i++)
+        {
+            cost += Miss(i, oldEnemy) - Miss(i, newEnemy);
+            if (cost < bestCost) (bestCost, best) = (cost, i + 1);
+        }
+        return best;
+    }
+
+    private static (double Pitch, double Yaw) AimOffset(Bullet b, ulong enemy)
+    {
+        TryAngles(b.Eye, b.Enemies[enemy], out var pitch, out var yaw);
+        return (CoachingTelemetryAccumulator.NormalizeAngle(b.Pitch - pitch), CoachingTelemetryAccumulator.NormalizeAngle(b.Yaw - yaw));
+    }
+
+    /// <summary>Source 2 view angles from one point to another; false when they are too close to have a direction.</summary>
+    internal static bool TryAngles(AimPoint from, AimPoint to, out double pitch, out double yaw)
+    {
+        double dx = to.X - from.X, dy = to.Y - from.Y;
+        double horiz = Math.Sqrt(dx * dx + dy * dy);
+        pitch = -Math.Atan2(to.Z - from.Z, horiz) * (180.0 / Math.PI);
+        yaw = Math.Atan2(dy, dx) * (180.0 / Math.PI);
+        return horiz >= 10.0;
+    }
 }

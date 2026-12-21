@@ -199,15 +199,10 @@ public sealed class DemoVaultService
             _ledger.SetVaultInfo(safeMatchId, finalPath, shaHex, origName);
             dbCommitted = true;
 
-            // Delete the raw demo only after verification, flush, backup-guarded publish, and DB indexing succeed.
-            File.Delete(fullDemPath);
-            if (File.Exists(fullDemPath))
-                throw new IOException($"Demo file still exists after deletion: '{fullDemPath}'.");
-
-            succeeded = true;
-
+            // Everything that can fail runs before the raw demo is deleted: after that point the
+            // vault archive is the only copy left.
             var rec = _ledger.GetMatch(safeMatchId);
-            return new VaultEntry(
+            var entry = new VaultEntry(
                 MatchId: safeMatchId,
                 VaultPath: finalPath,
                 Sha256: shaHex,
@@ -218,9 +213,21 @@ public sealed class DemoVaultService
                 CompressedBytes: compressedBytes,
                 PlayedAtUtc: rec?.PlayedAtUtc,
                 Exists: true);
+
+            // Delete the raw demo only after verification, flush, backup-guarded publish, and DB indexing succeed.
+            File.Delete(fullDemPath);
+            if (File.Exists(fullDemPath))
+                throw new IOException($"Demo file still exists after deletion: '{fullDemPath}'.");
+
+            succeeded = true;
+            return entry;
         }
         catch
         {
+            // Never roll back once the raw demo is gone: the published archive is the only copy.
+            if (movedFinal && !File.Exists(fullDemPath))
+                throw;
+
             if (dbCommitted)
             {
                 try

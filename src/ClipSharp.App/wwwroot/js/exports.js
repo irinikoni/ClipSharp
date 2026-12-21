@@ -49,6 +49,18 @@ function variantChipLabel(filename) {
   return "Live";
 }
 
+let clipResume = null;
+
+/** Frees the decoded video, and remembers the position for when Exports is opened again. */
+function unloadClipVideo() {
+  const vid = $("clip-video");
+  if (!vid.getAttribute("src")) return;
+  clipResume = state.selectedClip ? { name: state.selectedClip.name, time: vid.currentTime } : null;
+  vid.pause();
+  vid.removeAttribute("src");
+  vid.load();
+}
+
 async function refreshClips() {
   let data;
   try {
@@ -64,10 +76,7 @@ async function refreshClips() {
   const existing = state.selectedClip ? clips.find((c) => c.name === state.selectedClip.name) : null;
   if (state.selectedClip && !existing) {
     state.selectedClip = null;
-    const vid = $("clip-video");
-    vid.pause();
-    vid.removeAttribute("src");
-    vid.load();
+    unloadClipVideo();
     $("player-wrap").classList.add("hidden");
     $("player-placeholder").classList.remove("hidden");
   }
@@ -89,7 +98,12 @@ function selectClip(clip, allClips = []) {
     $("inp-trim-end").value = "";
   }
   const vid = $("clip-video");
-  if (vid.getAttribute("src") !== clip.url) vid.src = clip.url;
+  // Lists also refresh in the background; only load the video while Exports is open.
+  if ($("view-clips").classList.contains("active") && vid.getAttribute("src") !== clip.url) {
+    vid.src = clip.url;
+    if (clipResume?.name === clip.name) vid.currentTime = clipResume.time;
+    clipResume = null;
+  }
   updateTrimScrubber();
   document.querySelectorAll(".clip-row").forEach((el) => el.classList.toggle("active", el.dataset.clip === clip.name));
 

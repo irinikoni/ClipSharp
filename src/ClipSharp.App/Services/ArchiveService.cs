@@ -112,8 +112,9 @@ internal sealed class ArchiveService
 
     internal async Task<JsonNode?> ScanHealthAsync()
     {
+        var liveCsgo = SteamEnvironment.FindCsgoDir(SteamEnvironment.FindSteamPath(), _registry.Settings.Current.CsgoDirOverride);
         var report = await _registry.WithReservedOperationAsync(svc =>
-            ArchiveHealthService.ScanAsync(svc.Pool.ArchiveRoot, CancellationToken.None)).ConfigureAwait(false);
+            ArchiveHealthService.ScanAsync(svc.Pool.ArchiveRoot, CancellationToken.None, liveCsgoDir: liveCsgo)).ConfigureAwait(false);
         return JsonSerializer.SerializeToNode(report, CoreJsonContext.Default.ArchiveHealthReport);
     }
 

@@ -116,17 +116,17 @@ public static partial class SteamEnvironment
 
         var candidates = new List<string>
         {
-            Path.Combine(steamPath, @"steamapps\common\Counter-Strike Global Offensive\game\csgo"),
+            Path.Combine(steamPath, "steamapps", "common", "Counter-Strike Global Offensive", "game", "csgo"),
         };
 
-        var libVdf = Path.Combine(steamPath, @"steamapps\libraryfolders.vdf");
+        var libVdf = Path.Combine(steamPath, "steamapps", "libraryfolders.vdf");
         if (File.Exists(libVdf))
         {
             var txt = File.ReadAllText(libVdf);
             foreach (Match m in PathVdfRegex().Matches(txt))
             {
-                var lib = m.Groups[1].Value.Replace(@"\\", @"\");
-                candidates.Add(Path.Combine(lib, @"steamapps\common\Counter-Strike Global Offensive\game\csgo"));
+                var lib = m.Groups[1].Value.Replace(@"\\", Path.DirectorySeparatorChar.ToString());
+                candidates.Add(Path.Combine(lib, "steamapps", "common", "Counter-Strike Global Offensive", "game", "csgo"));
             }
         }
 
@@ -146,7 +146,7 @@ public static partial class SteamEnvironment
         if (string.IsNullOrEmpty(steamPath))
             return list;
 
-        var vdf = Path.Combine(steamPath, @"config\loginusers.vdf");
+        var vdf = Path.Combine(steamPath, "config", "loginusers.vdf");
         if (!File.Exists(vdf))
             return list;
 
@@ -482,8 +482,10 @@ public static partial class SteamEnvironment
 
     private static List<Cs2BetaBranch> ParseTextAppInfoFallback(string path)
     {
-        // No binary appinfo magic (plain-text fixture): keep the legacy whole-file scan,
-        // gated on CS2 markers so unrelated text files are ignored.
+        // No binary appinfo magic (plain-text fixture): cap size so a corrupt file cannot OOM,
+        // and gate on CS2 markers so unrelated text files are ignored.
+        if (new FileInfo(path).Length > 16L * 1024 * 1024)
+            return [];
         var ascii = System.Text.Encoding.ASCII.GetString(File.ReadAllBytes(path));
         if (!ascii.Contains("Counter-Strike 2", StringComparison.Ordinal) &&
             !ascii.Contains("2347770", StringComparison.Ordinal))
