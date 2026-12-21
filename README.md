@@ -1,13 +1,13 @@
 <div align="center">
   <img src="docs/icon.png" alt="ClipSharp" width="64" height="64" />
   <h1>ClipSharp</h1>
-  <p><strong>Native Windows app for CS2 demo scanning, highlight triage, and POV clip rendering.</strong></p>
+  <p><strong>Native Windows app for CS2 demo scanning, highlight triage, POV clip rendering, and lossless demo archiving.</strong></p>
   <p>
     <img src="https://img.shields.io/badge/platform-Windows%20x64-1f2937?style=flat-square&labelColor=0b0e14" alt="Platform" />
     <img src="https://img.shields.io/badge/build-Native%20AOT-f59e0b?style=flat-square&labelColor=0b0e14" alt="Build" />
-    <img src="https://img.shields.io/badge/exe-24.7%20MB-10b981?style=flat-square&labelColor=0b0e14" alt="EXE Size" />
+    <img src="https://img.shields.io/badge/exe-25.2%20MB-10b981?style=flat-square&labelColor=0b0e14" alt="EXE Size" />
     <img src="https://img.shields.io/badge/runtime-none-10b981?style=flat-square&labelColor=0b0e14" alt="Runtime" />
-    <img src="https://img.shields.io/badge/tests-232%20passing-38bdf8?style=flat-square&labelColor=0b0e14" alt="Tests" />
+    <img src="https://img.shields.io/badge/tests-345%20passing-38bdf8?style=flat-square&labelColor=0b0e14" alt="Tests" />
     <img src="https://img.shields.io/badge/license-MIT-94a3b8?style=flat-square&labelColor=0b0e14" alt="License" />
   </p>
 </div>
@@ -17,39 +17,41 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/emu-demos.png" alt="Emulated ClipSharp Demos view with highlight badges, protocol tags, variant toggles, and render bar" width="100%" />
+  <img src="docs/screenshots/emu-demos.png" alt="ClipSharp Demos view with highlight badges, inline tick nudging, protocol tags, variant toggles, and CoachSharp handoff" width="100%" />
 </p>
 
 <details>
-  <summary><strong>More emulated previews (Exports &amp; Archive)</strong></summary>
+  <summary><strong>More previews (Exports &amp; Archive / Demo Vault)</strong></summary>
   <br />
   <p><strong>Exports Theater &amp; Discord Delivery</strong></p>
-  <img src="docs/screenshots/emu-exports.png" alt="Emulated ClipSharp Exports theater player with sibling A/B variants and Discord compression actions" width="100%" />
+  <img src="docs/screenshots/emu-exports.png" alt="ClipSharp Exports theater player with sibling A/B variants and Discord compression actions" width="100%" />
   <br /><br />
-  <p><strong>Multi-Build Protocol Archive</strong></p>
-  <img src="docs/screenshots/emu-archive.png" alt="Emulated ClipSharp Archive view showing deduplicated NTFS hardlinked CS2 checkpoint builds" width="100%" />
+  <p><strong>Multi-Build Archive, Hardlink Health &amp; Lossless Demo Vault</strong></p>
+  <img src="docs/screenshots/emu-archive.png" alt="ClipSharp Archive view showing NTFS hardlink savings, Archive Health repair, and Lossless Demo Vault" width="100%" />
 </details>
 
 ---
 
 ## Quick Start
-1. Download **`ClipSharp.exe`** and **`SHA256SUMS.txt`** from the **Releases** page (or fork/build from source below).
+1. Download **`ClipSharp.exe`** and **`SHA256SUMS.txt`** from the **Releases** page (or build from source below).
    - Unsigned builds trigger Windows SmartScreen once: click **More info -> Run anyway**, or verify the SHA-256 checksum first (see [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md)).
 2. Open **`ClipSharp.exe`**. First launch opens the **Setup** modal to install recording tools over HTTPS into `%LOCALAPPDATA%\ClipSharp\deps` (no admin needed for FFmpeg):
    - **`blur + FFmpeg` (recommended):** Installs [`f0e/blur`](https://github.com/f0e/blur/releases) (`blur-cli`, portable VapourSynth/SVP, FFmpeg, and VC++ Redistributable).
    - **`FFmpeg only`:** Lightweight 60/30 FPS output without motion blur.
 3. Click **Scan** for local demos, drag and drop `.dem` files (`.dem`, `.dem.gz`, `.dem.bz2`, and `.zip` auto-extract), or hit **Sync** to pull recent matchmaking matches via Steam QR sign-in.
-4. Pick highlights in **Demos**, hover any row to toggle **Variants** (`Live`, `X-Ray`, `LowFlash`, `Frag`, `Cine`, `0.5x`, `Tight`), pick an export preset (`Local only`, `+ Discord 20 MB`, `+ Discord 50 MB`) in the bottom bar, and click **Render**.
+4. Pick highlights in **Demos**, nudge clip start/end bounds (`-10s` to `+15s`) inline, toggle **Variants** (`Live`, `X-Ray`, `LowFlash`, `Frag`, `Cine`, `0.5x`, `Tight`), pick an export preset (`Local only`, `+ Discord 20 MB`, `+ Discord 50 MB`), and click **Render**.
 5. Review finished clips in **Exports** with the theater player, draggable timeline scrubber, sibling A/B switching, **Copy** (`CF_HDROP` for pasting straight into Discord), **20 MB / 50 MB** compression, or **Discord** webhook upload.
 
 ---
 
 ## Key Features
 - **Fast Source 2 `.dem` parsing:** `DemoFile.Game.Cs` reads CS2 replays in under a second, tracks name changes and Unicode aliases, filters teamkills, checks `1vX` clutches, and tags smokes, wallbangs, blinds, noscopes, and air kills.
-- **Persistent render sessions:** Keep CS2 open at the main menu between takes so extra variants and re-renders reuse the running `cs2.exe` process instead of relaunching every time. Changing demos, resolution, or graphics preset recycles the session cleanly.
-- **Steam Demo Sync & Value Gate:** Native WebSocket/GC client for QR sign-in and demo URL resolution (works with your own Web API key or the optional Cloudflare Worker proxy in `proxy/worker.js`). Keeps `3K+`, `1v2+` clutches, and high-score special `2K` rounds while preserving telemetry in SQLite before deleting discarded `.dem` files.
-- **CS2 GSI & Discord Webhooks:** Local Game State Integration listener triggers match-end sync automatically when a game finishes, and finished clips can auto-post to a Discord webhook (`20/50/100 MB` limits).
-- **Hardware auto-tuning & low RAM:** Boots with `HardwareAutoTuner` (parallel scan sizing + NVENC/AMF/QSV detection), trims working-set memory after scans and when hidden to tray (`K32EmptyWorkingSet`), and switches WebView2 to low-memory mode when unfocused or minimized.
+- **Inline Start/End Tick Nudge:** Adjust pre- and post-clip padding (`-10s` to `+15s`) per highlight with live duration previews. Nudges persist across rescans and preserve interior dead-time cuts (`AutoCutDeadTime`).
+- **Fast 5s No-Blur Death Review Clips:** Dedicated `review` variant (`-4s` to `+1s`, no blur, keeps active `RenderRes`/`Stretch`) triggered directly from CoachSharp's Maps inspector, reusing warm persistent CS2 sessions (`~10s` warm, `~25s` cold) without marking the match as rendered.
+- **Opt-In Lossless Demo Vault (`.dem.gz`):** Compress non-highlight or older demos with atomic temp writes, `Flush(true)`, and full decompress SHA-256 verification before removing the raw `.dem`. Restore any vaulted demo in 1-3 seconds, or enable **Vault instead of delete** in Settings.
+- **Archive Hardlink Health & Safe Move:** Scan logical vs. unique on-disk GiB across `anchors\` and `pool\`, collapse duplicate inodes via SHA-256-verified NTFS hardlinks (skipping mutable runtime files, `overlays\`, and live Steam), and rename/move the archive on the same volume with atomic DB/settings rollback.
+- **Persistent render sessions & Steam Demo Sync:** Keep CS2 open between takes, sync matchmaking demos via native WebSocket/GC QR login, and trigger post-match syncs automatically via local CS2 GSI.
+- **Bidirectional CoachSharp integration:** Supports CLI deep-links (`--open-match`, `--demo`, `--render-death`) and warm-instance wake signals, swaps the CoachSharp banner to **Open CoachSharp** when installed, and adds a **Coach** button on match rows.
 - **Zero localhost HTTP server:** Serves UI assets (`app.clipsharp.local`), MP4 range streaming (`videos.clipsharp.local`), and thumbnails (`thumbs.clipsharp.local`) through WebView2 virtual hosts with strict IPC origin verification.
 
 ---
@@ -66,6 +68,7 @@ Toggle any combination per highlight. **`Cine`**, **`0.5x`**, and **`Tight`** re
 | **Cine** | Live HUD with stronger saturation, contrast, and 75% Gaussian blur | No |
 | **0.5x** | Half-speed slow motion from high-FPS raw capture | No |
 | **Tight** | Cuts `>18s` quiet gaps between kills automatically | No |
+| **Review** | Fast no-blur 5s death-review clip (`-4s` to `+1s`) triggered from CoachSharp | Yes (reuses warm CS2) |
 
 ---
 
@@ -92,7 +95,7 @@ When Valve bumps the CS2 demo protocol, older `.dem` files need a matching Steam
 Requires **Windows 10/11 (x64)**, **.NET 10 SDK**, and **Visual Studio Build Tools (C++ Desktop workload)** for Native AOT:
 
 ```powershell
-# Run all 232 unit and regression tests
+# Run all 345 unit and regression tests
 dotnet test ClipSharp.sln --nologo -v minimal
 
 # Run Debug build
@@ -106,7 +109,7 @@ Get-FileHash .\dist\ClipSharp\ClipSharp.exe -Algorithm SHA256
 ```
 
 ## Companion App
-Coaching, 2D spray training, interactive maps, and the live round-end overlay live in [**CoachSharp**](https://github.com/irinikoni/CoachSharp). Both apps share the same SQLite database (`matches.db`) and demo archive so CoachSharp automatically pauses its own demo watcher whenever ClipSharp is running.
+Coaching, Source 2 movement/duel/entry drills, multi-level interactive radars, and the live DPI-aware GSI overlay live in [**CoachSharp**](https://github.com/irinikoni/CoachSharp). Both apps share the same SQLite database (`matches.db`) and demo archive so CoachSharp automatically pauses its own demo watcher whenever ClipSharp is running.
 
 ---
 
