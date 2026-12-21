@@ -45,7 +45,7 @@ internal sealed class CoachingTelemetryAccumulator
     private const double TtdWindowS = 1.6;
     private const double UnitsPerMeter = 39.37;
     private const int MaxSprayBullets = 15;
-    private const double TtdMinMs = 150.0; // Human visual reaction floor; excludes prefires & late SpottedByMask flips
+    internal const double TtdMinMs = 150.0; // Human visual reaction floor; excludes prefires & late SpottedByMask flips
     private const double TtdMaxMs = 1800.0;
     private const double TtdUnawareMaxMs = 850.0;
     private const double SpottedCadenceHalfMs = 100.0; // Server m_bSpottedByMask updates on a ~200ms radar cadence
@@ -53,7 +53,7 @@ internal sealed class CoachingTelemetryAccumulator
     private const double Cos55Deg = 0.573576436; // cos(55 deg)
     private const double Cos35Deg = 0.819152044; // cos(35 deg)
     private const double Cos16Deg = 0.961261696; // cos(16 deg)
-    private const int MaxHeatPointsPerPlayer = 80;
+    internal const int MaxHeatPointsPerPlayer = 180;
     private const int BadReloadMinClip = 10;
     private const int PoseHistorySize = 16; // 16 * 2 ticks = 32 ticks (~500ms) rolling pre-flick aim history
 
@@ -129,14 +129,18 @@ internal sealed class CoachingTelemetryAccumulator
         float? otherY = null,
         int? distM = null,
         string? reason = null,
-        string? tip = null)
+        string? tip = null,
+        string? heldWeapon = null,
+        float? z = null,
+        int? tick = null)
     {
         if (!float.IsFinite(x) || !float.IsFinite(y)) return;
         var list = s.HeatPoints ??= new List<MapHeatPoint>(32);
         if (list.Count >= MaxHeatPointsPerPlayer) return;
         int? ox = otherX.HasValue && float.IsFinite(otherX.Value) ? (int)Math.Round(otherX.Value) : null;
         int? oy = otherY.HasValue && float.IsFinite(otherY.Value) ? (int)Math.Round(otherY.Value) : null;
-        list.Add(new MapHeatPoint((int)Math.Round(x), (int)Math.Round(y), kind, side, round, weapon, headshot, ox, oy, distM, reason, tip));
+        int? zi = z.HasValue && float.IsFinite(z.Value) ? (int)Math.Round(z.Value) : null;
+        list.Add(new MapHeatPoint((int)Math.Round(x), (int)Math.Round(y), kind, side, round, weapon, headshot, ox, oy, distM, reason, tip, heldWeapon, zi, tick));
     }
 
     private int GetLiveEquipValue(CCSPlayerController? p)
@@ -971,11 +975,11 @@ internal sealed class CoachingTelemetryAccumulator
         _lastReload[player.SteamID] = (tick, clip);
     }
 
-    public void OnGrenadeDetonate(CCSPlayerController? player, float x, float y, string kind)
+    public void OnGrenadeDetonate(CCSPlayerController? player, float x, float y, string kind, float? z = null, int? tick = null)
     {
         if (_roundPhase == RoundPhase.Freeze || player == null || player.SteamID == 0) return;
         var s = GetOrCreate(player.SteamID, player.PlayerName);
-        AddHeatPoint(s, x, y, kind, (int)player.TeamNum, round: _roundNum, weapon: kind == "f" ? "flashbang" : "smokegrenade");
+        AddHeatPoint(s, x, y, kind, (int)player.TeamNum, round: _roundNum, weapon: kind == "f" ? "flashbang" : "smokegrenade", z: z, tick: tick);
     }
 
     public void OnPlayerDeath(CsDemoParser parser, CCSPlayerController? attacker, CCSPlayerController? victim, CCSPlayerController? assister, string? rawWeapon, bool headshot, int tick, double tickRate, bool assistedFlash = false)
@@ -1177,11 +1181,18 @@ internal sealed class CoachingTelemetryAccumulator
                 var dM = GetDistanceMeters(vp, ap);
                 int? distInt = dM.HasValue ? (int)Math.Round(dM.Value) : null;
                 var killWpn = NormalizeWeapon(rawWeapon);
+                string? vicHeld = null;
+                try
+                {
+                    var active = vp.ActiveWeapon?.ServerClass?.Name;
+                    if (!string.IsNullOrWhiteSpace(active)) vicHeld = NormalizeWeapon(active);
+                }
+                catch { }
                 var (reason, tip) = BuildDeathAnalysis(
                     killWpn, headshot, distInt, deathCaughtItem, deathBadReloadClip, deathSelfBlind,
                     deathGreedyRepeek, distinctCount, deathUtilCount, deathUtilValue, deathMateDist,
                     deathManUp, deathPostPlantT, deathB1HitLost, deathSwungAfterKill, ownAliveBefore, oppAliveBefore);
-                AddHeatPoint(vs, vpos.X, vpos.Y, "d", vTeam, _roundNum, killWpn, headshot, ax, ay, distInt, reason, tip);
+                AddHeatPoint(vs, vpos.X, vpos.Y, "d", vTeam, _roundNum, killWpn, headshot, ax, ay, distInt, reason, tip, vicHeld, vpos.Z, tick);
             }
         }
 
@@ -1240,7 +1251,7 @@ internal sealed class CoachingTelemetryAccumulator
             float? vy = vp2 != null ? vp2.Origin.Y : null;
             var kdM = GetDistanceMeters(attacker.PlayerPawn, vp2);
             int? kDist = kdM.HasValue ? (int)Math.Round(kdM.Value) : null;
-            AddHeatPoint(a, apos.X, apos.Y, "k", aTeam, _roundNum, NormalizeWeapon(rawWeapon), headshot, vx, vy, kDist);
+            AddHeatPoint(a, apos.X, apos.Y, "k", aTeam, _roundNum, NormalizeWeapon(rawWeapon), headshot, vx, vy, kDist, z: apos.Z, tick: tick);
         }
         if (isLive) _roundKast.Add(asid);
 

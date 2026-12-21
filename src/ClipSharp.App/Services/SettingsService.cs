@@ -50,6 +50,72 @@ internal sealed class SettingsService
             <= 50 => 50,
             _ => 100,
         };
+        var normalizedNudges = new Dictionary<string, HighlightNudge>(StringComparer.OrdinalIgnoreCase);
+        if (s.HighlightNudges != null)
+        {
+            foreach (var (rawKey, rawVal) in s.HighlightNudges)
+            {
+                if (string.IsNullOrWhiteSpace(rawKey) || rawVal == null) continue;
+                var key = rawKey.Trim();
+                if (key.Length > 300 || key.Any(char.IsControl)) continue;
+                var clamped = rawVal.Clamped();
+                if (clamped.PreDeltaS == 0.0 && clamped.PostDeltaS == 0.0) continue;
+                normalizedNudges[key] = clamped;
+            }
+        }
+        s.HighlightNudges = normalizedNudges;
+    }
+
+    internal static HighlightNudge ClampNudge(double preDeltaS, double postDeltaS) =>
+        new HighlightNudge(preDeltaS, postDeltaS).Clamped();
+
+    internal JsonObject SetHighlightNudge(JsonElement args)
+    {
+        if (args.ValueKind != JsonValueKind.Object)
+            throw new ArgumentException("Nudge parameters are required.");
+
+        var rawId = args.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String
+            ? idEl.GetString()
+            : null;
+        var id = rawId?.Trim() ?? "";
+        if (id.Length == 0 || id.Length > 300 || id.Any(char.IsControl))
+            throw new ArgumentException("Invalid highlight ID.");
+
+        double pre = args.TryGetProperty("pre_delta_s", out var preEl) && preEl.ValueKind == JsonValueKind.Number
+            ? preEl.GetDouble()
+            : 0.0;
+        double post = args.TryGetProperty("post_delta_s", out var postEl) && postEl.ValueKind == JsonValueKind.Number
+            ? postEl.GetDouble()
+            : 0.0;
+        var clamped = ClampNudge(pre, post);
+
+        var saved = _registry.SaveSettings(
+            current =>
+            {
+                var next = current.Clone();
+                var map = new Dictionary<string, HighlightNudge>(StringComparer.OrdinalIgnoreCase);
+                if (next.HighlightNudges != null)
+                {
+                    foreach (var kv in next.HighlightNudges)
+                        map[kv.Key] = kv.Value;
+                }
+                if (clamped.PreDeltaS == 0.0 && clamped.PostDeltaS == 0.0)
+                    map.Remove(id);
+                else
+                    map[id] = clamped;
+                next.HighlightNudges = map;
+                return next;
+            },
+            validate: ClampSettings);
+
+        return new JsonObject
+        {
+            ["ok"] = true,
+            ["id"] = id,
+            ["pre_delta_s"] = clamped.PreDeltaS,
+            ["post_delta_s"] = clamped.PostDeltaS,
+            ["nudges"] = JsonSerializer.SerializeToNode(saved.HighlightNudges, CoreJsonContext.Default.DictionaryStringHighlightNudge),
+        };
     }
 
     internal AppSettings SaveSettingsLocked(AppSettings next)

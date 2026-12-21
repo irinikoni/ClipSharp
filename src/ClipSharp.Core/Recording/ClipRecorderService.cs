@@ -20,6 +20,7 @@ public sealed class RenderRequestItem
     [JsonPropertyName("highlight")] public HighlightItem Highlight { get; set; } = new();
     [JsonPropertyName("variants")] public List<string> Variants { get; set; } = ["live"];
     [JsonPropertyName("disable_auto_cut")] public bool DisableAutoCut { get; set; }
+    [JsonPropertyName("skip_match_finalization")] public bool SkipMatchFinalization { get; set; }
 }
 
 public sealed record CaptureEncodeResult(
@@ -41,14 +42,16 @@ public sealed partial class ClipRecorderService
     private readonly ProtocolRouter? _router;
     private readonly string? _archiveDemosDir;
     private readonly RenderSessionManager? _sessions;
+    private readonly DemoVaultService? _vault;
 
-    public ClipRecorderService(DependencyService deps, MatchLedgerStore ledger, ProtocolRouter? router = null, string? archiveDemosDir = null, RenderSessionManager? sessions = null)
+    public ClipRecorderService(DependencyService deps, MatchLedgerStore ledger, ProtocolRouter? router = null, string? archiveDemosDir = null, RenderSessionManager? sessions = null, DemoVaultService? vault = null)
     {
         _deps = deps;
         _ledger = ledger;
         _router = router;
         _archiveDemosDir = string.IsNullOrWhiteSpace(archiveDemosDir) ? null : PathSafety.FullPath(archiveDemosDir);
         _sessions = sessions;
+        _vault = vault;
     }
 
     /// <summary>An open persistent render session exists (CS2 kept alive between renders).</summary>
@@ -506,7 +509,10 @@ public sealed partial class ClipRecorderService
         }
     }
 
-    internal void FinalizeMatchRender(HighlightItem h, bool deleteDemo, Action<string>? log)
+    internal void FinalizeMatchRender(HighlightItem h, bool deleteDemo, Action<string>? log) =>
+        FinalizeMatchRenderCore(h, deleteDemo, vaultInsteadOfDelete: false, log);
+
+    internal void FinalizeMatchRenderCore(HighlightItem h, bool deleteDemo, bool vaultInsteadOfDelete, Action<string>? log)
     {
         if (string.IsNullOrEmpty(h.MatchId)) return;
 
@@ -548,10 +554,18 @@ public sealed partial class ClipRecorderService
                 {
                     if (File.Exists(normDem))
                     {
-                        File.Delete(normDem);
-                        if (File.Exists(normDem))
-                            throw new IOException("The demo file still exists after deletion.");
-                        log?.Invoke($"Cleaned up rendered archive demo: {Path.GetFileName(normDem)}");
+                        if (vaultInsteadOfDelete && _vault != null)
+                        {
+                            var entry = Task.Run(() => _vault.VaultAsync(h.MatchId, normDem, h.NetworkProtocol ?? 0, CancellationToken.None)).GetAwaiter().GetResult();
+                            log?.Invoke($"Vaulted rendered archive demo: {Path.GetFileName(entry.VaultPath)} ({entry.CompressedBytes:N0} bytes)");
+                        }
+                        else
+                        {
+                            File.Delete(normDem);
+                            if (File.Exists(normDem))
+                                throw new IOException("The demo file still exists after deletion.");
+                            log?.Invoke($"Cleaned up rendered archive demo: {Path.GetFileName(normDem)}");
+                        }
                     }
                     demoRetained = File.Exists(normDem);
                 }

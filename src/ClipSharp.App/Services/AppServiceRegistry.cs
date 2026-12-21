@@ -27,6 +27,7 @@ internal interface IAppWorker
 /// </summary>
 internal sealed record ServicesBundle(
     CasPoolManager Pool,
+    DemoVaultService Vault,
     GuidedSnapshotManager Guided,
     ProtocolRouter Router,
     DemoTriageService Triage,
@@ -236,6 +237,102 @@ internal sealed class AppServiceRegistry : IDisposable
     }
 
     /// <summary>
+    /// Moves the archive folder on the same NTFS volume while holding ServiceGate and SettingsGate.
+    /// Persists ArchiveRoot and swaps the service bundle only after the directory move succeeds.
+    /// </summary>
+    internal ArchiveMoveResult MoveArchiveRoot(string destination)
+    {
+        lock (_serviceGate)
+        {
+            ThrowIfDisposed();
+            lock (_settingsGate)
+            {
+                var currentRoot = ResolveEffectiveArchiveRoot(Settings.Current);
+                if (IsServicePoolBusyLocked() || _renderSessions.HasActiveSession)
+                {
+                    return new ArchiveMoveResult(
+                        Ok: false,
+                        Source: currentRoot,
+                        Destination: destination,
+                        CrossVolume: false,
+                        Message: "Wait for active scans, renders, sync, vault, or open CS2 sessions to finish before moving the archive.",
+                        CommandHint: null);
+                }
+
+                var liveCsgo = SteamEnvironment.FindCsgoDir(SteamEnvironment.FindSteamPath(), Settings.Current.CsgoDirOverride);
+                var moveResult = ArchiveHealthService.MoveArchiveSameVolume(
+                    currentRoot,
+                    destination,
+                    isCs2Running: SteamEnvironment.IsCs2Running,
+                    hasActiveJobs: false,
+                    liveCsgoDir: liveCsgo);
+                if (!moveResult.Ok)
+                    return moveResult;
+
+                bool dbRewritten = false;
+                try
+                {
+                    Ledger.RewritePathPrefix(moveResult.Source, moveResult.Destination);
+                    dbRewritten = true;
+
+                    var next = Settings.Current.Clone();
+                    next.ArchiveRoot = moveResult.Destination;
+                    for (int i = 0; i < next.ExtraArchivedBuilds.Count; i++)
+                    {
+                        var rewritten = MatchLedgerStore.TryRewritePathPrefix(
+                            next.ExtraArchivedBuilds[i],
+                            moveResult.Source,
+                            moveResult.Destination);
+                        if (rewritten != null)
+                            next.ExtraArchivedBuilds[i] = rewritten;
+                    }
+                    Settings.Save(next);
+                }
+                catch (Exception ex)
+                {
+                    var rollbackErrors = new List<string>();
+                    if (dbRewritten)
+                    {
+                        try
+                        {
+                            Ledger.RewritePathPrefix(moveResult.Destination, moveResult.Source);
+                        }
+                        catch (Exception dbEx)
+                        {
+                            rollbackErrors.Add($"ledger rollback failed: {dbEx.Message}");
+                        }
+                    }
+
+                    try
+                    {
+                        Directory.Move(moveResult.Destination, moveResult.Source);
+                    }
+                    catch (Exception dirEx)
+                    {
+                        rollbackErrors.Add($"folder rollback failed ({moveResult.Destination} -> {moveResult.Source}): {dirEx.Message}");
+                    }
+
+                    var message = rollbackErrors.Count == 0
+                        ? $"Archive move was rolled back after persistence failed: {ex.Message}"
+                        : $"Archive move failed ({ex.Message}) and rollback was incomplete ({string.Join("; ", rollbackErrors)}). Folder may remain at '{moveResult.Destination}'.";
+                    AppLog.Error(message, ex);
+                    return new ArchiveMoveResult(
+                        Ok: false,
+                        Source: moveResult.Source,
+                        Destination: moveResult.Destination,
+                        CrossVolume: false,
+                        Message: message,
+                        CommandHint: null);
+                }
+
+                SettingsSaved?.Invoke();
+                ReplaceBundleLocked(moveResult.Destination);
+                return moveResult;
+            }
+        }
+    }
+
+    /// <summary>
     /// Persists settings while the caller holds SettingsGate. Used by atomic multi-store
     /// transactions such as Steam auth + proxy. Invalidates environment-derived scan state.
     /// </summary>
@@ -293,6 +390,7 @@ internal sealed class AppServiceRegistry : IDisposable
     private ServicesBundle CreateServicesBundle(string archiveRoot)
     {
         var pool = new CasPoolManager(archiveRoot, Ledger);
+        var vault = new DemoVaultService(archiveRoot, Ledger);
         var guided = new GuidedSnapshotManager(pool);
         var router = new ProtocolRouter(pool, Blueprints);
         var triage = new DemoTriageService(Analyzer, Ledger, archiveRoot);
@@ -304,7 +402,7 @@ internal sealed class AppServiceRegistry : IDisposable
                 _notify("ClipSharp — Highlight Found!", $"{best.MapDisplay} R{best.Round} {best.Label} ({best.PlayerName}) ready to render.");
         };
 
-        var recorder = new ClipRecorderService(Dependencies, Ledger, router, pool.DemosDir, _renderSessions);
+        var recorder = new ClipRecorderService(Dependencies, Ledger, router, pool.DemosDir, _renderSessions, vault);
         var queue = new RenderQueueService(recorder);
         queue.BatchFinished += snap =>
         {
@@ -314,7 +412,7 @@ internal sealed class AppServiceRegistry : IDisposable
             RenderBatchFinished?.Invoke(snap);
         };
 
-        return new ServicesBundle(pool, guided, router, triage, fetcher, recorder, queue);
+        return new ServicesBundle(pool, vault, guided, router, triage, fetcher, recorder, queue);
     }
 
     private async Task RunStartupAsync(ServicesBundle svc, CancellationToken ct)

@@ -3,8 +3,10 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClipSharp.Core.Archive;
 using ClipSharp.Core.Config;
+using ClipSharp.Core.Data;
 using ClipSharp.Core.Demos;
 using ClipSharp.Core.Recording;
+using ClipSharp.Core.Suite;
 using ClipSharp.Core.Win32;
 
 namespace ClipSharp.App;
@@ -52,10 +54,21 @@ internal sealed class RenderService
         {
             if (!File.Exists(match.DemoPath)) continue;
             var status = svc.Router.ClassifyStatus(match.NetworkProtocol, liveCsgo, branches, settings.ExtraArchivedBuilds);
+            var maxTick = match.PlaybackTicks > 0 ? match.PlaybackTicks : 0;
             foreach (var highlight in DemoAnalyzer.ExtractHighlights(
                 match, null, minKills: 1, settings.LeadSec, settings.TailSec, status,
                 settings.SmartTrim, settings.AutoCutDeadTime))
-                serverHighlights[highlight.Id] = highlight;
+            {
+                var nudge = settings.GetHighlightNudge(highlight.Id);
+                var effective = nudge != null && (nudge.PreDeltaS != 0.0 || nudge.PostDeltaS != 0.0)
+                    ? DemoAnalyzer.ApplyHighlightNudge(
+                        highlight,
+                        nudge.PreDeltaS,
+                        nudge.PostDeltaS,
+                        maxTick > 0 ? maxTick : Math.Max(highlight.EndTick, highlight.StartTick + 1))
+                    : highlight;
+                serverHighlights[effective.Id] = effective;
+            }
         }
 
         var resolved = new List<RenderRequestItem>();
@@ -196,6 +209,249 @@ internal sealed class RenderService
                 continue;
             return new JsonObject { ["started"] = true };
         }
+    }
+
+    internal static HighlightItem BuildDeathClipHighlight(
+        ParsedMatch parsed,
+        ulong steamId64,
+        int round,
+        int tick,
+        string protocolStatus)
+    {
+        double tickrate = double.IsFinite(parsed.TickRate) && parsed.TickRate > 0 ? parsed.TickRate : 64.0;
+        int maxTick = parsed.PlaybackTicks > 0 ? parsed.PlaybackTicks : Math.Max(tick + (int)Math.Round(tickrate), 1);
+        int startTick = Math.Max(0, tick - (int)Math.Round(4.0 * tickrate));
+        int endTick = Math.Min(maxTick, tick + (int)Math.Round(1.0 * tickrate));
+        if (endTick <= startTick)
+        {
+            endTick = Math.Min(maxTick, Math.Max(startTick + 1, tick + 1));
+            if (endTick <= startTick)
+                startTick = Math.Max(0, endTick - 1);
+        }
+
+        var player = parsed.Players.FirstOrDefault(p => p.SteamId64 == steamId64);
+        double dur = Math.Round((endTick - startTick) / tickrate, 1);
+        return new HighlightItem
+        {
+            Id = string.Create(CultureInfo.InvariantCulture, $"{parsed.MatchId}_death_r{round}_{steamId64}_{tick}"),
+            MatchId = parsed.MatchId,
+            DemoPath = parsed.DemoPath,
+            Map = parsed.MapName,
+            MapDisplay = parsed.MapDisplay,
+            NetworkProtocol = parsed.NetworkProtocol,
+            ProtocolStatus = protocolStatus,
+            Mtime = parsed.MtimeUnix,
+            MtimeStr = parsed.MtimeStr,
+            Round = round,
+            Label = string.Create(CultureInfo.InvariantCulture, $"Death R{round}"),
+            PlayerName = player?.Name ?? steamId64.ToString(CultureInfo.InvariantCulture),
+            PlayerSteamId64 = steamId64,
+            PlayerAccountId = player?.AccountId ?? 0,
+            PlayerSpecSlot = player?.SpecSlot ?? 1,
+            KillsCount = 0,
+            HsCount = 0,
+            Weapons = [],
+            Tags = ["REVIEW"],
+            SuggestedVariants = ["review"],
+            FirstKillTick = tick,
+            LastKillTick = tick,
+            StartTick = startTick,
+            EndTick = endTick,
+            SpanS = dur,
+            EstDurationS = dur,
+            TickRate = tickrate,
+            Score = 0,
+            Kills = [],
+            Segments = [new ClipSegment(startTick, endTick)],
+            HasDeadTimeCut = false,
+        };
+    }
+
+    internal static JsonObject BuildDeathClipEvent(
+        string? matchId,
+        string? steamId64,
+        int round,
+        int tick,
+        string status,
+        string message,
+        string? switchTab = null,
+        string? variant = null)
+    {
+        var obj = new JsonObject
+        {
+            ["event_type"] = "suite:render_death_clip",
+            ["match_id"] = matchId,
+            ["steamid64"] = steamId64,
+            ["round"] = round,
+            ["tick"] = tick,
+            ["status"] = status,
+            ["message"] = message,
+        };
+        if (switchTab != null) obj["switch_tab"] = switchTab;
+        if (variant != null) obj["variant"] = variant;
+        return obj;
+    }
+
+    internal async Task<JsonObject> StartDeathClipAsync(
+        SuiteActionDto? action,
+        Action<string>? statusNotice = null,
+        CancellationToken ct = default)
+    {
+        if (action == null ||
+            action.Action != SuiteProtocol.RenderDeathClipAction ||
+            !SuiteActionValidator.IsSafeMatchId(action.MatchId) ||
+            !SuiteActionValidator.IsValidSteamId64(action.SteamId64) ||
+            action.Round is not >= 0 ||
+            action.Tick is not >= 0 ||
+            !ulong.TryParse(action.SteamId64, NumberStyles.None, CultureInfo.InvariantCulture, out var steamId64) ||
+            steamId64 == 0)
+        {
+            return BuildDeathClipEvent(
+                action?.MatchId,
+                action?.SteamId64,
+                action?.Round ?? 0,
+                action?.Tick ?? 0,
+                "error",
+                "Invalid death clip request parameters.");
+        }
+
+        var matchId = action.MatchId!;
+        var round = action.Round!.Value;
+        var tick = action.Tick!.Value;
+
+        JsonObject Fail(string msg) =>
+            BuildDeathClipEvent(matchId, action.SteamId64, round, tick, "error", msg);
+
+        var svc = _registry.CurrentBundle;
+        if (svc.Queue.IsRunning)
+            return Fail("A render batch is already running. Wait for it to finish before rendering a death clip.");
+
+        bool ownSessionOpen = svc.Queue.HasOpenSession && !svc.Queue.IsForeignCs2Running();
+        if (SteamEnvironment.IsCs2Running() && !ownSessionOpen)
+            return Fail("CS2 is already running. Close CS2 before rendering a death clip (ClipSharp will not kill a running game).");
+
+        var ff = _registry.Dependencies.FindFfmpeg();
+        if (string.IsNullOrWhiteSpace(ff))
+            return Fail("FFmpeg is not installed. Run Setup before rendering a death clip.");
+
+        var parsed = _scan.GetParsedMatches()
+            .FirstOrDefault(m => string.Equals(m.MatchId, matchId, StringComparison.OrdinalIgnoreCase));
+        var ledgerMatch = _registry.Ledger.GetMatch(matchId);
+
+        string? demoPath = null;
+        if (parsed != null && !string.IsNullOrWhiteSpace(parsed.DemoPath) && File.Exists(parsed.DemoPath))
+            demoPath = parsed.DemoPath;
+        else if (ledgerMatch != null && !string.IsNullOrWhiteSpace(ledgerMatch.DemPath) && File.Exists(ledgerMatch.DemPath))
+            demoPath = ledgerMatch.DemPath;
+
+        // Task 9 note: FinalizeMatchRenderCore clears matches.dem_path to NULL after vaulting,
+        // so always check ledgerMatch.VaultPath whenever the raw .dem is missing on disk.
+        if (demoPath == null && ledgerMatch != null && !string.IsNullOrWhiteSpace(ledgerMatch.VaultPath))
+        {
+            var protoDir = ledgerMatch.NetworkProtocol is > 0
+                ? ledgerMatch.NetworkProtocol.Value.ToString(CultureInfo.InvariantCulture)
+                : "unknown";
+            try
+            {
+                demoPath = await _registry.WithReservedOperationAsync(s =>
+                {
+                    var targetDir = Path.Combine(s.Pool.DemosDir, protoDir);
+                    var existingRestored = !string.IsNullOrWhiteSpace(ledgerMatch.VaultOrigName) &&
+                                           MatchLedgerStore.IsSafeVaultOrigName(ledgerMatch.VaultOrigName)
+                        ? Path.Combine(targetDir, ledgerMatch.VaultOrigName)
+                        : null;
+                    if (existingRestored != null && File.Exists(existingRestored))
+                        return Task.FromResult(existingRestored);
+                    statusNotice?.Invoke($"Restoring {matchId} from vault for review clip...");
+                    return s.Vault.RestoreAsync(matchId, targetDir, ct);
+                }).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                return Fail($"Could not restore demo from vault: {ex.Message}");
+            }
+        }
+
+        if (demoPath == null || !File.Exists(demoPath))
+            return Fail($"Demo for match '{matchId}' is not available on disk or in the vault.");
+
+        if (parsed == null || !string.Equals(parsed.DemoPath, demoPath, StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                statusNotice?.Invoke($"Parsing demo for Death R{round}...");
+                parsed = await _registry.Analyzer.ParseAsync(demoPath, _registry.Settings.Current.IncludeWarmup, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                return Fail($"Could not parse demo '{Path.GetFileName(demoPath)}': {ex.Message}");
+            }
+        }
+
+        if (!parsed.Players.Any(p => p.SteamId64 == steamId64))
+            return Fail("Selected player was not found in this demo.");
+
+        if (parsed.Rounds.Count > 0 && !parsed.Rounds.Any(r => r.Round == round))
+            return Fail($"Round R{round} was not found in this demo.");
+
+        int maxTick = parsed.PlaybackTicks > 0 ? parsed.PlaybackTicks : 0;
+        if (maxTick > 0 && tick > maxTick)
+            return Fail($"Death tick {tick} is past the end of this demo ({maxTick}).");
+
+        svc = _registry.CurrentBundle;
+
+        var settings = _registry.Settings.Current;
+        var steamPath = SteamEnvironment.FindSteamPath();
+        var liveCsgo = SteamEnvironment.FindCsgoDir(steamPath, settings.CsgoDirOverride);
+        var branches = SteamEnvironment.DetectCs2BetaBranches(steamPath);
+        var status = svc.Router.ClassifyStatus(parsed.NetworkProtocol, liveCsgo, branches, settings.ExtraArchivedBuilds);
+        if (!IsBuildReady(status))
+            return Fail($"CS2 build for protocol {parsed.NetworkProtocol?.ToString(CultureInfo.InvariantCulture) ?? "?"} is not ready ({status}). Prepare it in Archive first.");
+
+        var reviewHighlight = BuildDeathClipHighlight(parsed, steamId64, round, tick, status);
+        var requestItem = new RenderRequestItem
+        {
+            Highlight = reviewHighlight,
+            Variants = ["review"],
+            DisableAutoCut = true,
+            SkipMatchFinalization = true,
+        };
+        var reviewSettings = settings.Clone();
+        reviewSettings.DeleteDemoAfterRender = false;
+        var enc = _encoders.Get(ff, reviewSettings.GpuEncode);
+
+        try
+        {
+            if (!_registry.StartReservedOperation(
+                svc,
+                () =>
+                {
+                    if (svc.Queue.IsRunning)
+                        throw new InvalidOperationException("A render batch is already running. Wait for it to finish before rendering a death clip.");
+                    bool sessionOpen = svc.Queue.HasOpenSession && !svc.Queue.IsForeignCs2Running();
+                    if (SteamEnvironment.IsCs2Running() && !sessionOpen)
+                        throw new InvalidOperationException("CS2 is already running. Close CS2 before rendering a death clip (ClipSharp will not kill a running game).");
+                    svc.Queue.StartBatch([requestItem], reviewSettings, enc);
+                },
+                () => svc.Queue.Completion))
+            {
+                return Fail("Archive root changed while preparing the death clip. Try again.");
+            }
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Fail(ex.Message);
+        }
+
+        return BuildDeathClipEvent(
+            matchId,
+            action.SteamId64,
+            round,
+            tick,
+            "started",
+            $"Rendering Death R{round} (review, no blur, ~25s cold · ~10s warm).",
+            switchTab: "clips",
+            variant: "review");
     }
 
     internal JsonObject RetryFailed()

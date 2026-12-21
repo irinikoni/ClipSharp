@@ -21,6 +21,35 @@ window.chrome.webview.addEventListener("message", (event) => {
     applyWindowState(msg.maximized);
     return;
   }
+  if (msg.event_type === "suite:open_match") {
+    const q = msg.match_id || (msg.demo_path ? String(msg.demo_path).split(/[\\/]/).pop().replace(/\.dem$/i, "") : "");
+    if (typeof activateTab === "function") activateTab("highlights");
+    if (q) {
+      state.searchQuery = q;
+      const inp = $("inp-search");
+      if (inp) inp.value = q;
+      if (typeof renderHighlights === "function") renderHighlights();
+    }
+    toast(state.demosScanned === 0 ? "Scanning demos for this match." : `Filtered to ${q || "match"}.`, 3200, "ok");
+    return;
+  }
+  if (msg.event_type === "suite:render_death_clip") {
+    if (msg.status === "started") {
+      if (typeof activateTab === "function") activateTab(msg.switch_tab || "clips");
+      state.wasRendering = true;
+      if (typeof startRenderPolling === "function") startRenderPolling();
+      toast(msg.message || "Death clip started (~25s cold · ~10s warm).", 5000, "ok");
+    } else if (msg.status === "restoring") {
+      toast(msg.message || "Restoring demo from vault...", 4500, "info");
+    } else {
+      toast(msg.message || "Death clip failed.", 6000, "err");
+    }
+    return;
+  }
+  if (msg.event_type === "suite:action_rejected") {
+    toast(msg.message || "Action rejected.", 5000, "err");
+    return;
+  }
   if (msg.event_type === "files_dropped") {
     if (msg.error) toast(`Drop error: ${msg.error}`, 5000, "err");
     else if (msg.added > 0) {
@@ -58,6 +87,8 @@ const state = {
   demosScanned: 0,
   highlights: [],
   highlightIndex: new Map(),
+  nudges: {},
+  nudgeSeq: 0,
   selected: new Map(),
   expanded: new Set(),
   activeFilter: "all",
@@ -84,6 +115,8 @@ const state = {
   lastModalFocus: null,
   coachData: null,
   coachSubtab: "weapons",
+  coachDetected: false,
+  vaultBulk: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -178,7 +211,8 @@ function proxyUrlError() {
 function isAnyModalOpen() {
   return !($("modal-setup").classList.contains("hidden") &&
     $("modal-qr").classList.contains("hidden") &&
-    $("modal-cs2").classList.contains("hidden"));
+    $("modal-cs2").classList.contains("hidden") &&
+    $("modal-vault-bulk").classList.contains("hidden"));
 }
 
 function openModalEl(id) {
@@ -209,9 +243,12 @@ async function init() {
   try {
     await refreshStatus(true);
     await refreshClips();
+    await refreshCoachStatus();
     pollRenderOnce();
   } catch (e) {
     toast(`Startup error: ${e.message}`, 6000, "err");
+  } finally {
+    ipc("suite.ready").catch(() => {});
   }
 
   if (state.status && (!state.status.deps.ready_basic || !state.status.csgo_dir)) {
@@ -283,9 +320,30 @@ async function refreshStatus(syncSettings = false) {
 }
 
 /* Dismissible CoachSharp companion reminder (CS2 / CompanionSharp2 Suite) */
+async function refreshCoachStatus() {
+  try {
+    const st = await ipc("suite.coach_status");
+    const ready = Boolean(st?.detected && st?.exe_found);
+    state.coachDetected = ready;
+    const title = $("companion-banner-title");
+    const sub = $("companion-banner-sub");
+    const btn = $("btn-companion-action");
+    if (ready) {
+      if (title) title.textContent = "CoachSharp is ready.";
+      if (sub) sub.textContent = "Review deaths, recoil patterns, and live round mistakes. Shares your demo archive.";
+      if (btn) btn.textContent = "Open CoachSharp";
+    } else {
+      if (title) title.textContent = "Want better clips? Get CoachSharp.";
+      if (sub) sub.textContent = "Review deaths, practice real CS2 recoil patterns, and catch live round mistakes. Shares your demo archive automatically.";
+      if (btn) btn.textContent = "Get CoachSharp";
+    }
+  } catch { }
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   const banner = $("companion-promo-banner");
   const dismissBtn = $("btn-dismiss-companion");
+  const actionBtn = $("btn-companion-action");
   if (!banner) return;
   try {
     if (localStorage.getItem("dismissCoachSharpPromo") !== "1") {
@@ -294,6 +352,12 @@ document.addEventListener("DOMContentLoaded", () => {
   } catch {
     banner.classList.remove("hidden");
   }
+  actionBtn?.addEventListener("click", () => {
+    ipc("suite.open_coach", {}).then((res) => {
+      if (res?.action === "github") toast("CoachSharp not installed. Opened GitHub page.", 3200);
+      else if (res?.action === "launched" || res?.action === "focused") toast("Opened CoachSharp.", 2500, "ok");
+    }).catch((err) => toast(`CoachSharp error: ${err.message}`, 4000, "err"));
+  });
   dismissBtn?.addEventListener("click", () => {
     banner.classList.add("hidden");
     try { localStorage.setItem("dismissCoachSharpPromo", "1"); } catch {}

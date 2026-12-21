@@ -131,11 +131,11 @@
 
         <div id="companion-promo-banner" class="companion-banner hidden" role="region" aria-label="CoachSharp companion app">
           <div class="companion-banner-copy">
-            <strong>Want better clips? Get CoachSharp.</strong>
-            <span class="meta-text">Review deaths, practice real CS2 recoil patterns, and catch live round mistakes. Shares your demo archive automatically.</span>
+            <strong id="companion-banner-title">Want better clips? Get CoachSharp.</strong>
+            <span class="meta-text" id="companion-banner-sub">Review deaths, practice real CS2 recoil patterns, and catch live round mistakes. Shares your demo archive automatically.</span>
           </div>
           <div class="bar-group companion-banner-actions">
-            <button class="btn btn-primary btn-sm" type="button" data-open-url="https://github.com/irinikoni/CoachSharp">Get CoachSharp</button>
+            <button class="btn btn-primary btn-sm" type="button" id="btn-companion-action">Get CoachSharp</button>
             <button class="btn btn-sm" type="button" data-open-url="https://github.com/irinikoni/csharp-suite">CS2 Suite</button>
             <button class="btn-ghost" type="button" id="btn-dismiss-companion" title="Dismiss reminder" aria-label="Dismiss CoachSharp reminder">✕</button>
           </div>
@@ -282,6 +282,70 @@
 
         <div class="flat-list mb10" id="packs-list"></div>
 
+        <div class="box health-card mb10" id="archive-health-card">
+          <div class="health-head">
+            <div>
+              <strong class="section-title">Archive Health</strong>
+              <span class="meta-text" id="health-status-msg">Scan anchors and pool for duplicate files.</span>
+            </div>
+            <div class="bar-group">
+              <button class="btn btn-sm" id="btn-health-scan">Scan Health</button>
+              <button class="btn btn-sm btn-primary" id="btn-health-repair">Repair Hardlinks</button>
+            </div>
+          </div>
+          <div class="health-metrics">
+            <div class="health-metric">
+              <span class="health-label">Logical</span>
+              <span class="mono health-val" id="health-logical">--</span>
+            </div>
+            <div class="health-metric">
+              <span class="health-label">Unique On-Disk</span>
+              <span class="mono health-val" id="health-unique">--</span>
+            </div>
+            <div class="health-metric">
+              <span class="health-label">Saved</span>
+              <span class="mono health-val st-ok" id="health-saved">--</span>
+            </div>
+            <div class="health-metric">
+              <span class="health-label">Reclaimable</span>
+              <span class="mono health-val" id="health-reclaimable">--</span>
+            </div>
+          </div>
+          <div class="health-move-row">
+            <label for="inp-archive-move-dst" class="meta-text">Move Archive</label>
+            <input id="inp-archive-move-dst" class="input health-move-input" type="text" placeholder="New folder path (same drive for instant rename)" autocomplete="off" />
+            <button class="btn btn-sm" id="btn-archive-move-browse" type="button">Browse</button>
+            <button class="btn btn-sm" id="btn-archive-move" type="button">Move</button>
+          </div>
+          <div id="archive-move-hint-box" class="health-hint hidden">
+            <div id="archive-move-hint-msg" class="meta-text"></div>
+            <div class="health-hint-cmd-row">
+              <pre id="archive-move-cmd" class="health-cmd mono selectable"></pre>
+              <button class="btn btn-sm" id="btn-archive-move-copy" type="button">Copy</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="bar">
+          <div class="bar-group">
+            <strong class="section-title">Demo Vault</strong>
+            <span class="tab-count" id="vault-count-chip">0</span>
+            <span class="meta-text" id="vault-meta-note">Lossless .dem.gz (~72% of raw size; CS2 demos are Snappy-compressed)</span>
+          </div>
+          <div class="bar-group">
+            <button class="btn btn-sm" id="btn-vault-bulk">Vault Non-Highlights</button>
+            <button class="btn btn-sm" id="btn-refresh-vault">Refresh</button>
+          </div>
+        </div>
+        <div class="table-wrap mb10">
+          <table class="hl-table">
+            <thead>
+              <tr><th>Match</th><th>Map</th><th>Proto</th><th>Status</th><th>Original</th><th>Size</th><th class="col-act"></th></tr>
+            </thead>
+            <tbody id="vault-list"></tbody>
+          </table>
+        </div>
+
         <div class="bar">
           <strong class="section-title">Match Ledger</strong>
           <button class="btn btn-sm" id="btn-refresh-ledger">Refresh</button>
@@ -289,7 +353,7 @@
         <div class="table-wrap">
           <table class="hl-table">
             <thead>
-              <tr><th>Match</th><th>Map</th><th>Proto</th><th>Status</th><th>Best</th><th>Tags</th></tr>
+              <tr><th>Match</th><th>Map</th><th>Proto</th><th>Status</th><th>Best</th><th>Tags</th><th class="col-act"></th></tr>
             </thead>
             <tbody id="ledger-list"></tbody>
           </table>
@@ -348,6 +412,7 @@
               <label class="chk-row"><input type="checkbox" id="cfg-auto_sync_enabled" /> Background sync</label>
               <label class="chk-row" title="Starts headless in tray with no WebView2 until opened"><input type="checkbox" id="cfg-launch_on_boot" /> Launch on boot</label>
               <label class="chk-row"><input type="checkbox" id="cfg-delete_demo_after_render" /> Delete demo after render</label>
+              <label class="chk-row" title="Compress demo to lossless .dem.gz in vault instead of deleting"><input type="checkbox" id="cfg-vault_instead_of_delete" /> Vault instead of delete</label>
               <label class="chk-row"><input type="checkbox" id="cfg-include_warmup" /> Warmup / knife rounds</label>
               <label class="chk-row"><input type="checkbox" id="cfg-loudnorm" /> Normalize audio</label>
               <label class="chk-row"><input type="checkbox" id="cfg-smart_trim" /> Smart lead/tail</label>
@@ -670,6 +735,19 @@
       <div class="modal-foot">
         <button class="btn btn-sm" id="btn-cs2-cancel">Cancel</button>
         <button class="btn btn-sm btn-primary" id="btn-cs2-close-and-go">Close &amp; Render</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- VAULT NON-HIGHLIGHTS MODAL -->
+  <div id="modal-vault-bulk" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="vault-bulk-modal-title">
+    <div class="modal-backdrop" data-close-modal="modal-vault-bulk"></div>
+    <div class="modal-box modal-sm">
+      <div class="modal-head"><strong id="vault-bulk-modal-title">Vault Non-Highlights</strong></div>
+      <div id="vault-bulk-summary" class="meta-text preline">Checking non-highlight demos...</div>
+      <div class="modal-foot">
+        <button class="btn btn-sm" id="btn-vault-bulk-cancel">Cancel</button>
+        <button class="btn btn-sm btn-primary" id="btn-vault-bulk-confirm">Vault Demos</button>
       </div>
     </div>
   </div>

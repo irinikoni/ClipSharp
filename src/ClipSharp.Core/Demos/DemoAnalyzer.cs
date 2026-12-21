@@ -199,8 +199,8 @@ public sealed class DemoAnalyzer
             RecordAction(2, e.Player?.SteamID ?? 0);
             coach.OnPlayerBlind(e.Attacker, e.Player, e.BlindDuration, parser.CurrentDemoTick.Value, tickRate);
         };
-        parser.Source1GameEvents.SmokegrenadeDetonate += e => { RecordAction(2, e.Player?.SteamID ?? 0); coach.OnGrenadeDetonate(e.Player, e.X, e.Y, "s"); };
-        parser.Source1GameEvents.FlashbangDetonate += e => { RecordAction(2, e.Player?.SteamID ?? 0); coach.OnGrenadeDetonate(e.Player, e.X, e.Y, "f"); };
+        parser.Source1GameEvents.SmokegrenadeDetonate += e => { RecordAction(2, e.Player?.SteamID ?? 0); coach.OnGrenadeDetonate(e.Player, e.X, e.Y, "s", e.Z, parser.CurrentDemoTick.Value); };
+        parser.Source1GameEvents.FlashbangDetonate += e => { RecordAction(2, e.Player?.SteamID ?? 0); coach.OnGrenadeDetonate(e.Player, e.X, e.Y, "f", e.Z, parser.CurrentDemoTick.Value); };
         parser.Source1GameEvents.HegrenadeDetonate += e => RecordAction(2, e.Player?.SteamID ?? 0);
         parser.Source1GameEvents.BombBeginplant += e => RecordAction(4, e.Player?.SteamID ?? 0);
         parser.Source1GameEvents.BombPlanted += e => { RecordAction(4, e.Player?.SteamID ?? 0); coach.OnBombPlanted(); };
@@ -562,6 +562,134 @@ public sealed class DemoAnalyzer
 
         bool hasCut = segments.Count > 1;
         return (segments[0].StartTick, segments[^1].EndTick, segments, hasCut);
+    }
+
+    /// <summary>
+    /// Pure helper that applies per-clip lead/tail nudges (clamped to [-10.0, +15.0] s,
+    /// positive extends outward, negative trims inward) without mutating <paramref name="h"/>.
+    /// Multi-segment highlights adjust only the outer start/end while keeping interior cuts intact.
+    /// </summary>
+    public static HighlightItem ApplyHighlightNudge(HighlightItem h, double preDeltaS, double postDeltaS, int maxTick)
+    {
+        ArgumentNullException.ThrowIfNull(h);
+
+        double tr = double.IsFinite(h.TickRate) && h.TickRate > 0 ? h.TickRate : 64.0;
+        double clampedPre = double.IsFinite(preDeltaS) ? Math.Clamp(preDeltaS, -10.0, 15.0) : 0.0;
+        double clampedPost = double.IsFinite(postDeltaS) ? Math.Clamp(postDeltaS, -10.0, 15.0) : 0.0;
+        int preTickDelta = (int)Math.Round(clampedPre * tr);
+        int postTickDelta = (int)Math.Round(clampedPost * tr);
+        int safeMax = Math.Max(1, maxTick);
+
+        List<ClipSegment> segs;
+        if (h.Segments is { Count: > 1 })
+        {
+            segs = new List<ClipSegment>(h.Segments.Count);
+            for (int i = 0; i < h.Segments.Count; i++)
+            {
+                var cur = h.Segments[i];
+                if (i == 0)
+                {
+                    int segEnd = Math.Clamp(cur.EndTick, 1, safeMax);
+                    int segStart = Math.Clamp(cur.StartTick - preTickDelta, 0, segEnd - 1);
+                    segs.Add(new ClipSegment(segStart, segEnd));
+                }
+                else if (i == h.Segments.Count - 1)
+                {
+                    int segStart = Math.Clamp(cur.StartTick, 0, safeMax - 1);
+                    int segEnd = Math.Clamp(cur.EndTick + postTickDelta, segStart + 1, safeMax);
+                    segs.Add(new ClipSegment(segStart, segEnd));
+                }
+                else
+                {
+                    int midStart = Math.Clamp(cur.StartTick, 0, safeMax - 1);
+                    int midEnd = Math.Clamp(cur.EndTick, midStart + 1, safeMax);
+                    segs.Add(midStart == cur.StartTick && midEnd == cur.EndTick ? cur : new ClipSegment(midStart, midEnd));
+                }
+            }
+        }
+        else
+        {
+            int origStart = h.Segments is { Count: 1 } ? h.Segments[0].StartTick : h.StartTick;
+            int origEnd = h.Segments is { Count: 1 } ? h.Segments[0].EndTick : h.EndTick;
+            int baseStart = Math.Clamp(origStart, 0, safeMax - 1);
+            int baseEnd = Math.Clamp(origEnd, baseStart + 1, safeMax);
+            long rawStart = Math.Clamp((long)baseStart - preTickDelta, 0, safeMax);
+            long rawEnd = Math.Clamp((long)baseEnd + postTickDelta, 0, safeMax);
+
+            int newStart, newEnd;
+            if (rawStart < rawEnd)
+            {
+                newStart = (int)rawStart;
+                newEnd = (int)rawEnd;
+            }
+            else if (rawStart > baseEnd && rawEnd < baseStart)
+            {
+                int mid = Math.Clamp((int)(((long)baseStart + baseEnd) / 2), 0, safeMax - 1);
+                newStart = mid;
+                newEnd = mid + 1;
+            }
+            else if (rawStart >= baseEnd)
+            {
+                newEnd = (int)Math.Clamp(rawEnd, 1, safeMax);
+                newStart = Math.Max(0, newEnd - 1);
+            }
+            else
+            {
+                newStart = (int)Math.Clamp(rawStart, 0, safeMax - 1);
+                newEnd = Math.Min(safeMax, newStart + 1);
+            }
+            segs = [new ClipSegment(newStart, newEnd)];
+        }
+
+        double estDur = Math.Round(segs.Sum(seg => (seg.EndTick - seg.StartTick) / tr), 1);
+        return new HighlightItem
+        {
+            Id = h.Id,
+            MatchId = h.MatchId,
+            DemoPath = h.DemoPath,
+            Map = h.Map,
+            MapDisplay = h.MapDisplay,
+            NetworkProtocol = h.NetworkProtocol,
+            ProtocolStatus = h.ProtocolStatus,
+            Mtime = h.Mtime,
+            MtimeStr = h.MtimeStr,
+            Round = h.Round,
+            Label = h.Label,
+            PlayerName = h.PlayerName,
+            PlayerSteamId64 = h.PlayerSteamId64,
+            PlayerAccountId = h.PlayerAccountId,
+            PlayerSpecSlot = h.PlayerSpecSlot,
+            KillsCount = h.KillsCount,
+            HsCount = h.HsCount,
+            Clutch1vX = h.Clutch1vX,
+            ClutchWon = h.ClutchWon,
+            HasSmoke = h.HasSmoke,
+            HasWall = h.HasWall,
+            HasBlind = h.HasBlind,
+            HasNoScope = h.HasNoScope,
+            HasAir = h.HasAir,
+            SmokeCount = h.SmokeCount,
+            WallCount = h.WallCount,
+            BlindCount = h.BlindCount,
+            NoScopeCount = h.NoScopeCount,
+            AirCount = h.AirCount,
+            Weapons = h.Weapons.ToList(),
+            Tags = h.Tags.ToList(),
+            SuggestedVariants = h.SuggestedVariants.ToList(),
+            FirstKillTick = h.FirstKillTick,
+            LastKillTick = h.LastKillTick,
+            StartTick = segs[0].StartTick,
+            EndTick = segs[^1].EndTick,
+            SpanS = h.SpanS,
+            EstDurationS = estDur,
+            TickRate = tr,
+            Score = h.Score,
+            Kills = h.Kills.ToList(),
+            Segments = segs,
+            HasDeadTimeCut = segs.Count > 1,
+            IsRendered = h.IsRendered,
+            ExportedVariants = h.ExportedVariants.ToList(),
+        };
     }
 
     public static int? ReadNetworkProtocolFast(string demoPath)

@@ -283,8 +283,8 @@ public sealed class CasPoolManager
         if (!IsStrictlyInsideArchiveRoot(buildRoot))
             throw new InvalidOperationException("For safety, 'Delete Files' only deletes builds inside your configured Archive Root folder.");
 
-        // Also block deleting the top-level anchors/overlays/pool/demos/blueprints container directories themselves.
-        var protectedDirs = new[] { PoolDir, AnchorsDir, OverlaysDir, StagingDir, DemosDir, Path.Combine(ArchiveRoot, "blueprints") }
+        // Also block deleting the top-level anchors/overlays/pool/demos/vault/blueprints container directories themselves.
+        var protectedDirs = new[] { PoolDir, AnchorsDir, OverlaysDir, StagingDir, DemosDir, Path.Combine(ArchiveRoot, "vault"), Path.Combine(ArchiveRoot, "blueprints") }
             .Select(p => Path.TrimEndingDirectorySeparator(Path.GetFullPath(p)));
         if (protectedDirs.Any(pd => string.Equals(buildRoot, pd, StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException("Refusing to delete an archive container directory.");

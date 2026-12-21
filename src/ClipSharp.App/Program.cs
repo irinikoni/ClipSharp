@@ -5,6 +5,7 @@ using ClipSharp.Core.Data;
 using ClipSharp.Core.Demos;
 using ClipSharp.Core.Diagnostics;
 using ClipSharp.Core.Steam;
+using ClipSharp.Core.Suite;
 using ClipSharp.Core.Win32;
 
 namespace ClipSharp.App;
@@ -47,14 +48,22 @@ internal static class Program
             return RunSelfTest(string.Join(" ", args[1..]));
 
         bool startBackground = args.Any(a => string.Equals(a, "--background", StringComparison.OrdinalIgnoreCase));
+        var cliAction = CliActionParser.Parse(args);
+        if (cliAction != null) startBackground = false;
 
         _ = OleInitialize(IntPtr.Zero);
         try
         {
             using var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\ClipSharp_ShowWindow");
+            using var actionReadyEvent = new EventWaitHandle(false, EventResetMode.AutoReset, SuiteProtocol.ClipActionReadyEventName);
             using var mutex = new Mutex(initiallyOwned: true, @"Local\ClipSharp_SingleInstance", out bool createdNew);
             if (!createdNew)
             {
+                if (cliAction != null)
+                {
+                    SuiteBridge.WriteSelfPendingAction(cliAction);
+                    SuiteBridge.SignalActionReady(SuiteProtocol.ClipActionReadyEventName);
+                }
                 if (!startBackground)
                 {
                     showEvent.Set();
@@ -67,7 +76,12 @@ internal static class Program
             _ = ClipSharp.Core.Archive.GameInfoOverlayGuard.RecoverIfStale();
             AppLog.Info($"ClipSharp AOT starting (configRecovered={recovered}, background={startBackground})");
 
-            using var win = new MainWindow(recoveredConfigWarning: recovered, startHidden: startBackground, showWindowEvent: showEvent);
+            using var win = new MainWindow(
+                recoveredConfigWarning: recovered,
+                startHidden: startBackground,
+                showWindowEvent: showEvent,
+                actionReadyEvent: actionReadyEvent,
+                initialSuiteAction: cliAction);
             return win.Run();
         }
         finally

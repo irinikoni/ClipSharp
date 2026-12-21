@@ -150,6 +150,9 @@ internal sealed partial class SteamService
                 ["best_score"] = m.BestScore,
                 ["best_kills"] = m.BestKills,
                 ["best_tags"] = tArr,
+                ["dem_path"] = m.DemPath,
+                ["vault_path"] = m.VaultPath,
+                ["vault_orig_name"] = m.VaultOrigName,
             });
         }
         return arr;

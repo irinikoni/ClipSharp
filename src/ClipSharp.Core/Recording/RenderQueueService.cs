@@ -38,6 +38,7 @@ public sealed class RenderQueueService
         public required HighlightItem Highlight { get; init; }
         public int Remaining { get; set; }
         public bool Failed { get; set; }
+        public bool SkipMatchFinalization { get; set; }
     }
 
     private readonly ClipRecorderService _recorder;
@@ -129,8 +130,16 @@ public sealed class RenderQueueService
                     var key = GetMatchKey(it.Highlight);
                     if (!matchStates.TryGetValue(key, out var state))
                     {
-                        state = new MatchRenderState { Highlight = it.Highlight };
+                        state = new MatchRenderState
+                        {
+                            Highlight = it.Highlight,
+                            SkipMatchFinalization = it.SkipMatchFinalization,
+                        };
                         matchStates.Add(key, state);
+                    }
+                    else
+                    {
+                        state.SkipMatchFinalization &= it.SkipMatchFinalization;
                     }
                     state.Remaining += it.Variants.Count;
                 }
@@ -353,6 +362,7 @@ public sealed class RenderQueueService
                         Highlight = items[i].Highlight,
                         Variants = retryVariants,
                         DisableAutoCut = items[i].DisableAutoCut,
+                        SkipMatchFinalization = items[i].SkipMatchFinalization,
                     });
             }
         }
@@ -369,14 +379,14 @@ public sealed class RenderQueueService
 
         state.Remaining = Math.Max(0, state.Remaining - 1);
         if (!succeeded) state.Failed = true;
-        if (state.Remaining != 0 || state.Failed || token.IsCancellationRequested)
+        if (state.Remaining != 0 || state.Failed || token.IsCancellationRequested || state.SkipMatchFinalization)
             return;
 
         try
         {
             // Mark rendered only after all variants/highlights for the match succeed. Demo
             // deletion is optional and is handled against the active archive root.
-            _recorder.FinalizeMatchRender(state.Highlight, settings.DeleteDemoAfterRender, AppendLog);
+            _recorder.FinalizeMatchRenderCore(state.Highlight, settings.DeleteDemoAfterRender, settings.VaultInsteadOfDelete, AppendLog);
         }
         catch (Exception ex)
         {

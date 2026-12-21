@@ -67,6 +67,60 @@ public sealed class RenderServiceTests
         Assert.Same(current, RenderService.ApplyRequestOverrides(current, disabled.RootElement));
     }
 
+    [Fact]
+    public void BuildDeathClipHighlight_UsesReviewWindowAnd64TickFallback()
+    {
+        var parsed = new ParsedMatch(
+            DemoPath: @"C:\demos\match.dem",
+            MatchId: "match123",
+            MapName: "de_mirage",
+            MapDisplay: "Mirage",
+            TickRate: 0,
+            PlaybackTicks: 5000,
+            PlaybackTimeS: 78.1,
+            NetworkProtocol: 14202,
+            MtimeUnix: 1700000000,
+            MtimeStr: "2026-01-01 12:00",
+            Players: [new PlayerInfo(2, 3, "Alice", 76561198000000009UL, 39724289, false)],
+            Rounds: []);
+
+        var h = RenderService.BuildDeathClipHighlight(parsed, 76561198000000009UL, round: 7, tick: 1000, "live_ready");
+        Assert.Equal("Death R7", h.Label);
+        Assert.Equal(1000 - 256, h.StartTick);
+        Assert.Equal(1000 + 64, h.EndTick);
+        Assert.Equal(64.0, h.TickRate);
+        Assert.Equal(["review"], h.SuggestedVariants);
+        Assert.Single(h.Segments);
+        Assert.Equal(new ClipSegment(744, 1064), h.Segments[0]);
+        Assert.Equal("Alice", h.PlayerName);
+        Assert.Equal(3, h.PlayerSpecSlot);
+
+        var clamped = RenderService.BuildDeathClipHighlight(parsed, 76561198000000009UL, round: 1, tick: 50, "live_ready");
+        Assert.Equal(0, clamped.StartTick);
+        Assert.Equal(114, clamped.EndTick);
+
+        var clampedHigh = RenderService.BuildDeathClipHighlight(parsed, 76561198000000009UL, round: 24, tick: 5000, "live_ready");
+        Assert.Equal(5000 - 256, clampedHigh.StartTick);
+        Assert.Equal(5000, clampedHigh.EndTick);
+        Assert.True(clampedHigh.StartTick < clampedHigh.EndTick);
+    }
+
+    [Fact]
+    public void ClampNudge_EnforcesBoundsAndDefaultsNonFiniteToZero()
+    {
+        var high = SettingsService.ClampNudge(99.0, 99.0);
+        Assert.Equal(15.0, high.PreDeltaS);
+        Assert.Equal(15.0, high.PostDeltaS);
+
+        var low = SettingsService.ClampNudge(-99.0, -99.0);
+        Assert.Equal(-10.0, low.PreDeltaS);
+        Assert.Equal(-10.0, low.PostDeltaS);
+
+        var bad = SettingsService.ClampNudge(double.NaN, double.PositiveInfinity);
+        Assert.Equal(0.0, bad.PreDeltaS);
+        Assert.Equal(0.0, bad.PostDeltaS);
+    }
+
     private static RenderRequestItem Item(int protocol, string status) => new()
     {
         Highlight = new HighlightItem { NetworkProtocol = protocol, ProtocolStatus = status },

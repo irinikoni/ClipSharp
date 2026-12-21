@@ -621,9 +621,16 @@ public static partial class SteamEnvironment
             .ToList();
     }
 
-    public static string GetAppDataDir()
+    public static string GetAppDataDir() => GetAppDataDir(create: true);
+
+    public static string GetAppDataDir(bool create)
     {
         var localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        return ResolveAppDataDir(localApp, create);
+    }
+
+    internal static string ResolveAppDataDir(string localApp, bool create)
+    {
         var dir = Path.Combine(localApp, "ClipSharp");
         var legacy = Path.Combine(localApp, "CS2Clipper");
         if (!File.Exists(Path.Combine(dir, "matches.db")) && !File.Exists(Path.Combine(dir, "settings.json")) &&
@@ -631,7 +638,8 @@ public static partial class SteamEnvironment
         {
             return legacy;
         }
-        Directory.CreateDirectory(dir);
+        if (create)
+            Directory.CreateDirectory(dir);
         return dir;
     }
 

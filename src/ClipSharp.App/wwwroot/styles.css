@@ -397,7 +397,7 @@ body.is-maximized .resize-handle { display: none; }
 .hl-table.hide-player-col .col-player { display: none; }
 
 #highlights-table-wrap .hl-table { table-layout: fixed; min-width: 880px; }
-#highlights-table-wrap .hl-table:not(.hide-player-col) { min-width: 1000px; }
+#highlights-table-wrap .hl-table:not(.hide-player-col) { min-width: 1068px; }
 
 .col-chk { width: 32px; text-align: center; }
 .col-match { width: 164px; white-space: nowrap; overflow: hidden; }
@@ -405,11 +405,25 @@ body.is-maximized .resize-handle { display: none; }
 .col-player { width: 112px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .col-info { width: auto; overflow: hidden; }
 .col-span {
-  width: 112px; white-space: nowrap; text-align: right;
+  width: 184px; white-space: nowrap; text-align: right;
   color: var(--muted); font-family: var(--mono); font-size: 11.5px;
 }
+.span-main { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.nudge-tag {
+  font-size: 9.5px; color: var(--accent-hi); background: var(--accent-bg);
+  border: 1px solid var(--accent-bd); border-radius: 2px; padding: 0 4px; line-height: 14px;
+}
+.nudge-inline { display: none; justify-content: flex-end; gap: 2px; margin-top: 2px; }
+.hl-row:hover .nudge-inline, .hl-row:focus-within .nudge-inline, .hl-row.selected .nudge-inline, .hl-row.has-nudge .nudge-inline { display: flex; }
+.nudge-btn {
+  background: var(--bg-canvas); color: var(--muted);
+  border: 1px solid var(--border-hairline); border-radius: 2px;
+  padding: 1px 4px; font-family: var(--mono); font-size: 9.5px; line-height: 13px; cursor: pointer;
+}
+.nudge-btn:hover { color: var(--text); border-color: var(--border-hi); background: var(--bg-elevated); }
 .col-vars { width: 300px; white-space: nowrap; overflow: hidden; }
-.col-act { width: 54px; text-align: right; white-space: nowrap; }
+.col-act { width: 164px; text-align: right; white-space: nowrap; }
+.col-act .btn + .btn { margin-left: 4px; }
 
 .match-top {
   display: flex; align-items: baseline; gap: 6px;
@@ -515,6 +529,8 @@ body.is-maximized .resize-handle { display: none; }
 .var-btn.rec:not(.on) { border-style: dashed; border-color: var(--accent-bd); color: var(--accent-hi); background: var(--accent-bg); }
 
 .tl-row-wrap td { background: rgba(17, 22, 32, 0.55); padding: 6px 14px 8px 40px; border-bottom: 1px solid var(--border-hairline); }
+.nudge-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+.nudge-hint { margin-left: auto; }
 .tl-grid { display: flex; flex-direction: column; gap: 3px; }
 .tl-line {
   display: grid; grid-template-columns: 54px 136px 16px minmax(110px, 160px) 1fr;
@@ -1152,6 +1168,47 @@ body.is-maximized .resize-handle { display: none; }
 .usage-pill {
   font-size: 11px; color: var(--muted); font-family: var(--mono);
   padding: 0 2px;
+}
+
+.health-card { display: flex; flex-direction: column; gap: 10px; }
+.health-head {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+}
+.health-head > div:first-child { display: flex; align-items: baseline; flex-wrap: wrap; gap: 10px; }
+.health-metrics {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-top: 1px solid var(--border-hairline); border-bottom: 1px solid var(--border-hairline);
+}
+.health-metric {
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 7px 10px; border-right: 1px solid var(--border-hairline);
+}
+.health-metric:first-child { padding-left: 0; }
+.health-metric:last-child { border-right: none; padding-right: 0; }
+.health-label {
+  font-family: var(--font-display); font-size: 11px; font-weight: 600;
+  color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em;
+}
+.health-val { font-size: 14px; font-weight: 600; color: var(--text); }
+.health-move-row {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+}
+.health-move-input { flex: 1 1 260px; min-width: 180px; font-family: var(--mono); font-size: 11.5px; }
+.health-hint {
+  display: flex; flex-direction: column; gap: 6px;
+  padding: 8px 10px; border: 1px solid var(--warn-bd); background: var(--warn-bg); border-radius: var(--radius);
+}
+.health-hint-cmd-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.health-cmd {
+  flex: 1 1 260px; margin: 0; padding: 5px 8px; overflow-x: auto;
+  background: var(--bg-canvas); border: 1px solid var(--border-hairline); border-radius: var(--radius);
+  font-size: 11px; color: var(--text);
+}
+@media (max-width: 760px) {
+  .health-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .health-metric:nth-child(2n) { border-right: none; padding-right: 0; }
+  .health-metric:nth-child(n+3) { border-top: 1px solid var(--border-hairline); }
+  .health-metric:nth-child(3) { padding-left: 0; }
 }
 
 /* ==================== 5. SETTINGS (FLAT TACTICAL COLUMNS) ==================== */

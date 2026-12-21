@@ -201,7 +201,7 @@ public static class CoachingEngine
                         m.Map, hp.X, hp.Y, hp.Kind, hp.Side,
                         hp.Round, hp.Weapon, hp.Headshot,
                         hp.OtherX, hp.OtherY, hp.DistM,
-                        hp.Reason, hp.Tip, m.MatchId));
+                        hp.Reason, hp.Tip, m.MatchId, hp.HeldWeapon, hp.Z, hp.Tick));
                     if (heatPts.Count >= 800) break;
                 }
             }

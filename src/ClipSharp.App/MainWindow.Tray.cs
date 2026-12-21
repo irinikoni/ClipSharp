@@ -166,6 +166,9 @@ public sealed partial class MainWindow
         try { _uiShutdownCts.Cancel(); } catch { }
         try { _showWaitHandle?.Unregister(null); } catch { }
         _showWaitHandle = null;
+        try { _actionReadyWaitHandle?.Unregister(null); } catch { }
+        _actionReadyWaitHandle = null;
+        SuiteBridge.DeletePointerIfOwned();
         try { RemoveTrayIcon(); }
         catch (Exception ex) { SafeLog.Error("Tray disposal failed", ex); }
         DisposeWebView();

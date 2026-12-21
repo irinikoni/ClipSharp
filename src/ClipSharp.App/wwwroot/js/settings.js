@@ -6,7 +6,7 @@ const SETTING_KEYS = [
   "trueview", "show_trueview_badge", "xray", "win_panel", "real_names",
   "real_avatars", "match_crosshair", "show_loadout", "show_chat", "show_build_info", "team_hud_color", "mute_music",
   "output_dir", "csgo_dir_override", "archive_root", "proxy_url",
-  "keep_min_kills", "keep_clutch_1vx", "keep_min_score", "delete_demo_after_render", "include_warmup",
+  "keep_min_kills", "keep_clutch_1vx", "keep_min_score", "delete_demo_after_render", "vault_instead_of_delete", "include_warmup",
   "loudnorm", "smart_trim", "auto_cut_dead_time", "auto_snapshot_live",
   "keep_cs2_open", "session_idle_minutes",
   "auto_sync_enabled", "auto_sync_interval_minutes", "launch_on_boot",
@@ -170,6 +170,12 @@ function bindEvents() {
         break;
       }
       case "reset-filters": window.resetFilters(); break;
+      case "vault-restore": window.restoreVaultDemo(d.matchId); break;
+      case "vault-ledger": {
+        const proto = parseInt(d.protocol, 10);
+        window.vaultMatchDemo(d.matchId, d.demoPath, Number.isFinite(proto) ? proto : 0, el);
+        break;
+      }
     }
   });
 
@@ -181,7 +187,7 @@ function bindEvents() {
       btn.setAttribute("aria-selected", "true");
       $(`view-${btn.dataset.tab}`).classList.add("active");
       if (btn.dataset.tab === "clips") refreshClips();
-      if (btn.dataset.tab === "packs") { refreshPacks(); refreshLedger(); }
+      if (btn.dataset.tab === "packs") { refreshPacks(); refreshVault(); refreshLedger(); }
       if (btn.dataset.tab === "settings") refreshGsiStatus();
     });
   });
@@ -282,6 +288,10 @@ function bindEvents() {
   $("btn-sync-now").addEventListener("click", startMatchSync);
   $("btn-sync-cancel").addEventListener("click", () => ipc("sync.cancel").catch((e) => toast(e.message, 4000, "err")));
   $("btn-refresh-packs").addEventListener("click", () => refreshPacks().catch((e) => toast(e.message, 4000, "err")));
+  $("btn-refresh-vault").addEventListener("click", () => refreshVault().catch((e) => toast(e.message, 4000, "err")));
+  $("btn-vault-bulk").addEventListener("click", () => openVaultBulkModal());
+  $("btn-vault-bulk-cancel").addEventListener("click", () => closeModalEl("modal-vault-bulk"));
+  $("btn-vault-bulk-confirm").addEventListener("click", () => confirmVaultBulk());
   $("btn-refresh-ledger").addEventListener("click", () => refreshLedger().catch((e) => toast(e.message, 4000, "err")));
   $("btn-snapshot-live").addEventListener("click", async () => {
     try {
@@ -324,6 +334,23 @@ function bindEvents() {
       refreshPacks().catch(() => {});
     } catch (e) { toast(`GC error: ${e.message}`, 4000, "err"); }
   });
+  $("btn-health-scan")?.addEventListener("click", () => window.scanArchiveHealth());
+  $("btn-health-repair")?.addEventListener("click", () => window.repairArchiveHardlinks());
+  $("btn-archive-move")?.addEventListener("click", () => window.moveArchiveSameVolume());
+  $("btn-archive-move-browse")?.addEventListener("click", async () => {
+    try {
+      const res = await ipc("dialog.browse", { mode: "archive", initial_dir: $("inp-archive-move-dst").value });
+      if (res.result) $("inp-archive-move-dst").value = res.result;
+    } catch (e) { toast(`Browse error: ${e.message}`, 4000, "err"); }
+  });
+  $("btn-archive-move-copy")?.addEventListener("click", async () => {
+    const cmd = $("archive-move-cmd")?.textContent || "";
+    if (!cmd) return;
+    try {
+      await navigator.clipboard.writeText(cmd);
+      toast("Command copied.", 2200, "ok");
+    } catch { toast("Select and copy the command manually.", 3000, "err"); }
+  });
 
   $("btn-scan").addEventListener("click", () => triggerScan().catch((e) => toast(e.message, 4000, "err")));
   $("btn-add-demo").addEventListener("click", async () => {
@@ -353,6 +380,37 @@ function bindEvents() {
   $("btn-clear-sel").addEventListener("click", () => { state.selected.clear(); renderHighlights(); });
 
   $("highlights-list").addEventListener("click", (e) => {
+    const coachBtn = e.target.closest("[data-open-coach]");
+    if (coachBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const mid = coachBtn.dataset.openCoach || "";
+      ipc("suite.open_coach", { match_id: mid }).then((res) => {
+        if (res?.action === "github") toast("CoachSharp not installed. Opened GitHub page.", 3200);
+        else toast("Opened match in CoachSharp.", 2500, "ok");
+      }).catch((err) => toast(`CoachSharp error: ${err.message}`, 4000, "err"));
+      return;
+    }
+    const vaultBtn = e.target.closest("[data-vault-match]");
+    if (vaultBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const proto = parseInt(vaultBtn.dataset.vaultProto || "0", 10);
+      window.vaultMatchDemo(vaultBtn.dataset.vaultMatch || "", vaultBtn.dataset.vaultPath || "", Number.isFinite(proto) ? proto : 0, vaultBtn);
+      return;
+    }
+    const nudgeBtn = e.target.closest("[data-nudge-id]");
+    if (nudgeBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      nudgeHighlight(
+        nudgeBtn.dataset.nudgeId || "",
+        Number(nudgeBtn.dataset.dpre || 0),
+        Number(nudgeBtn.dataset.dpost || 0),
+        nudgeBtn.dataset.nudgeReset === "1"
+      );
+      return;
+    }
     const chk = e.target.closest("[data-check]");
     if (chk) { toggleHighlight(chk.dataset.check, chk.checked); return; }
     const vb = e.target.closest(".var-btn");
@@ -498,6 +556,7 @@ function bindEvents() {
         return;
       }
       if (!$("modal-cs2").classList.contains("hidden")) { clearRenderAcquisition(); closeModalEl("modal-cs2"); return; }
+      if (!$("modal-vault-bulk").classList.contains("hidden")) { closeModalEl("modal-vault-bulk"); return; }
       if (!$("modal-setup").classList.contains("hidden")) { closeModalEl("modal-setup"); return; }
       if (!$("warnings-popover").classList.contains("hidden")) { $("warnings-popover").classList.add("hidden"); return; }
     }

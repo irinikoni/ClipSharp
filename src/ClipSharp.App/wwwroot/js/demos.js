@@ -42,6 +42,7 @@ async function refetchHighlightsInstant() {
 function applyScanResponse(data) {
   state.demosScanned = (data.demos || []).length;
   state.highlights = data.highlights || [];
+  state.nudges = data.nudges || {};
   state.highlightIndex.clear();
   for (const h of state.highlights) state.highlightIndex.set(h.id, h);
   for (const hid of Array.from(state.selected.keys())) {
@@ -49,6 +50,64 @@ function applyScanResponse(data) {
   }
   populatePlayerDropdown(data.players || [], data.default_player);
   renderHighlights();
+}
+
+function clampNudgeDelta(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(-10, Math.min(15, Math.round(n * 10) / 10));
+}
+
+function getHighlightNudge(hid) {
+  const map = state.nudges || {};
+  if (Object.prototype.hasOwnProperty.call(map, hid)) {
+    const x = map[hid];
+    return { pre_delta_s: clampNudgeDelta(x.pre_delta_s), post_delta_s: clampNudgeDelta(x.post_delta_s) };
+  }
+  const lower = String(hid || "").toLowerCase();
+  for (const [k, x] of Object.entries(map)) {
+    if (k.toLowerCase() === lower && x) {
+      return { pre_delta_s: clampNudgeDelta(x.pre_delta_s), post_delta_s: clampNudgeDelta(x.post_delta_s) };
+    }
+  }
+  return { pre_delta_s: 0, post_delta_s: 0 };
+}
+
+function formatNudgeDelta(v) {
+  if (!v) return "0s";
+  return `${v > 0 ? "+" : ""}${v}s`;
+}
+
+async function nudgeHighlight(hid, dPre, dPost, reset = false) {
+  if (!hid) return;
+  const prev = getHighlightNudge(hid);
+  const nextPre = reset ? 0 : clampNudgeDelta(prev.pre_delta_s + dPre);
+  const nextPost = reset ? 0 : clampNudgeDelta(prev.post_delta_s + dPost);
+  if (nextPre === prev.pre_delta_s && nextPost === prev.post_delta_s) return;
+
+  const seq = ++state.nudgeSeq;
+  const prevMap = { ...(state.nudges || {}) };
+  if (nextPre === 0 && nextPost === 0) delete state.nudges[hid];
+  else state.nudges[hid] = { pre_delta_s: nextPre, post_delta_s: nextPost };
+  const h = state.highlightIndex.get(hid);
+  if (h) {
+    const diff = (nextPre - prev.pre_delta_s) + (nextPost - prev.post_delta_s);
+    h.est_duration_s = Math.max(0.1, Math.round((Number(h.est_duration_s || 0) + diff) * 10) / 10);
+  }
+  renderHighlights();
+
+  try {
+    const res = await ipc("highlight.set_nudge", { id: hid, pre_delta_s: nextPre, post_delta_s: nextPost });
+    if (seq !== state.nudgeSeq) return;
+    if (res && res.nudges) state.nudges = res.nudges;
+    await refetchHighlightsInstant();
+  } catch (e) {
+    if (seq === state.nudgeSeq) {
+      state.nudges = prevMap;
+      await refetchHighlightsInstant();
+    }
+    toast(`Nudge error: ${e.message}`, 4000, "err");
+  }
 }
 
 function populatePlayerDropdown(players, defaultPlayer) {
@@ -88,7 +147,7 @@ function getFilteredHighlights() {
   if (q) {
     list = list.filter((h) => {
       const aliases = aliasesForSid(h.player_steamid64).join(" ");
-      const hay = `${h.map_display} ${h.map} r${h.round} ${h.player_name} ${aliases} ${h.weapons.join(" ")} ${h.tags.join(" ")} ${h.kills.map((k) => killField(k, "victim", "Victim") ?? "").join(" ")}`.toLowerCase();
+      const hay = `${h.match_id || ""} ${h.map_display} ${h.map} r${h.round} ${h.player_name} ${aliases} ${h.weapons.join(" ")} ${h.tags.join(" ")} ${h.kills.map((k) => killField(k, "victim", "Victim") ?? "").join(" ")}`.toLowerCase();
       return hay.includes(q);
     });
   }
@@ -230,8 +289,25 @@ function renderHighlights() {
 
     const renderedHtml = h.is_rendered ? `<span class="rendered-tag" title="Already rendered">✓</span>` : "";
     const cutHtml = h.has_dead_time_cut ? `<span class="cut-tag" title="Auto-cuts long dead gap between kills">TIGHT</span>` : "";
+    const nudge = getHighlightNudge(h.id);
+    const hasNudge = nudge.pre_delta_s !== 0 || nudge.post_delta_s !== 0;
+    const nudgeBadge = hasNudge
+      ? `<span class="nudge-tag" title="Saved start/end nudge">${esc(`Pre ${formatNudgeDelta(nudge.pre_delta_s)} · Post ${formatNudgeDelta(nudge.post_delta_s)}`)}</span>`
+      : "";
+    const nudgeInline = `<div class="nudge-inline">`
+      + `<button class="nudge-btn" type="button" data-nudge-id="${esc(h.id)}" data-dpre="-2" title="Trim 2s off start">Pre -2s</button>`
+      + `<button class="nudge-btn" type="button" data-nudge-id="${esc(h.id)}" data-dpre="2" title="Add 2s before start">+2s</button>`
+      + `<button class="nudge-btn" type="button" data-nudge-id="${esc(h.id)}" data-dpost="-2" title="Trim 2s off end">Post -2s</button>`
+      + `<button class="nudge-btn" type="button" data-nudge-id="${esc(h.id)}" data-dpost="2" title="Add 2s after end">+2s</button>`
+      + `</div>`;
+    const coachBtn = h.match_id
+      ? `<button class="btn btn-sm btn-row-coach" type="button" data-open-coach="${esc(h.match_id)}" title="Open this match in CoachSharp">Coach</button>`
+      : "";
+    const vaultBtn = h.match_id && h.demo_path
+      ? `<button class="btn btn-sm btn-row-vault" type="button" data-vault-match="${esc(h.match_id)}" data-vault-path="${esc(h.demo_path)}" data-vault-proto="${esc(h.network_protocol ?? 0)}" title="Compress .dem to lossless .dem.gz in vault">Vault</button>`
+      : "";
     rows.push(`
-      <tr class="hl-row ${isSel ? "selected" : ""}" data-row-id="${esc(h.id)}">
+      <tr class="hl-row ${isSel ? "selected" : ""} ${hasNudge ? "has-nudge" : ""}" data-row-id="${esc(h.id)}">
         <td class="col-chk"><input type="checkbox" data-check="${esc(h.id)}" ${isSel ? "checked" : ""} /></td>
         <td class="col-match">
           <div class="match-top"><span class="match-name">${esc(h.map_display)} <span class="match-sep">·</span> R${h.round}</span><span class="match-date">${esc(h.mtime_str.slice(5))}</span></div>
@@ -240,9 +316,9 @@ function renderHighlights() {
         <td class="col-kills"><span class="k-tag ${kCls}">${esc(h.label)}</span></td>
         <td class="col-player" title="${esc(h.player_name)}">${esc(h.player_name)}</td>
         <td class="col-info"><div class="info-main">${weaponsHtml}${hsTag}${tagsHtml}</div></td>
-        <td class="col-span num" title="Kill span / estimated clip duration">${h.span_s}s / ~${h.est_duration_s}s</td>
+        <td class="col-span num" title="Kill span / estimated clip duration"><div class="span-main"><span>${h.span_s}s / ~${h.est_duration_s}s</span>${nudgeBadge}</div>${nudgeInline}</td>
         <td class="col-vars"><div class="var-cell"><div class="var-summary">${summaryHtml}</div><div class="var-toggles">${varHtml}</div></div></td>
-        <td class="col-act"><button class="btn btn-sm" data-tl="${esc(h.id)}">${isExp ? "Hide" : "Kills"}</button></td>
+        <td class="col-act">${coachBtn}${vaultBtn}<button class="btn btn-sm" data-tl="${esc(h.id)}">${isExp ? "Hide" : "Kills"}</button></td>
       </tr>`);
 
     if (isExp) {
@@ -261,7 +337,16 @@ function renderHighlights() {
         const victim = killField(k, "victim", "Victim") || "";
         return `<div class="tl-line"><span class="tl-gap">${esc(g)}</span><span class="tl-wpn">${wIco}<span>${esc(wName)}</span></span><span class="tl-arr">→</span><span>${esc(victim)}</span><span class="tl-tags">${tagHtml}</span></div>`;
       }).join("");
-      rows.push(`<tr class="tl-row-wrap"><td colspan="${hidePlayer ? 7 : 8}"><div class="tl-grid">${tlLines}</div></td></tr>`);
+      const nudgeBar = `<div class="nudge-bar">`
+        + `<span class="meta-text">Bounds: Pre ${esc(formatNudgeDelta(nudge.pre_delta_s))} · Post ${esc(formatNudgeDelta(nudge.post_delta_s))} · ~${esc(h.est_duration_s)}s</span>`
+        + `<button class="btn btn-sm" type="button" data-nudge-id="${esc(h.id)}" data-dpre="-2">Pre -2s</button>`
+        + `<button class="btn btn-sm" type="button" data-nudge-id="${esc(h.id)}" data-dpre="2">Pre +2s</button>`
+        + `<button class="btn btn-sm" type="button" data-nudge-id="${esc(h.id)}" data-dpost="-2">Post -2s</button>`
+        + `<button class="btn btn-sm" type="button" data-nudge-id="${esc(h.id)}" data-dpost="2">Post +2s</button>`
+        + `${hasNudge ? `<button class="btn btn-sm" type="button" data-nudge-id="${esc(h.id)}" data-nudge-reset="1">Reset</button>` : ""}`
+        + `<span class="meta-text nudge-hint">Review death clips: ~25s cold · ~10s warm</span>`
+        + `</div>`;
+      rows.push(`<tr class="tl-row-wrap"><td colspan="${hidePlayer ? 7 : 8}">${nudgeBar}<div class="tl-grid">${tlLines}</div></td></tr>`);
     }
   }
   tbody.innerHTML = rows.join("");

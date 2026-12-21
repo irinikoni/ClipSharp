@@ -289,49 +289,62 @@ internal sealed class ScanService : IAppWorker
 
             if (toParse.Count > 0)
             {
-                // Parse uncached demos in parallel (bounded to ProcessorCount/2, max 4) to keep
-                // peak RAM tight while utilizing multiple CPU cores on NVMe/SSD drives.
-                await Parallel.ForEachAsync(
-                    toParse,
-                    new ParallelOptions { MaxDegreeOfParallelism = maxParallel, CancellationToken = ct },
-                    async (item, itemCt) =>
-                    {
-                        var (fp, fi) = item;
-                        lock (_scanGate) _scanMessage = $"Parsing {fi.Name}";
-                        try
+                int ledgerWrites = 0;
+                try
+                {
+                    // Parse uncached demos in parallel (bounded to ProcessorCount/2, max 4) to keep
+                    // peak RAM tight while utilizing multiple CPU cores on NVMe/SSD drives.
+                    await Parallel.ForEachAsync(
+                        toParse,
+                        new ParallelOptions { MaxDegreeOfParallelism = maxParallel, CancellationToken = ct },
+                        async (item, itemCt) =>
                         {
-                            var parsed = await _registry.Analyzer.ParseAsync(fp, incWarmup, itemCt).ConfigureAwait(false);
-                            if (parsed.PlayerStats is { Count: > 0 })
+                            var (fp, fi) = item;
+                            lock (_scanGate) _scanMessage = $"Parsing {fi.Name}";
+                            try
                             {
-                                try { _registry.Ledger.UpsertPlayerMatchStats(parsed.PlayerStats); }
-                                catch (Exception lex) { AppLog.Warn($"Coaching stats save skipped for {fp}: {lex.Message}"); }
-                            }
-                            var cachedMatch = parsed.PlayerStats is { Count: > 0 }
-                                ? parsed with { PlayerStats = null }
-                                : parsed;
-                            lock (_scanGate)
-                            {
-                                _parsedCache[fp] = (fi.Length, fi.LastWriteTimeUtc.Ticks, incWarmup, cachedMatch);
-                                while (_parsedCache.Count > MaxParsedCacheEntries)
+                                var parsed = await _registry.Analyzer.ParseAsync(fp, incWarmup, itemCt).ConfigureAwait(false);
+                                if (parsed.PlayerStats is { Count: > 0 })
                                 {
-                                    var victim = _parsedCache.Keys.FirstOrDefault(k => !string.Equals(k, fp, StringComparison.OrdinalIgnoreCase));
-                                    if (victim == null) break;
-                                    _parsedCache.Remove(victim);
+                                    try
+                                    {
+                                        _registry.Ledger.UpsertPlayerMatchStats(parsed.PlayerStats);
+                                        Interlocked.Increment(ref ledgerWrites);
+                                    }
+                                    catch (Exception lex) { AppLog.Warn($"Coaching stats save skipped for {fp}: {lex.Message}"); }
+                                }
+                                var cachedMatch = parsed.PlayerStats is { Count: > 0 }
+                                    ? parsed with { PlayerStats = null }
+                                    : parsed;
+                                lock (_scanGate)
+                                {
+                                    _parsedCache[fp] = (fi.Length, fi.LastWriteTimeUtc.Ticks, incWarmup, cachedMatch);
+                                    while (_parsedCache.Count > MaxParsedCacheEntries)
+                                    {
+                                        var victim = _parsedCache.Keys.FirstOrDefault(k => !string.Equals(k, fp, StringComparison.OrdinalIgnoreCase));
+                                        if (victim == null) break;
+                                        _parsedCache.Remove(victim);
+                                    }
                                 }
                             }
-                        }
-                        catch (OperationCanceledException) when (itemCt.IsCancellationRequested) { throw; }
-                        catch (Exception ex)
-                        {
-                            lock (_scanGate) _parsedCache.Remove(fp);
-                            AppLog.Warn($"Failed to parse {fp}: {ex.Message}");
-                        }
-                        finally
-                        {
-                            var done = Interlocked.Increment(ref processedCount);
-                            lock (_scanGate) _scanDone = done;
-                        }
-                    }).ConfigureAwait(false);
+                            catch (OperationCanceledException) when (itemCt.IsCancellationRequested) { throw; }
+                            catch (Exception ex)
+                            {
+                                lock (_scanGate) _parsedCache.Remove(fp);
+                                AppLog.Warn($"Failed to parse {fp}: {ex.Message}");
+                            }
+                            finally
+                            {
+                                var done = Interlocked.Increment(ref processedCount);
+                                lock (_scanGate) _scanDone = done;
+                            }
+                        }).ConfigureAwait(false);
+                }
+                finally
+                {
+                    if (Interlocked.Exchange(ref ledgerWrites, 0) > 0)
+                        SuiteBridge.SignalLedgerUpdated();
+                }
                 // Reclaim transient DemoFile LOH/Gen2 buffers and working-set pages promptly.
                 HardwareAutoTuner.TrimWorkingSet();
             }
@@ -472,12 +485,19 @@ internal sealed class ScanService : IAppWorker
 
             foreach (var h in extracted)
             {
-                h.IsRendered = renderedIds.Contains(h.MatchId);
-                h.ExportedVariants = ClipRecorderService.FindExportedVariants(h, exportedNames, ExportVariantIds);
-                if (playerStats.TryGetValue(h.PlayerSteamId64, out var ps))
-                    playerStats[h.PlayerSteamId64] = (ps.Name, ps.Matches, ps.Clips + 1, ps.Aliases);
+                var item = h;
+                var nudge = _registry.Settings.Current.GetHighlightNudge(item.Id);
+                if (nudge != null && (nudge.PreDeltaS != 0.0 || nudge.PostDeltaS != 0.0))
+                {
+                    var maxTick = m.PlaybackTicks > 0 ? m.PlaybackTicks : Math.Max(item.EndTick, item.StartTick + 1);
+                    item = DemoAnalyzer.ApplyHighlightNudge(item, nudge.PreDeltaS, nudge.PostDeltaS, maxTick);
+                }
+                item.IsRendered = renderedIds.Contains(item.MatchId);
+                item.ExportedVariants = ClipRecorderService.FindExportedVariants(item, exportedNames, ExportVariantIds);
+                if (playerStats.TryGetValue(item.PlayerSteamId64, out var ps))
+                    playerStats[item.PlayerSteamId64] = (ps.Name, ps.Matches, ps.Clips + 1, ps.Aliases);
+                highlights.Add(item);
             }
-            highlights.AddRange(extracted);
         }
 
         var sortedHl = highlights.OrderByDescending(h => h.Score).ThenByDescending(h => h.Mtime).ToList();
@@ -508,6 +528,7 @@ internal sealed class ScanService : IAppWorker
             ["scan"] = new JsonObject { ["running"] = running, ["done"] = done, ["total"] = total, ["message"] = msg },
             ["demos"] = demosArr,
             ["highlights"] = JsonSerializer.SerializeToNode(sortedHl, CoreJsonContext.Default.ListHighlightItem),
+            ["nudges"] = JsonSerializer.SerializeToNode(_registry.Settings.Current.HighlightNudges, CoreJsonContext.Default.DictionaryStringHighlightNudge),
             ["players"] = playersArr,
             ["default_player"] = localSids.Count > 0 ? "" : "__all__",
         };

@@ -41,6 +41,7 @@ function variantChipLabel(filename) {
   if (/_fragmovie(?:_copy\d+)?$/i.test(stem)) return "Frag";
   if (/_cinematic(?:_copy\d+)?$/i.test(stem)) return "Cine";
   if (/_slowmo(?:_copy\d+)?$/i.test(stem)) return "0.5x";
+  if (/_review(?:_copy\d+)?$/i.test(stem)) return "Review";
   if (/^hype_/i.test(stem)) {
     const hm = stem.match(/_(regular|aura|collage)$/i);
     if (hm) return hm[1][0].toUpperCase() + hm[1].slice(1).toLowerCase();

@@ -16,6 +16,7 @@ public static class VariantDefinitions
         new("fragmovie", "Frag", "Killfeed-only HUD, no radar, vibrant grade, 75% Gaussian blur.", false),
         new("cinematic", "Cine", "Clean no-HUD look captured with HUD and radar disabled.", false),
         new("slowmo", "0.5x", "Half-speed 60 FPS slow-mo generated from raw capture (no extra CS2 launch).", true),
+        new("review", "Review", "Quick review clip without blur, keeping current resolution (~25s cold · ~10s warm).", false),
     ];
 
     public static AppSettings ApplyVariantOverrides(AppSettings baseSettings, string variantId)
@@ -44,6 +45,9 @@ public static class VariantDefinitions
                 s.Radar = "off";
                 break;
             case "slowmo":
+                break;
+            case "review":
+                s.Blur = false;
                 break;
         }
         return s;

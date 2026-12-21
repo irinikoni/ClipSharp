@@ -2,6 +2,19 @@ using System.Text.Json.Serialization;
 
 namespace ClipSharp.Core.Config;
 
+public sealed record HighlightNudge(
+    [property: JsonPropertyName("pre_delta_s")] double PreDeltaS = 0.0,
+    [property: JsonPropertyName("post_delta_s")] double PostDeltaS = 0.0)
+{
+    public const double MinDeltaS = -10.0;
+    public const double MaxDeltaS = 15.0;
+
+    public static double ClampDelta(double value) =>
+        double.IsFinite(value) ? Math.Clamp(value, MinDeltaS, MaxDeltaS) : 0.0;
+
+    public HighlightNudge Clamped() => new(ClampDelta(PreDeltaS), ClampDelta(PostDeltaS));
+}
+
 public sealed class AppSettings
 {
     [JsonPropertyName("graphics_preset")] public string GraphicsPreset { get; set; } = "max-fast";
@@ -54,6 +67,7 @@ public sealed class AppSettings
     [JsonPropertyName("keep_clutch_1vx")] public int KeepClutch1vX { get; set; } = 2;
     [JsonPropertyName("keep_min_score")] public int KeepMinScore { get; set; } = 60;
     [JsonPropertyName("delete_demo_after_render")] public bool DeleteDemoAfterRender { get; set; } = false;
+    [JsonPropertyName("vault_instead_of_delete")] public bool VaultInsteadOfDelete { get; set; } = false;
 
     // Always-Ready Archive settings
     [JsonPropertyName("archive_root")] public string ArchiveRoot { get; set; } = "";
@@ -65,6 +79,22 @@ public sealed class AppSettings
     [JsonPropertyName("smart_trim")] public bool SmartTrim { get; set; } = true;
     [JsonPropertyName("auto_cut_dead_time")] public bool AutoCutDeadTime { get; set; } = true;
     [JsonPropertyName("auto_snapshot_live")] public bool AutoSnapshotLive { get; set; } = true;
+    [JsonPropertyName("highlight_nudges")] public Dictionary<string, HighlightNudge> HighlightNudges { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public HighlightNudge? GetHighlightNudge(string? highlightId)
+    {
+        if (string.IsNullOrWhiteSpace(highlightId) || HighlightNudges == null || HighlightNudges.Count == 0)
+            return null;
+        var key = highlightId.Trim();
+        if (HighlightNudges.TryGetValue(key, out var exact))
+            return exact;
+        foreach (var kv in HighlightNudges)
+        {
+            if (string.Equals(kv.Key, key, StringComparison.OrdinalIgnoreCase))
+                return kv.Value;
+        }
+        return null;
+    }
 
     // Fast re-takes: keep the render CS2 process open after a batch so rendering the same
     // replay again rolls the demo back and re-records with the new settings instead of

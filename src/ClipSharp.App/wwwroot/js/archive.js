@@ -335,12 +335,259 @@ window.removeExtraBuild = async function (csgoDir, deleteFiles) {
   } catch (e) { toast(`Error: ${e.message}`, 5000); }
 };
 
+function formatGiB(bytes) {
+  const b = Number(bytes || 0);
+  return `${(b / (1024 * 1024 * 1024)).toFixed(2)} GiB`;
+}
+
+function renderArchiveHealthReport(r) {
+  if (!r) return;
+  $("health-logical").textContent = formatGiB(r.logical_bytes);
+  $("health-unique").textContent = formatGiB(r.unique_bytes);
+  $("health-saved").textContent = formatGiB(r.hardlink_savings_bytes);
+  const recEl = $("health-reclaimable");
+  recEl.textContent = formatGiB(r.reclaimable_duplicate_bytes);
+  recEl.classList.toggle("st-miss", Number(r.reclaimable_duplicate_bytes || 0) > 0);
+  const parts = [`${r.scanned_files || 0} files scanned`];
+  if (Number(r.duplicate_group_count || 0) > 0) {
+    parts.push(`${r.duplicate_file_count} dup (${r.duplicate_group_count} group${r.duplicate_group_count === 1 ? "" : "s"})`);
+  } else {
+    parts.push("no duplicates");
+  }
+  if (Number(r.mutable_skipped_files || 0) > 0) parts.push(`${r.mutable_skipped_files} mutable skipped`);
+  if (Number(r.overlay_unique_bytes || 0) > 0) parts.push(`overlays ${formatGiB(r.overlay_unique_bytes)}`);
+  if (Number(r.skipped_errors || 0) > 0) parts.push(`${r.skipped_errors} skipped/err`);
+  $("health-status-msg").textContent = parts.join(" · ");
+}
+
+function setArchiveHealthBusy(busy) {
+  const scanBtn = $("btn-health-scan");
+  const repairBtn = $("btn-health-repair");
+  const moveBtn = $("btn-archive-move");
+  if (scanBtn) scanBtn.disabled = busy;
+  if (repairBtn) repairBtn.disabled = busy;
+  if (moveBtn) moveBtn.disabled = busy;
+}
+
+window.scanArchiveHealth = async function () {
+  setArchiveHealthBusy(true);
+  $("health-status-msg").textContent = "Scanning anchors and pool...";
+  try {
+    const report = await ipc("archive.health.scan");
+    renderArchiveHealthReport(report);
+    toast(
+      Number(report.reclaimable_duplicate_bytes || 0) > 0
+        ? `Found ${formatGiB(report.reclaimable_duplicate_bytes)} reclaimable.`
+        : "Archive hardlinks look clean.",
+      3500,
+      "ok"
+    );
+  } catch (e) {
+    $("health-status-msg").textContent = `Scan error: ${e.message}`;
+    toast(`Health scan error: ${e.message}`, 5000, "err");
+  } finally {
+    setArchiveHealthBusy(false);
+  }
+};
+
+window.repairArchiveHardlinks = async function () {
+  if (!confirm("Deduplicate identical non-mutable files in anchors and pool using SHA-256 verified hardlinks? Overlays and mutable runtime files are skipped.")) {
+    return;
+  }
+  setArchiveHealthBusy(true);
+  $("health-status-msg").textContent = "Verifying SHA-256 and repairing hardlinks...";
+  try {
+    const res = await ipc("archive.health.repair");
+    const errPart = Number(res.skipped_errors || 0) > 0 ? `, ${res.skipped_errors} skipped/err` : "";
+    const msg = `Repaired ${res.repaired_files || 0} file(s) (${formatGiB(res.reclaimed_bytes)} reclaimed${errPart}).`;
+    $("health-status-msg").textContent = msg;
+    toast(msg, 4500, Number(res.skipped_errors || 0) > 0 ? "info" : "ok");
+    const report = await ipc("archive.health.scan");
+    renderArchiveHealthReport(report);
+    refreshPacks().catch(() => {});
+  } catch (e) {
+    $("health-status-msg").textContent = `Repair error: ${e.message}`;
+    toast(`Repair error: ${e.message}`, 5000, "err");
+  } finally {
+    setArchiveHealthBusy(false);
+  }
+};
+
+window.moveArchiveSameVolume = async function () {
+  const input = $("inp-archive-move-dst");
+  const dst = input ? input.value.trim() : "";
+  if (!dst) {
+    toast("Enter a destination folder path.", 3500, "err");
+    input?.focus();
+    return;
+  }
+  const hintBox = $("archive-move-hint-box");
+  const hintMsg = $("archive-move-hint-msg");
+  const cmdEl = $("archive-move-cmd");
+  hintBox.classList.add("hidden");
+  setArchiveHealthBusy(true);
+  try {
+    const res = await ipc("archive.move_same_volume", { destination: dst });
+    if (res.ok) {
+      $("archive-root-label").textContent = res.destination || dst;
+      if ($("cfg-archive_root")) $("cfg-archive_root").value = res.destination || dst;
+      toast(`Archive moved to ${res.destination}.`, 4000, "ok");
+      await refreshStatus(false).catch(() => {});
+      await refreshPacks().catch(() => {});
+      await refreshVault().catch(() => {});
+      await refreshLedger().catch(() => {});
+      return;
+    }
+    hintMsg.textContent = res.message || "Move refused.";
+    if (res.command_hint) {
+      cmdEl.textContent = res.command_hint;
+      cmdEl.classList.remove("hidden");
+      $("btn-archive-move-copy").classList.remove("hidden");
+    } else {
+      cmdEl.textContent = "";
+      cmdEl.classList.add("hidden");
+      $("btn-archive-move-copy").classList.add("hidden");
+    }
+    hintBox.classList.remove("hidden");
+    toast(res.cross_volume ? "Cross-volume move refused. See copy command below." : (res.message || "Move refused."), 5000, "err");
+  } catch (e) {
+    toast(`Move error: ${e.message}`, 5000, "err");
+  } finally {
+    setArchiveHealthBusy(false);
+  }
+};
+
+async function refreshVault() {
+  try {
+    const data = await ipc("vault.list");
+    const items = data.items || [];
+    state.vaultBulk = data.bulk_candidates || { count: 0, bytes: 0, estimated_vault_bytes: 0 };
+    const chip = $("vault-count-chip");
+    if (chip) chip.textContent = String(data.count || 0);
+    const note = $("vault-meta-note");
+    if (note) {
+      const totalTxt = formatArchiveBytes(data.total_compressed_bytes || 0);
+      note.textContent = items.length
+        ? `${totalTxt} stored · lossless .dem.gz (~72% of raw; CS2 demos are Snappy-compressed)`
+        : "Lossless .dem.gz (~72% of raw size; CS2 demos are Snappy-compressed)";
+    }
+    const tbody = $("vault-list");
+    if (!tbody) return;
+    tbody.innerHTML = items.length
+      ? items.map((v) => {
+        const s = (v.status || "").toLowerCase();
+        const cls = s === "kept" || s === "rendered" ? "live_ready" : s === "discarded" ? "discarded" : s === "expired" ? "expired" : "unknown";
+        const sizeCell = v.exists === false ? `<span class="st-err">Missing</span>` : formatArchiveBytes(v.compressed_bytes);
+        const btn = v.exists === false
+          ? ""
+          : `<button class="btn btn-sm" data-action="vault-restore" data-match-id="${esc(v.match_id)}">Restore</button>`;
+        return `
+        <tr>
+          <td class="mono">${esc(v.match_id)}</td>
+          <td>${esc(v.map || "unknown")}</td>
+          <td class="mono">${v.protocol || "-"}</td>
+          <td><span class="proto-badge ${cls}">${esc(v.status || "kept")}</span></td>
+          <td class="mono">${esc(v.orig_name || "")}</td>
+          <td class="mono">${sizeCell}</td>
+          <td class="col-act">${btn}</td>
+        </tr>`;
+      }).join("")
+      : `<tr><td colspan="7" class="meta-text" style="text-align:center;padding:14px;">No vaulted demos.</td></tr>`;
+  } catch (e) {
+    toast(`Vault error: ${e.message}`, 4000, "err");
+  }
+}
+
+async function openVaultBulkModal() {
+  openModalEl("modal-vault-bulk");
+  const summary = $("vault-bulk-summary");
+  const confirmBtn = $("btn-vault-bulk-confirm");
+  summary.textContent = "Checking non-highlight demos...";
+  confirmBtn.disabled = true;
+  try {
+    const data = await ipc("vault.list");
+    const bulk = data.bulk_candidates || { count: 0, bytes: 0, estimated_vault_bytes: 0 };
+    state.vaultBulk = bulk;
+    if (!bulk.count) {
+      summary.textContent = "No unvaulted non-highlight demos found in your archive.";
+      return;
+    }
+    const curGb = (Number(bulk.bytes || 0) / 1e9).toFixed(2);
+    const estGb = (Number(bulk.estimated_vault_bytes || 0) / 1e9).toFixed(2);
+    summary.textContent = `${bulk.count} non-highlight demo${bulk.count === 1 ? "" : "s"}\nCurrent size: ${curGb} GB\nEstimated .dem.gz: ~${estGb} GB (~72%, CS2 demos are internally Snappy-compressed)\n\nEach demo is verified via SHA-256 before removing the raw .dem.`;
+    confirmBtn.disabled = false;
+  } catch (e) {
+    summary.textContent = `Error: ${e.message}`;
+  }
+}
+
+async function confirmVaultBulk() {
+  const btn = $("btn-vault-bulk-confirm");
+  btn.disabled = true;
+  try {
+    const res = await ipc("vault.compress_bulk");
+    const savedBytes = Math.max(0, Number(res.bytes_before || 0) - Number(res.bytes_after || 0));
+    const msg = res.failed_count > 0
+      ? `Vaulted ${res.vaulted_count}, failed ${res.failed_count} (${formatArchiveBytes(savedBytes)} saved).`
+      : `Vaulted ${res.vaulted_count} demo${res.vaulted_count === 1 ? "" : "s"} (${formatArchiveBytes(savedBytes)} saved).`;
+    toast(msg, 4500, res.failed_count > 0 ? "err" : "ok");
+    closeModalEl("modal-vault-bulk");
+    await refreshVault();
+    await refreshLedger();
+    await refreshPacks();
+    if (typeof refetchHighlightsInstant === "function" && state.demosScanned > 0) refetchHighlightsInstant();
+  } catch (e) {
+    toast(`Bulk vault error: ${e.message}`, 5000, "err");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+window.vaultMatchDemo = async function (matchId, demoPath, protocol, btnEl = null) {
+  if (!matchId) return;
+  if (btnEl) btnEl.disabled = true;
+  try {
+    const entry = await ipc("vault.compress", {
+      match_id: matchId,
+      demo_path: demoPath || null,
+      protocol: Number.isFinite(Number(protocol)) ? Number(protocol) : 0,
+    });
+    toast(`Vaulted ${entry.orig_name || matchId} (${formatArchiveBytes(entry.compressed_bytes)}).`, 3500, "ok");
+    refreshVault().catch(() => {});
+    refreshLedger().catch(() => {});
+    refreshPacks().catch(() => {});
+    if (typeof refetchHighlightsInstant === "function" && state.demosScanned > 0) refetchHighlightsInstant();
+  } catch (e) {
+    toast(`Vault error: ${e.message}`, 5000, "err");
+    if (btnEl) btnEl.disabled = false;
+  }
+};
+
+window.restoreVaultDemo = async function (matchId) {
+  if (!matchId) return;
+  try {
+    const res = await ipc("vault.restore", { match_id: matchId });
+    toast(`Restored ${res.restored_path}.`, 4000, "ok");
+    refreshVault().catch(() => {});
+    refreshLedger().catch(() => {});
+    refreshPacks().catch(() => {});
+    if (typeof triggerScan === "function") triggerScan().catch(() => {});
+  } catch (e) {
+    toast(`Restore error: ${e.message}`, 5000, "err");
+  }
+};
+
 async function refreshLedger() {
   const rows = await ipc("ledger.list");
   $("ledger-list").innerHTML = rows.length
     ? rows.map((r) => {
       const s = (r.status || "").toLowerCase();
       const cls = s === "kept" || s === "rendered" ? "live_ready" : s === "discarded" ? "discarded" : s === "expired" ? "expired" : "unknown";
+      const act = r.vault_path
+        ? `<button class="btn btn-sm" data-action="vault-restore" data-match-id="${esc(r.match_id)}">Restore</button>`
+        : r.dem_path
+          ? `<button class="btn btn-sm" data-action="vault-ledger" data-match-id="${esc(r.match_id)}" data-demo-path="${esc(r.dem_path)}" data-protocol="${esc(r.network_protocol || 0)}">Vault</button>`
+          : "";
       return `
       <tr>
         <td class="mono">${esc(r.match_id)}</td>
@@ -349,8 +596,9 @@ async function refreshLedger() {
         <td><span class="proto-badge ${cls}">${esc(r.status)}</span></td>
         <td class="mono">${r.best_kills}K / ${r.best_score}</td>
         <td>${esc((r.best_tags || []).join(", "))}</td>
+        <td class="col-act">${act}</td>
       </tr>`;
     }).join("")
-    : `<tr><td colspan="6" class="meta-text" style="text-align:center;padding:18px;">No synced matches yet.</td></tr>`;
+    : `<tr><td colspan="7" class="meta-text" style="text-align:center;padding:18px;">No synced matches yet.</td></tr>`;
 }
 

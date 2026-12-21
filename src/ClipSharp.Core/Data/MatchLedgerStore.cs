@@ -24,7 +24,10 @@ public sealed record MatchRecord(
     int BestKills,
     string BestTagsJson,
     string? DemPath,
-    string? SummaryJson);
+    string? SummaryJson,
+    string? VaultPath = null,
+    string? VaultSha256 = null,
+    string? VaultOrigName = null);
 
 public sealed record InstalledPackRecord(
     string PackId,
@@ -50,10 +53,13 @@ public sealed class MatchLedgerStore : IDisposable
         EnsureSchema();
     }
 
-    private SqliteConnection Open()
+    internal SqliteConnection Open()
     {
         var c = new SqliteConnection(_connString);
         c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "PRAGMA busy_timeout=5000;";
+        cmd.ExecuteNonQuery();
         return c;
     }
 
@@ -109,8 +115,74 @@ public sealed class MatchLedgerStore : IDisposable
                 CREATE INDEX IF NOT EXISTS idx_pms_map ON player_match_stats(map);
                 """;
             cmd.ExecuteNonQuery();
+            EnsureVaultColumns(conn);
         }
         RepairCoachPlayedAt();
+    }
+
+    private static void EnsureVaultColumns(SqliteConnection conn)
+    {
+        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var info = conn.CreateCommand())
+        {
+            info.CommandText = "PRAGMA table_info(matches);";
+            using var rd = info.ExecuteReader();
+            while (rd.Read())
+                existing.Add(rd.GetString(1));
+        }
+
+        foreach (var (col, colType) in new[]
+        {
+            ("vault_path", "TEXT"),
+            ("vault_sha256", "TEXT"),
+            ("vault_orig_name", "TEXT"),
+        })
+        {
+            if (existing.Contains(col)) continue;
+            using var alter = conn.CreateCommand();
+            alter.CommandText = $"ALTER TABLE matches ADD COLUMN {col} {colType};";
+            alter.ExecuteNonQuery();
+        }
+    }
+
+    private static MatchRecord ReadMatchRecord(SqliteDataReader rd) => new(
+        MatchId: rd.GetString(0),
+        SteamId64: rd.IsDBNull(1) ? null : ulong.Parse(rd.GetString(1), CultureInfo.InvariantCulture),
+        ShareCode: rd.IsDBNull(2) ? null : rd.GetString(2),
+        Source: rd.GetString(3),
+        PlayedAtUtc: rd.IsDBNull(4) ? null : rd.GetInt64(4),
+        MapName: rd.GetString(5),
+        NetworkProtocol: rd.IsDBNull(6) ? null : rd.GetInt32(6),
+        Status: rd.GetString(7),
+        BestScore: rd.GetInt32(8),
+        BestKills: rd.GetInt32(9),
+        BestTagsJson: rd.GetString(10),
+        DemPath: rd.IsDBNull(11) ? null : rd.GetString(11),
+        SummaryJson: rd.IsDBNull(12) ? null : rd.GetString(12),
+        VaultPath: rd.IsDBNull(13) ? null : rd.GetString(13),
+        VaultSha256: rd.IsDBNull(14) ? null : rd.GetString(14),
+        VaultOrigName: rd.IsDBNull(15) ? null : rd.GetString(15));
+
+    public static bool IsSafeVaultOrigName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return false;
+        if (!string.Equals(name, name.Trim(), StringComparison.Ordinal)) return false;
+        if (name is "." or "..") return false;
+        if (name.Contains("..", StringComparison.Ordinal)) return false;
+        if (name.IndexOfAny(['/', '\\', ':', '\0']) >= 0) return false;
+        if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return false;
+        if (!string.Equals(Path.GetFileName(name), name, StringComparison.Ordinal)) return false;
+        return name.EndsWith(".dem", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static bool IsValidSha256Hex(string? hex)
+    {
+        if (string.IsNullOrEmpty(hex) || hex.Length != 64) return false;
+        foreach (var ch in hex)
+        {
+            if (!Uri.IsHexDigit(ch)) return false;
+        }
+        return true;
     }
 
     /// <summary>
@@ -262,9 +334,11 @@ public sealed class MatchLedgerStore : IDisposable
             cmd.CommandText = """
                 INSERT INTO matches (
                     match_id, steamid64, share_code, source, played_at_utc, map,
-                    network_protocol, status, best_score, best_kills, best_tags, dem_path, summary_json
+                    network_protocol, status, best_score, best_kills, best_tags, dem_path, summary_json,
+                    vault_path, vault_sha256, vault_orig_name
                 ) VALUES (
-                    $id, $sid, $sc, $src, $ts, $map, $proto, $status, $score, $kills, $tags, $dem, $sum
+                    $id, $sid, $sc, $src, $ts, $map, $proto, $status, $score, $kills, $tags, $dem, $sum,
+                    $vp, $vsha, $vorig
                 )
                 ON CONFLICT(match_id) DO UPDATE SET
                     status = excluded.status,
@@ -273,7 +347,10 @@ public sealed class MatchLedgerStore : IDisposable
                     best_kills = excluded.best_kills,
                     best_tags = excluded.best_tags,
                     dem_path = excluded.dem_path,
-                    summary_json = COALESCE(excluded.summary_json, matches.summary_json);
+                    summary_json = COALESCE(excluded.summary_json, matches.summary_json),
+                    vault_path = COALESCE(excluded.vault_path, matches.vault_path),
+                    vault_sha256 = COALESCE(excluded.vault_sha256, matches.vault_sha256),
+                    vault_orig_name = COALESCE(excluded.vault_orig_name, matches.vault_orig_name);
                 """;
             cmd.Parameters.AddWithValue("$id", m.MatchId);
             cmd.Parameters.AddWithValue("$sid", m.SteamId64.HasValue ? m.SteamId64.Value.ToString(CultureInfo.InvariantCulture) : DBNull.Value);
@@ -288,7 +365,31 @@ public sealed class MatchLedgerStore : IDisposable
             cmd.Parameters.AddWithValue("$tags", m.BestTagsJson);
             cmd.Parameters.AddWithValue("$dem", (object?)m.DemPath ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$sum", (object?)m.SummaryJson ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$vp", (object?)m.VaultPath ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$vsha", (object?)m.VaultSha256 ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$vorig", (object?)m.VaultOrigName ?? DBNull.Value);
             cmd.ExecuteNonQuery();
+        }
+    }
+
+    public MatchRecord? GetMatch(string matchId)
+    {
+        if (string.IsNullOrWhiteSpace(matchId)) return null;
+        lock (_gate)
+        {
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT match_id, steamid64, share_code, source, played_at_utc, map,
+                       network_protocol, status, best_score, best_kills, best_tags, dem_path, summary_json,
+                       vault_path, vault_sha256, vault_orig_name
+                FROM matches
+                WHERE match_id = $id
+                LIMIT 1;
+                """;
+            cmd.Parameters.AddWithValue("$id", matchId);
+            using var rd = cmd.ExecuteReader();
+            return rd.Read() ? ReadMatchRecord(rd) : null;
         }
     }
 
@@ -301,7 +402,8 @@ public sealed class MatchLedgerStore : IDisposable
             using var cmd = conn.CreateCommand();
             cmd.CommandText = """
                 SELECT match_id, steamid64, share_code, source, played_at_utc, map,
-                       network_protocol, status, best_score, best_kills, best_tags, dem_path, summary_json
+                       network_protocol, status, best_score, best_kills, best_tags, dem_path, summary_json,
+                       vault_path, vault_sha256, vault_orig_name
                 FROM matches
                 ORDER BY COALESCE(played_at_utc, 0) DESC, match_id DESC
                 LIMIT $lim;
@@ -309,22 +411,78 @@ public sealed class MatchLedgerStore : IDisposable
             cmd.Parameters.AddWithValue("$lim", limit);
             using var rd = cmd.ExecuteReader();
             while (rd.Read())
-            {
-                list.Add(new MatchRecord(
-                    MatchId: rd.GetString(0),
-                    SteamId64: rd.IsDBNull(1) ? null : ulong.Parse(rd.GetString(1), CultureInfo.InvariantCulture),
-                    ShareCode: rd.IsDBNull(2) ? null : rd.GetString(2),
-                    Source: rd.GetString(3),
-                    PlayedAtUtc: rd.IsDBNull(4) ? null : rd.GetInt64(4),
-                    MapName: rd.GetString(5),
-                    NetworkProtocol: rd.IsDBNull(6) ? null : rd.GetInt32(6),
-                    Status: rd.GetString(7),
-                    BestScore: rd.GetInt32(8),
-                    BestKills: rd.GetInt32(9),
-                    BestTagsJson: rd.GetString(10),
-                    DemPath: rd.IsDBNull(11) ? null : rd.GetString(11),
-                    SummaryJson: rd.IsDBNull(12) ? null : rd.GetString(12)));
-            }
+                list.Add(ReadMatchRecord(rd));
+            return list;
+        }
+    }
+
+    public void SetVaultInfo(string matchId, string vaultPath, string vaultSha256, string vaultOrigName)
+    {
+        if (string.IsNullOrWhiteSpace(matchId))
+            throw new ArgumentException("Match ID is required.", nameof(matchId));
+        if (string.IsNullOrWhiteSpace(vaultPath))
+            throw new ArgumentException("Vault path is required.", nameof(vaultPath));
+        var sha = vaultSha256?.Trim() ?? "";
+        if (!IsValidSha256Hex(sha))
+            throw new ArgumentException("Vault SHA-256 must be a 64-character hex string.", nameof(vaultSha256));
+        if (!IsSafeVaultOrigName(vaultOrigName))
+            throw new ArgumentException($"Unsafe vaulted demo filename: '{vaultOrigName}'.", nameof(vaultOrigName));
+
+        lock (_gate)
+        {
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                UPDATE matches
+                SET vault_path = $vp, vault_sha256 = $vsha, vault_orig_name = $vorig
+                WHERE match_id = $id;
+                """;
+            cmd.Parameters.AddWithValue("$vp", Path.GetFullPath(vaultPath));
+            cmd.Parameters.AddWithValue("$vsha", sha.ToLowerInvariant());
+            cmd.Parameters.AddWithValue("$vorig", vaultOrigName);
+            cmd.Parameters.AddWithValue("$id", matchId);
+            if (cmd.ExecuteNonQuery() == 0)
+                throw new InvalidOperationException($"Match '{matchId}' does not exist in the ledger.");
+        }
+    }
+
+    public void ClearVaultInfo(string matchId)
+    {
+        if (string.IsNullOrWhiteSpace(matchId)) return;
+        lock (_gate)
+        {
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                UPDATE matches
+                SET vault_path = NULL, vault_sha256 = NULL, vault_orig_name = NULL
+                WHERE match_id = $id;
+                """;
+            cmd.Parameters.AddWithValue("$id", matchId);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public List<MatchRecord> ListVaultedMatches(int limit = 500)
+    {
+        lock (_gate)
+        {
+            var list = new List<MatchRecord>();
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT match_id, steamid64, share_code, source, played_at_utc, map,
+                       network_protocol, status, best_score, best_kills, best_tags, dem_path, summary_json,
+                       vault_path, vault_sha256, vault_orig_name
+                FROM matches
+                WHERE vault_path IS NOT NULL AND vault_path <> ''
+                ORDER BY COALESCE(played_at_utc, 0) DESC, match_id DESC
+                LIMIT $lim;
+                """;
+            cmd.Parameters.AddWithValue("$lim", Math.Clamp(limit, 1, MaxCoachMatches));
+            using var rd = cmd.ExecuteReader();
+            while (rd.Read())
+                list.Add(ReadMatchRecord(rd));
             return list;
         }
     }
@@ -340,6 +498,108 @@ public sealed class MatchLedgerStore : IDisposable
             cmd.Parameters.AddWithValue("$dem", (object?)demPath ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$id", matchId);
             cmd.ExecuteNonQuery();
+        }
+    }
+
+    /// <summary>
+    /// Rewrites <paramref name="path"/> when it equals or resides inside <paramref name="oldRoot"/>
+    /// (case-insensitive, trailing-separator boundary check so sibling prefixes stay untouched).
+    /// Returns <see langword="null"/> when unchanged.
+    /// </summary>
+    public static string? TryRewritePathPrefix(string? path, string oldRoot, string newRoot)
+    {
+        if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(oldRoot) || string.IsNullOrWhiteSpace(newRoot))
+            return null;
+
+        string oldFull;
+        string newFull;
+        string valFull;
+        try
+        {
+            oldFull = PathSafety.FullPath(oldRoot);
+            newFull = PathSafety.FullPath(newRoot);
+            if (string.Equals(oldFull, newFull, StringComparison.OrdinalIgnoreCase))
+                return null;
+            valFull = PathSafety.FullPath(path);
+        }
+        catch
+        {
+            return null;
+        }
+
+        if (string.Equals(valFull, oldFull, StringComparison.OrdinalIgnoreCase))
+            return newFull;
+
+        var oldPrefix = Path.EndsInDirectorySeparator(oldFull)
+            ? oldFull
+            : oldFull + Path.DirectorySeparatorChar;
+        if (!valFull.StartsWith(oldPrefix, StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        var relative = valFull[oldPrefix.Length..];
+        var newPrefix = Path.EndsInDirectorySeparator(newFull)
+            ? newFull
+            : newFull + Path.DirectorySeparatorChar;
+        return newPrefix + relative;
+    }
+
+    /// <summary>
+    /// Atomically rewrites matching <c>dem_path</c> and <c>vault_path</c> prefixes under
+    /// <paramref name="oldRoot"/> to <paramref name="newRoot"/> inside a single SQLite transaction.
+    /// </summary>
+    public int RewritePathPrefix(string oldRoot, string newRoot)
+    {
+        if (string.IsNullOrWhiteSpace(oldRoot) || string.IsNullOrWhiteSpace(newRoot))
+            return 0;
+        if (string.Equals(PathSafety.FullPath(oldRoot), PathSafety.FullPath(newRoot), StringComparison.OrdinalIgnoreCase))
+            return 0;
+
+        lock (_gate)
+        {
+            using var conn = Open();
+            using var tx = conn.BeginTransaction();
+            var updates = new List<(string MatchId, string? DemPath, string? VaultPath)>();
+            using (var sel = conn.CreateCommand())
+            {
+                sel.Transaction = tx;
+                sel.CommandText = """
+                    SELECT match_id, dem_path, vault_path
+                    FROM matches
+                    WHERE (dem_path IS NOT NULL AND dem_path <> '')
+                       OR (vault_path IS NOT NULL AND vault_path <> '');
+                    """;
+                using var rd = sel.ExecuteReader();
+                while (rd.Read())
+                {
+                    var matchId = rd.GetString(0);
+                    var dem = rd.IsDBNull(1) ? null : rd.GetString(1);
+                    var vault = rd.IsDBNull(2) ? null : rd.GetString(2);
+                    var newDem = TryRewritePathPrefix(dem, oldRoot, newRoot);
+                    var newVault = TryRewritePathPrefix(vault, oldRoot, newRoot);
+                    if (newDem != null || newVault != null)
+                        updates.Add((matchId, newDem ?? dem, newVault ?? vault));
+                }
+            }
+
+            if (updates.Count > 0)
+            {
+                using var upd = conn.CreateCommand();
+                upd.Transaction = tx;
+                upd.CommandText = "UPDATE matches SET dem_path = $dem, vault_path = $vp WHERE match_id = $id;";
+                var pDem = upd.Parameters.Add("$dem", SqliteType.Text);
+                var pVp = upd.Parameters.Add("$vp", SqliteType.Text);
+                var pId = upd.Parameters.Add("$id", SqliteType.Text);
+                foreach (var (matchId, demPath, vaultPath) in updates)
+                {
+                    pDem.Value = (object?)demPath ?? DBNull.Value;
+                    pVp.Value = (object?)vaultPath ?? DBNull.Value;
+                    pId.Value = matchId;
+                    upd.ExecuteNonQuery();
+                }
+            }
+
+            tx.Commit();
+            return updates.Count;
         }
     }
 

@@ -181,6 +181,6 @@ internal sealed partial class ClipService
     }
 
     // Strips trailing variant/derived suffixes so the A/B sibling switcher groups files.
-    [GeneratedRegex(@"(_(?:lowflash_xray|xray|slowmo|tight|fragmovie|cinematic|copy\d+|discord(?:\d+mb)?|trim\d*))+$", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(_(?:lowflash_xray|xray|slowmo|tight|fragmovie|cinematic|review|copy\d+|discord(?:\d+mb)?|trim\d*))+$", RegexOptions.IgnoreCase)]
     private static partial Regex SiblingSuffixRegex();
 }

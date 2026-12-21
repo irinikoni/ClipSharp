@@ -11,6 +11,7 @@ public sealed class ClipServiceTests
     [InlineData("match_discord10mb.mp4")]
     [InlineData("match_trim2.mp4")]
     [InlineData("match_copy2.mp4")]
+    [InlineData("match_review.mp4")]
     [InlineData("MATCH_CINEMATIC.MP4")]
     public void SiblingKey_GroupsRealVariantNames(string name)
     {

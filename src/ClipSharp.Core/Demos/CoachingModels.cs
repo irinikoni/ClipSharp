@@ -73,7 +73,10 @@ public sealed record MapHeatPoint(
     [property: JsonPropertyName("oy")] int? OtherY = null,
     [property: JsonPropertyName("dm")] int? DistM = null,
     [property: JsonPropertyName("rs")] string? Reason = null,
-    [property: JsonPropertyName("tip")] string? Tip = null);
+    [property: JsonPropertyName("tip")] string? Tip = null,
+    [property: JsonPropertyName("hw")] string? HeldWeapon = null,
+    [property: JsonPropertyName("z")] int? Z = null,
+    [property: JsonPropertyName("tk")] int? Tick = null);
 
 public sealed class DisciplineStats
 {
@@ -364,7 +367,10 @@ public sealed record CoachHeatmapPoint(
     [property: JsonPropertyName("dm")] int? DistM = null,
     [property: JsonPropertyName("rs")] string? Reason = null,
     [property: JsonPropertyName("tip")] string? Tip = null,
-    [property: JsonPropertyName("mid")] string? MatchId = null);
+    [property: JsonPropertyName("mid")] string? MatchId = null,
+    [property: JsonPropertyName("hw")] string? HeldWeapon = null,
+    [property: JsonPropertyName("z")] int? Z = null,
+    [property: JsonPropertyName("tk")] int? Tick = null);
 
 public sealed record CoachSessionFatiguePoint(
     [property: JsonPropertyName("game_num")] string GameNum,

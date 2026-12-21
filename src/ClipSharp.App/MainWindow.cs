@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using ClipSharp.Core.Diagnostics;
+using ClipSharp.Core.Suite;
 using ClipSharp.Core.Win32;
 
 namespace ClipSharp.App;
@@ -307,7 +308,12 @@ public sealed partial class MainWindow : IDisposable
     private readonly IpcBridge _bridge;
     private readonly bool _startHidden;
     private readonly EventWaitHandle? _showWindowEvent;
+    private readonly EventWaitHandle? _actionReadyEvent;
     private RegisteredWaitHandle? _showWaitHandle;
+    private RegisteredWaitHandle? _actionReadyWaitHandle;
+    private readonly Queue<SuiteActionDto> _pendingSuiteActions = new();
+    private readonly object _suiteGate = new();
+    private bool _webViewReadyForSuite;
     private WebView2Host? _webView;
     private readonly ConcurrentQueue<Action> _uiQueue = new();
     private readonly CancellationTokenSource _uiShutdownCts = new();
@@ -327,11 +333,19 @@ public sealed partial class MainWindow : IDisposable
     private bool _focusMoveInProgress;
     private bool _dpiChangeInProgress;
 
-    public MainWindow(bool recoveredConfigWarning, bool startHidden = false, EventWaitHandle? showWindowEvent = null)
+    public MainWindow(
+        bool recoveredConfigWarning,
+        bool startHidden = false,
+        EventWaitHandle? showWindowEvent = null,
+        EventWaitHandle? actionReadyEvent = null,
+        SuiteActionDto? initialSuiteAction = null)
     {
         _active = this;
         _startHidden = startHidden;
         _showWindowEvent = showWindowEvent;
+        _actionReadyEvent = actionReadyEvent;
+        if (initialSuiteAction != null)
+            _pendingSuiteActions.Enqueue(initialSuiteAction);
         _uiThreadId = Environment.CurrentManagedThreadId;
         _bridge = new IpcBridge(
             getHwnd: () => _hwnd,
@@ -347,7 +361,8 @@ public sealed partial class MainWindow : IDisposable
             minimizeWindow: () => PostUi(() => { if (_hwnd != IntPtr.Zero) ShowWindow(_hwnd, SW_MINIMIZE); }),
             minimizeToTray: () => PostUi(HideToBackground),
             toggleMaximizeWindow: () => PostUi(ToggleMaximize),
-            isMaximized: () => _hwnd != IntPtr.Zero && IsZoomed(_hwnd));
+            isMaximized: () => _hwnd != IntPtr.Zero && IsZoomed(_hwnd),
+            onSuiteReady: () => PostUi(OnWebViewSuiteReady));
     }
 
     public unsafe int Run()
@@ -426,6 +441,23 @@ public sealed partial class MainWindow : IDisposable
                 Timeout.Infinite,
                 executeOnlyOnce: false);
         }
+
+        if (_actionReadyEvent != null)
+        {
+            _actionReadyWaitHandle = ThreadPool.RegisterWaitForSingleObject(
+                _actionReadyEvent,
+                static (state, _) =>
+                {
+                    var win = (MainWindow)state!;
+                    if (win._hwnd != IntPtr.Zero && !win._disposed)
+                        win.PostUi(win.OnActionReadySignaled);
+                },
+                this,
+                Timeout.Infinite,
+                executeOnlyOnce: false);
+        }
+
+        SuiteBridge.WritePointer();
 
         if (_startHidden)
         {
@@ -551,11 +583,68 @@ public sealed partial class MainWindow : IDisposable
         var wv = _webView;
         _webView = null;
         _mappedOutputDir = null;
+        _webViewReadyForSuite = false;
         if (wv != null)
         {
             try { wv.Dispose(); }
             catch (Exception ex) { SafeLog.Error("WebView dispose failed", ex); }
         }
+    }
+
+    private void OnActionReadySignaled()
+    {
+        if (_disposed || _closeInProgress || _hwnd == IntPtr.Zero) return;
+        ShowUiWindow();
+        if (SuiteBridge.TryConsumePendingAction(out var action) && action != null)
+        {
+            lock (_suiteGate) _pendingSuiteActions.Enqueue(action);
+        }
+        FlushPendingSuiteActions();
+    }
+
+    private void OnWebViewSuiteReady()
+    {
+        if (_disposed || _closeInProgress) return;
+        _webViewReadyForSuite = true;
+        if (SuiteBridge.TryConsumePendingAction(out var action) && action != null)
+        {
+            lock (_suiteGate) _pendingSuiteActions.Enqueue(action);
+        }
+        FlushPendingSuiteActions();
+    }
+
+    private void FlushPendingSuiteActions()
+    {
+        if (!_webViewReadyForSuite || _webView is not { IsReady: true }) return;
+        while (true)
+        {
+            SuiteActionDto? action;
+            lock (_suiteGate)
+            {
+                if (_pendingSuiteActions.Count == 0) return;
+                action = _pendingSuiteActions.Dequeue();
+            }
+            DispatchSuiteActionAsync(action);
+        }
+    }
+
+    private void DispatchSuiteActionAsync(SuiteActionDto action)
+    {
+        Task.Run(async () =>
+        {
+            try
+            {
+                var evt = await _bridge.HandleSuiteActionAsync(
+                    action,
+                    progress => PostUi(() => { if (_webView is { IsReady: true }) _webView.PostWebMessageAsJson(progress.ToJsonString()); }));
+                if (evt != null)
+                    PostUi(() => { if (_webView is { IsReady: true }) _webView.PostWebMessageAsJson(evt.ToJsonString()); });
+            }
+            catch (Exception ex)
+            {
+                SafeLog.Error("Suite action dispatch failed", ex);
+            }
+        });
     }
 
     private void ShowUiWindow()
