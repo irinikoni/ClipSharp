@@ -51,6 +51,7 @@ internal sealed class CoachingTelemetryAccumulator
     private const double Cos16Deg = 0.961261696; // cos(16 deg)
     internal const int MaxHeatPointsPerPlayer = 180;
     private const int BadReloadMinClip = 10;
+    private const float MaxStillInaccuracy = 0.0005f; // game value is 0 when stopped; allows for rounding only
     private const int PoseHistorySize = 16; // 16 * 2 ticks = 32 ticks (~500ms) rolling pre-flick aim history
 
     private readonly record struct PoseSample(int Tick, float X, float Y, float EyeZ, float Pitch, float Yaw);
@@ -65,7 +66,8 @@ internal sealed class CoachingTelemetryAccumulator
     private readonly Dictionary<(ulong Viewer, ulong Enemy), (int Tick, bool EnemyUnaware, float PreAimDeg, float PreAimPitchDeg)> _spottedStartTick = new();
     private readonly Dictionary<(ulong Attacker, ulong Victim), int> _lastHitTick = new();
     private readonly Dictionary<ulong, int> _lastCombatTick = new();
-    private readonly Dictionary<ulong, int> _lastShotgunHitShellTick = new();
+    private readonly Dictionary<ulong, int> _lastHitShotTick = new();
+    private readonly Dictionary<uint, (int Tick, float Inaccuracy)> _lastBulletByPawn = new();
 
     private RoundPhase _roundPhase = RoundPhase.Freeze;
     private int _lastVisSampleTick = -100;
@@ -208,7 +210,8 @@ internal sealed class CoachingTelemetryAccumulator
         _spottedStartTick.Clear();
         _lastHitTick.Clear();
         _lastCombatTick.Clear();
-        _lastShotgunHitShellTick.Clear();
+        _lastHitShotTick.Clear();
+        _lastBulletByPawn.Clear();
         _roundPhase = RoundPhase.Freeze;
         _lastVisSampleTick = -100;
         _roundNum = 0;
@@ -242,7 +245,7 @@ internal sealed class CoachingTelemetryAccumulator
         _poseHist.Clear();
         _lastHitTick.Clear();
         _lastCombatTick.Clear();
-        _lastShotgunHitShellTick.Clear();
+        _lastHitShotTick.Clear();
         _bursts.Clear();
     }
 
@@ -588,6 +591,27 @@ internal sealed class CoachingTelemetryAccumulator
         _roundPhase = RoundPhase.PostRound;
     }
 
+    /// <summary>Stores how much moving and jumping spoiled this bullet, as calculated by the game itself.</summary>
+    public void OnFireBullets(uint pawnIndex, int tick, float moveInaccuracy, float airInaccuracy)
+    {
+        float total = moveInaccuracy + airInaccuracy;
+        if (float.IsFinite(total)) _lastBulletByPawn[pawnIndex] = (tick, total);
+    }
+
+    /// <summary>True when movement did not spoil the shot. Falls back to speed when the demo has no bullet record for it.</summary>
+    internal bool IsStoppedShot(uint pawnIndex, int tick, double speed, double speedThreshold) =>
+        _lastBulletByPawn.TryGetValue(pawnIndex, out var bullet) && bullet.Tick == tick
+            ? bullet.Inaccuracy <= MaxStillInaccuracy
+            : speed <= speedThreshold;
+
+    /// <summary>One bullet or shotgun shell counts as one hit, even when it goes through several enemies.</summary>
+    internal bool TryCountHit(ulong shooter, int shotTick)
+    {
+        if (_lastHitShotTick.TryGetValue(shooter, out var prev) && prev == shotTick) return false;
+        _lastHitShotTick[shooter] = shotTick;
+        return true;
+    }
+
     public void OnWeaponFire(CCSPlayerController? shooter, string? rawWeapon, int tick, double tickRate, IEnumerable<CCSPlayerController> players)
     {
         if (shooter == null || shooter.SteamID == 0 || _roundPhase == RoundPhase.Freeze) return;
@@ -649,7 +673,8 @@ internal sealed class CoachingTelemetryAccumulator
 
         // Precision counter-strafe check:
         // - Only evaluates precision firearms (excludes run-and-gun SMGs, shotguns, glock/tec9/fiveseven, Zeus)
-        // - Uses exact scoped speed thresholds (34 u/s scoped AWP/Auto, 51 u/s scoped AUG/SG553)
+        // - Uses the game's own movement + jump inaccuracy for the bullet; without it, exact scoped speed
+        //   thresholds (34 u/s scoped AWP/Auto, 51 u/s scoped AUG/SG553)
         // - Evaluates burst-entry bullets (1-3) plus any mid-spray bullet where the player started moving (>threshold),
         //   so stationary bullets 4-20 of a crouch-spray never dilute a failed entry counter-strafe.
         bool evalStrafe = false;
@@ -665,7 +690,7 @@ internal sealed class CoachingTelemetryAccumulator
             bool isScoped = false;
             try { isScoped = pawn.IsScoped; } catch { }
             double threshold = GetStrafeSpeedThreshold(w, isScoped);
-            properStrafe = speed <= threshold;
+            properStrafe = IsStoppedShot(pawn.EntityIndex.Value, tick, speed, threshold);
 
             if (bulletIdx <= 3 || !properStrafe || !burst.LastProperStrafe)
                 evalStrafe = true;
@@ -836,32 +861,20 @@ internal sealed class CoachingTelemetryAccumulator
         var ws = GetWeapon(sid, w);
         ws.Damage += clampedDmg;
 
-        // De-duplicate multi-victim shotgun pellet hits from a single shell so Accuracy% never exceeds 100%
-        int shellTick = hasRecentBurst && b != null ? b.LastTick : tick;
-        bool countAsShotHit = true;
-        if (IsShotgun(w))
-        {
-            if (_lastShotgunHitShellTick.TryGetValue(sid, out var prevShell) && prevShell == shellTick)
-                countAsShotHit = false;
-            else
-                _lastShotgunHitShellTick[sid] = shellTick;
-        }
-
-        if (countAsShotHit)
+        var hitBurst = hasRecentBurst && b != null && b.Weapon == w ? b : null;
+        bool isPatternBullet = hitBurst is { BulletIndex: >= 1 and <= MaxSprayBullets } && IsSprayPatternWeapon(w);
+        if (TryCountHit(sid, hasRecentBurst && b != null ? b.LastTick : tick))
         {
             s.ShotsHit++;
             ws.Hits++;
-            if (hasRecentBurst && b != null && b.Weapon == w)
+            if (hitBurst != null)
             {
-                if (b.BulletIndex >= 4) { s.SprayHits++; ws.SprayHits++; }
+                if (hitBurst.BulletIndex >= 4) { s.SprayHits++; ws.SprayHits++; }
                 else s.BurstHits++;
-                if (b.BulletIndex is >= 1 and <= MaxSprayBullets && IsSprayPatternWeapon(w))
-                {
-                    GetSprayBucket(ws, b.BulletIndex).Hits++;
-                    b.Track?.AddHit(b.BulletIndex, vsid);
-                }
+                if (isPatternBullet) GetSprayBucket(ws, hitBurst.BulletIndex).Hits++;
             }
         }
+        if (isPatternBullet) hitBurst!.Track?.AddHit(hitBurst.BulletIndex, vsid); // every victim helps find the spray target
 
         // Hitgroup mapping: 1=head, 2=chest, 3=stomach, 4-7=arms/legs
         if (hitgroup == 1) s.HeadHits++;
@@ -1629,8 +1642,6 @@ internal sealed class CoachingTelemetryAccumulator
         "mp9" or "mac10" or "mp7" or "mp5sd" or "ump45" or "p90" or "bizon" or
         "nova" or "xm1014" or "mag7" or "sawedoff" or
         "m249" or "negev" or "taser";
-
-    internal static bool IsShotgun(string w) => w is "nova" or "xm1014" or "mag7" or "sawedoff";
 
     internal static bool IsBodyTargetWeapon(string w) => w is
         "awp" or "scar20" or "g3sg1" or "nova" or "xm1014" or "mag7" or "sawedoff" or "taser";
