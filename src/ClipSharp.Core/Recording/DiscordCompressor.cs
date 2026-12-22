@@ -201,7 +201,7 @@ public static partial class DiscordCompressor
         CancellationToken ct = default)
     {
         if (!double.IsFinite(startSec) || !double.IsFinite(endSec) || startSec < 0 || endSec <= startSec + 0.3)
-            throw new ArgumentException("Trim range is invalid (end must be at least 0.3s after start).");
+            throw new ArgumentException("The end has to be at least 0.3s after the start.");
 
         double durationSec = endSec - startSec;
         var dir = Path.GetDirectoryName(inputMp4)!;

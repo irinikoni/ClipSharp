@@ -160,7 +160,7 @@ public sealed partial class SteamSessionManager : IDisposable
         {
             // Keep the UI available so the user can move aside/repair the file explicitly.
             // All later load/save paths remain strict and will not overwrite the bad file.
-            Diagnostics.AppLog.Warn($"Steam secrets are unavailable: {ex.Message}");
+            Diagnostics.AppLog.Warn($"Couldn't read your saved Steam sign-in: {ex.Message}");
         }
     }
 
@@ -224,7 +224,7 @@ public sealed partial class SteamSessionManager : IDisposable
                     throw new InvalidOperationException("Steam did not return a valid QR session.");
 
                 SetQrIfCurrent(lifecycleVersion, new QrLoginState(true, false, QrSvgEncoder.EncodeToSvgDataUri(challengeUrl), null, null,
-                    "Scan QR code with the Steam Mobile App...", null));
+                    "Scan the QR code with the Steam app...", null));
 
                 // 2. PollAuthSessionStatus until refresh_token arrives (~2 min timeout)
                 var deadline = DateTime.UtcNow.AddMinutes(2);
@@ -277,7 +277,7 @@ public sealed partial class SteamSessionManager : IDisposable
                     {
                         challengeUrl = newChallenge;
                         SetQrIfCurrent(lifecycleVersion, new QrLoginState(true, false, QrSvgEncoder.EncodeToSvgDataUri(challengeUrl), null, null,
-                            "QR refreshed — scan with Steam Mobile App...", null));
+                            "New QR code. Scan it with the Steam app...", null));
                     }
                     if (!string.IsNullOrEmpty(refreshToken))
                         break;
@@ -323,7 +323,7 @@ public sealed partial class SteamSessionManager : IDisposable
     public async Task<CMsgGCCStrike15_v2_MatchList?> RequestMatchInfoAsync(DecodedShareCode code, CancellationToken ct = default)
     {
         if (SteamEnvironment.IsCs2Running())
-            throw new InvalidOperationException("CS2 is currently running. Close CS2 before syncing via Steam GC.");
+            throw new InvalidOperationException("Close CS2 before getting matches.");
 
         // Serialize the entire logon + GC request pipeline: only one match request is
         // in flight at any moment, so a late reply from a previous (e.g. timed-out)

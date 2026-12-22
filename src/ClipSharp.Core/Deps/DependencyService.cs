@@ -106,7 +106,7 @@ public sealed class DependencyService
                     var size = asset.GetProperty("size").GetInt64();
                     ValidateHttpsUrl(url);
                     blurItem = new InstallPlanItem(tag, url, Math.Round(size / (1024.0 * 1024.0), 1),
-                        "Includes blur-cli, VapourSynth, SVP motion blur, and bundled FFmpeg (per-user).",
+                        "Motion blur, with FFmpeg included. Installs for you only.",
                         TryParseSha256Digest(asset));
                     break;
                 }
@@ -115,7 +115,7 @@ public sealed class DependencyService
         catch { }
 
         InstallPlanItem ffItem = new("release-essentials", GyanFfmpegZip, 85.0,
-            "Official FFmpeg Windows essentials (ffmpeg.exe + ffprobe.exe, no motion blur).");
+            "The official FFmpeg build. No motion blur.");
         try
         {
             var doc = JsonDocument.Parse(await Http.GetStringAsync(FfmpegApiUrl, ct));
@@ -129,7 +129,7 @@ public sealed class DependencyService
                     var size = asset.GetProperty("size").GetInt64();
                     ValidateHttpsUrl(url);
                     ffItem = new InstallPlanItem(tag, url, Math.Round(size / (1024.0 * 1024.0), 1),
-                        "BtbN FFmpeg Windows x64 static build (ffmpeg.exe + ffprobe.exe).",
+                        "FFmpeg for Windows, built by BtbN.",
                         TryParseSha256Digest(asset));
                     break;
                 }
@@ -175,7 +175,7 @@ public sealed class DependencyService
 
     private async Task InstallBlurSuiteAsync()
     {
-        SetProgress(true, false, 5, "Checking latest official blur release on GitHub...");
+        SetProgress(true, false, 5, "Checking GitHub for the latest blur...");
         var plan = await GetInstallPlanAsync();
         if (plan.Blur == null)
             throw new InvalidOperationException("Could not resolve official blur installer URL from GitHub.");
@@ -188,8 +188,8 @@ public sealed class DependencyService
         {
             var (sha, verified) = await DownloadWithProgressAsync(plan.Blur.Url, exePath, 10, 75, $"Downloading blur {plan.Blur.Version}", plan.Blur.ExpectedSha256);
             SetProgress(true, false, 80, verified
-                ? $"Verified SHA-256 ({sha[..12]}...) against the publisher digest. Installing per-user into {BlurInstallDir}..."
-                : $"Downloaded blur {plan.Blur.Version} (no publisher SHA-256 digest available; checksum {sha[..12]}... computed but NOT verified). Installing per-user into {BlurInstallDir}...");
+                ? $"Verified SHA-256 ({sha[..12]}...) matches the publisher's. Installing for your account into {BlurInstallDir}..."
+                : $"Downloaded blur {plan.Blur.Version} . The publisher gives no checksum, so it could NOT be verified ({sha[..12]}...). Installing into {BlurInstallDir}...");
             Directory.CreateDirectory(BlurInstallDir);
 
             var args = $"/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR=\"{BlurInstallDir}\"";
@@ -202,7 +202,7 @@ public sealed class DependencyService
             if (FindBlurCli() == null)
                 throw new InvalidOperationException($"blur installer exited with code {rc} and blur-cli.exe was not found.");
 
-            SetProgress(true, true, 100, $"Installed blur ({plan.Blur.Version}) + FFmpeg successfully!");
+            SetProgress(true, true, 100, $"Installed blur {plan.Blur.Version} and FFmpeg.");
         }
         finally
         {
@@ -225,8 +225,8 @@ public sealed class DependencyService
         {
             var (sha, verified) = await DownloadWithProgressAsync(item.Url, zipPath, 10, 80, $"Downloading FFmpeg ({item.Version})", item.ExpectedSha256);
             SetProgress(true, false, 85, verified
-                ? $"Verified SHA-256 ({sha[..12]}...) against the publisher digest. Extracting ffmpeg.exe..."
-                : $"Downloaded FFmpeg {item.Version} (no publisher SHA-256 digest available; checksum {sha[..12]}... computed but NOT verified). Extracting ffmpeg.exe...");
+                ? $"Verified SHA-256 ({sha[..12]}...) matches the publisher's. Unpacking ffmpeg.exe..."
+                : $"Downloaded FFmpeg {item.Version} . The publisher gives no checksum, so it could NOT be verified ({sha[..12]}...). Unpacking ffmpeg.exe...");
             Directory.CreateDirectory(FfmpegInstallDir);
 
             bool found = false;
@@ -247,7 +247,7 @@ public sealed class DependencyService
             if (!found)
                 throw new InvalidOperationException("Downloaded archive did not contain ffmpeg.exe.");
 
-            SetProgress(true, true, 100, $"Installed FFmpeg successfully ({item.Version})!");
+            SetProgress(true, true, 100, $"Installed FFmpeg {item.Version}.");
         }
         finally
         {
@@ -293,7 +293,7 @@ public sealed class DependencyService
 
         if (!string.Equals(sha, expectedSha256, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException(
-                $"SHA-256 mismatch for '{url}': expected {expectedSha256}, got {sha}. Download is corrupt or tampered; refusing to install.");
+                $"SHA-256 mismatch for '{url}': expected {expectedSha256}, got {sha}. The file may be damaged or tampered with, so it wasn't installed.");
 
         return (sha, true);
     }

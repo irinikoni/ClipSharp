@@ -330,7 +330,7 @@ public sealed class GsiRoundCoach
         }
         if (_consecutiveLosses >= 3)
         {
-            issues.Add($"{_consecutiveLosses} losses in a row — slow down");
+            issues.Add($"{_consecutiveLosses} losses in a row. Slow down");
         }
 
         // Keep overlay scannable: max 4 issues
@@ -344,9 +344,9 @@ public sealed class GsiRoundCoach
             if (!_died && won == false && _equipValue >= 3000)
                 headline = "Saved rifle cleanly";
             else if (_roundKills >= 2)
-                headline = $"Clean round — {_roundKills}K, {_roundDmg} dmg";
+                headline = $"Clean round: {_roundKills}K, {_roundDmg} dmg";
             else
-                headline = won == true ? "Round won — clean play" : "Solid try — no obvious leak";
+                headline = won == true ? "Round won, nothing to fix" : "No clear mistake";
         }
         else
         {

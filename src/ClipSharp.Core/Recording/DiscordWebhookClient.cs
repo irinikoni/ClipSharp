@@ -146,7 +146,7 @@ public static class DiscordWebhookClient
             HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => "webhook token rejected (check URL)",
             HttpStatusCode.NotFound => "webhook not found (deleted or invalid URL)",
             HttpStatusCode.RequestEntityTooLarge => "file exceeds server webhook upload limit",
-            HttpStatusCode.TooManyRequests => "rate limited by Discord — try again shortly",
+            HttpStatusCode.TooManyRequests => "Discord is rate limiting. Try again shortly",
             _ => $"HTTP {code}",
         };
         throw new InvalidOperationException($"{prefix}: {detail}.");

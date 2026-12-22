@@ -281,7 +281,7 @@ public sealed class CasPoolManager
             throw new InvalidOperationException("Refusing to delete the entire Archive Root folder.");
 
         if (!IsStrictlyInsideArchiveRoot(buildRoot))
-            throw new InvalidOperationException("For safety, 'Delete Files' only deletes builds inside your configured Archive Root folder.");
+            throw new InvalidOperationException("To be safe, 'Delete Files' only deletes builds inside your configured Archive Root folder.");
 
         // Also block deleting the top-level anchors/overlays/pool/demos/vault/blueprints container directories themselves.
         var protectedDirs = new[] { PoolDir, AnchorsDir, OverlaysDir, StagingDir, DemosDir, Path.Combine(ArchiveRoot, "vault"), Path.Combine(ArchiveRoot, "blueprints") }
@@ -567,20 +567,20 @@ public sealed class CasPoolManager
             EnsureMutableRuntimeDirs(staged);
             WriteSnapshotMarker(staged, protocol, patch, legacyValidated: false, additionalMarkerLines);
             if (!IsCompleteSnapshot(staged, protocol))
-                throw new InvalidDataException("The staged CS2 snapshot failed completion validation.");
+                throw new InvalidDataException("The CS2 copy came out incomplete.");
 
             var destination = ResolveSnapshotDir(protocol, customFolderName);
             if (IsCompleteSnapshot(destination, protocol)) return false;
             if (IsCompleteSnapshot(destination, expectedProtocol: null))
-                throw new InvalidOperationException($"Target snapshot folder '{Path.GetFileName(destination)}' already holds a complete snapshot for a different protocol; refusing to quarantine it.");
+                throw new InvalidOperationException($"Target snapshot folder '{Path.GetFileName(destination)}' already holds a complete copy of a different CS2 version, so it was left alone.");
             if (Directory.Exists(destination) && !TryCleanIncompleteSnapshot(destination, Path.GetFileName(destination)))
-                throw new InvalidOperationException("The existing incomplete target snapshot could not be quarantined safely.");
+                throw new InvalidOperationException("Couldn't safely set aside the unfinished copy already there.");
 
             Directory.Move(staged, destination);
             if (!IsCompleteSnapshot(destination, protocol))
             {
                 TryCleanIncompleteSnapshot(destination, Path.GetFileName(destination));
-                throw new InvalidDataException("The published CS2 snapshot failed post-rename validation and was quarantined.");
+                throw new InvalidDataException("The saved CS2 copy failed its final check and was set aside.");
             }
 
             Diagnostics.AppLog.Info($"Published automatic-delta CS2 snapshot protocol {protocol} at {destination}.");
@@ -708,7 +708,7 @@ public sealed class CasPoolManager
         if (IsCompleteSnapshot(snapDir, liveProtocol))
             return false;
         if (IsCompleteSnapshot(snapDir, expectedProtocol: null))
-            throw new InvalidOperationException($"Target snapshot folder '{Path.GetFileName(snapDir)}' already holds a complete snapshot for a different protocol; refusing to quarantine it.");
+            throw new InvalidOperationException($"Target snapshot folder '{Path.GetFileName(snapDir)}' already holds a complete copy of a different CS2 version, so it was left alone.");
         if (Directory.Exists(snapDir) && TryMigrateLegacySnapshot(snapDir, liveProtocol))
             return false;
 
@@ -717,7 +717,7 @@ public sealed class CasPoolManager
         var sourcePatch = SteamEnvironment.ReadPatchVersion(liveCsgoDir);
         var sourceProtocol = SteamEnvironment.PatchVersionToProtocol(sourcePatch);
         if (!sourceProtocol.HasValue)
-            throw new InvalidOperationException("Could not verify the live CS2 patch version; refusing to mark a snapshot complete.");
+            throw new InvalidOperationException("Couldn't read your CS2 version, so the copy isn't marked complete.");
         if (sourceProtocol.Value != liveProtocol)
             throw new InvalidOperationException($"Live CS2 protocol changed before snapshot linking ({sourceProtocol.Value} != {liveProtocol}).");
         ThrowIfSteamUpdateInProgress(liveCsgoDir, liveProtocol, "before");
@@ -726,7 +726,7 @@ public sealed class CasPoolManager
         if (totalBytes > 0 && ((double)freeBytes / totalBytes < minFreeFraction || freeBytes < 16L * 1024 * 1024))
         {
             Diagnostics.AppLog.Warn(string.Create(CultureInfo.InvariantCulture,
-                $"Skipped live CS2 auto-snapshot: free space below {minFreeFraction:P0} or 16 MB."));
+                $"Didn't save this CS2 version automatically: free space is below {minFreeFraction:P0} or 16 MB."));
             return false;
         }
 
@@ -734,7 +734,7 @@ public sealed class CasPoolManager
         // clean or quarantine it before re-snapshotting.
         if (Directory.Exists(snapDir) && !TryCleanIncompleteSnapshot(snapDir, Path.GetFileName(snapDir)))
         {
-            var message = $"Snapshot was not started because the incomplete tree at {snapDir} could not be cleaned safely.";
+            var message = $"Didn't start: couldn't safely clear the unfinished copy at {snapDir}.";
             Diagnostics.AppLog.Warn(message);
             throw new InvalidOperationException(message);
         }
@@ -790,16 +790,16 @@ public sealed class CasPoolManager
             ThrowIfSteamUpdateInProgress(liveCsgoDir, liveProtocol, "after");
             var currentPatch = SteamEnvironment.ReadPatchVersion(liveCsgoDir);
             if (!string.Equals(sourcePatch, currentPatch, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Live CS2 patch version changed during snapshot linking; the partial snapshot was not marked complete.");
+                throw new InvalidOperationException("CS2 updated while it was being saved, so the copy isn't marked complete.");
             if (!HasRequiredLaunchConfig(Path.Combine(snapDir, "game", "csgo")))
-                throw new InvalidDataException("CS2 is missing required launch config 'game/csgo/cfg/user_keys_default.vcfg'; the snapshot was not marked complete.");
+                throw new InvalidDataException("CS2 is missing required launch config 'game/csgo/cfg/user_keys_default.vcfg'; so the copy isn't marked complete.");
 
             // Completion marker: write atomically only after the full link pass and the second
             // update check succeeded. A crash leaves .snapshot.inprogress and no valid marker.
             WriteSnapshotMarker(snapDir, liveProtocol, currentPatch, legacyValidated: false);
             try { if (File.Exists(inProgressPath)) File.Delete(inProgressPath); } catch { }
             if (!IsCompleteSnapshot(snapDir, liveProtocol))
-                throw new InvalidDataException("The guided CS2 snapshot failed completion validation.");
+                throw new InvalidDataException("The CS2 copy came out incomplete.");
         }
         catch
         {
@@ -811,7 +811,7 @@ public sealed class CasPoolManager
         }
 
         Diagnostics.AppLog.Info(string.Create(CultureInfo.InvariantCulture,
-            $"Created 0-byte NTFS hardlink snapshot of live CS2 protocol {liveProtocol} at {snapDir}."));
+            $"Saved CS2 protocol {liveProtocol} to {snapDir}, using almost no extra space."));
         return true;
     }
 
@@ -865,17 +865,17 @@ public sealed class CasPoolManager
         try
         {
             if (!Directory.Exists(snapDir)) return true;
-            Diagnostics.AppLog.Warn($"Quarantining incomplete CS2 snapshot at {snapDir} (no valid completion marker).");
+            Diagnostics.AppLog.Warn($"Setting aside an unfinished CS2 copy at {snapDir}.");
 
             var quarantine = Path.Combine(StagingDir,
                 $"{folder}.incomplete-{DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture)}-{Guid.NewGuid():N}");
             Directory.Move(snapDir, quarantine);
-            Diagnostics.AppLog.Warn($"Quarantined unmarked snapshot to {quarantine}.");
+            Diagnostics.AppLog.Warn($"Moved the unfinished copy to {quarantine}.");
             return !Directory.Exists(snapDir);
         }
         catch (Exception ex)
         {
-            Diagnostics.AppLog.Warn($"Could not quarantine incomplete snapshot at {snapDir}: {ex.Message}");
+            Diagnostics.AppLog.Warn($"Couldn't set aside the unfinished copy at {snapDir}: {ex.Message}");
             return false;
         }
     }

@@ -69,6 +69,8 @@ internal sealed class CoachingTelemetryAccumulator
     private readonly Dictionary<ulong, int> _lastHitShotTick = new();
     private readonly Dictionary<uint, (int Tick, float Inaccuracy)> _lastBulletByPawn = new();
 
+    private readonly AimReviewTracker _aim = new();
+
     private RoundPhase _roundPhase = RoundPhase.Freeze;
     private int _lastVisSampleTick = -100;
 
@@ -212,6 +214,7 @@ internal sealed class CoachingTelemetryAccumulator
         _lastCombatTick.Clear();
         _lastHitShotTick.Clear();
         _lastBulletByPawn.Clear();
+        _aim.Reset();
         _roundPhase = RoundPhase.Freeze;
         _lastVisSampleTick = -100;
         _roundNum = 0;
@@ -222,6 +225,7 @@ internal sealed class CoachingTelemetryAccumulator
     private void ResetRoundState()
     {
         FlushAllBursts();
+        _aim.EndRound();
         _roundOpeningRecorded = false;
         _roundParticipants.Clear();
         _roundAlive.Clear();
@@ -598,6 +602,22 @@ internal sealed class CoachingTelemetryAccumulator
         if (float.IsFinite(total)) _lastBulletByPawn[pawnIndex] = (tick, total);
     }
 
+    /// <summary>Remembers where every living player stands, so shots can be judged by what the shooter saw.</summary>
+    public void OnPoseTick(IEnumerable<CCSPlayerController> players, int gameTick)
+    {
+        if (_roundPhase != RoundPhase.Live) return;
+        foreach (var p in players)
+        {
+            if (p == null || p.SteamID == 0 || !p.PawnIsAlive || p.PlayerPawn is not { } pawn) continue;
+            var o = pawn.Origin;
+            _aim.AddPose(p.SteamID, gameTick, new AimPoint(o.X, o.Y, o.Z), pawn.MovementServices?.DuckAmount ?? 0f);
+        }
+    }
+
+    /// <summary>Aim line of a bullet, and the moment the shooter's screen showed when it was fired.</summary>
+    public void OnBulletAim(uint pawnIndex, int gameTick, AimPoint origin, double pitch, double yaw, double renderTick) =>
+        _aim.AddBullet(pawnIndex, gameTick, origin, pitch, yaw, renderTick);
+
     /// <summary>True when movement did not spoil the shot. Falls back to speed when the demo has no bullet record for it.</summary>
     internal bool IsStoppedShot(uint pawnIndex, int tick, double speed, double speedThreshold) =>
         _lastBulletByPawn.TryGetValue(pawnIndex, out var bullet) && bullet.Tick == tick
@@ -729,6 +749,16 @@ internal sealed class CoachingTelemetryAccumulator
             EvalEarlyCrouch = evalEarlyCrouch,
             EarlyCrouched = earlyCrouched,
         });
+
+        if (pawn != null && _roundPhase == RoundPhase.Live && !isBlind)
+        {
+            var enemies = new List<(ulong Sid, string Name, bool Seen)>(5);
+            foreach (var p in playersList)
+                if (p != null && p.SteamID != 0 && p.PawnIsAlive && p.TeamNum != shooter.TeamNum)
+                    enemies.Add((p.SteamID, p.PlayerName ?? "", _spottedStartTick.ContainsKey((sid, p.SteamID))));
+            bool moving = _lastBulletByPawn.TryGetValue(pawn.EntityIndex.Value, out var rec) && rec.Tick == tick && rec.Inaccuracy > MaxStillInaccuracy;
+            _aim.AddShot(sid, shooterTeam, pawn.EntityIndex.Value, _roundNum, tick, w, bulletIdx, moving, enemies);
+        }
 
         if (burst.InCombat)
             FlushBurst(sid, burst);
@@ -883,6 +913,9 @@ internal sealed class CoachingTelemetryAccumulator
         else if (hitgroup is >= 4 and <= 7) s.LimbHits++;
 
         // Engagement TTD & target-matched pre-aim sample (once per engagement pair)
+        if (_roundPhase == RoundPhase.Live)
+            _aim.AddHit(sid, attacker.PlayerName ?? "", (int)attacker.TeamNum, vsid, victim.PlayerName ?? "", w, hitgroup, clampedDmg, _roundNum, tick);
+
         var pair = (sid, vsid);
         int ttdMaxTicks = (int)Math.Ceiling(TtdWindowS * Math.Max(1, tickRate));
         bool freshEngagement = !_lastHitTick.TryGetValue(pair, out var lastHit) || (tick - lastHit) > ttdMaxTicks;
@@ -1229,6 +1262,7 @@ internal sealed class CoachingTelemetryAccumulator
         var a = GetOrCreate(asid, attacker.PlayerName);
         a.Kills++;
         if (isLive) _lastKillTick[asid] = tick;
+        if (isLive) _aim.AddKill(asid, victim.SteamID, tick);
         if (isLive && attacker.PlayerPawn != null)
         {
             var kpos = attacker.PlayerPawn.Origin;
@@ -1333,6 +1367,7 @@ internal sealed class CoachingTelemetryAccumulator
         IReadOnlyList<ParsedRound> parsedRounds)
     {
         FlushAllBursts();
+        _aim.EndRound();
 
         // Merge clutch counts + per-tier breakdown (1v1 / 1v2 / 1v3 / 1v4+) including smart 1vX saves
         foreach (var r in parsedRounds)
@@ -1373,6 +1408,7 @@ internal sealed class CoachingTelemetryAccumulator
                     .OrderByDescending(w => w.Kills)
                     .ThenByDescending(w => w.Shots)
                     .ToList();
+            s.AimFights = _aim.GetFights(sid);
             s.Rating = CoachingEngine.ComputeLocalRating(s);
             result.Add(s);
         }
@@ -1517,72 +1553,72 @@ internal sealed class CoachingTelemetryAccumulator
         if (!string.IsNullOrEmpty(caughtItem))
         {
             tags.Add($"Caught holding {caughtItem}");
-            tip ??= "Clear danger angles or step behind hard cover before switching off your gun.";
+            tip ??= "Check angles or get behind cover before you switch off your gun.";
         }
         if (badReloadClip >= BadReloadMinClip)
         {
             tags.Add($"Died mid-reload ({badReloadClip} bullets left)");
-            tip ??= "Ten bullets is enough for two kills — only reload once behind hard cover.";
+            tip ??= "Ten bullets is enough for two kills. Get behind cover before you reload.";
         }
         if (selfBlind)
         {
-            tags.Add("Died self-blinded");
-            tip ??= "Throw flashes behind your sightline or bounce them deeper past the corner.";
+            tags.Add("Died blinded by your own flash");
+            tip ??= "Throw flashes out of your own view, or bounce them further past the corner.";
         }
         if (greedyRepeek)
         {
-            tags.Add("Greedy post-kill re-peek on same angle");
-            tip ??= "Fall back right after kill 1 and reposition instead of re-swinging the same line.";
+            tags.Add("Re-peeked the same angle after a kill");
+            tip ??= "After your first kill, fall back and move instead of swinging the same line.";
         }
         if (distinctAttackers >= 2)
         {
-            tags.Add($"Crossfire ({distinctAttackers} enemies within 2.5s)");
-            tip ??= "Slice angles thinner or smoke off one lane so you only fight 1v1s.";
+            tags.Add($"Shot by {distinctAttackers} enemies within 2.5s");
+            tip ??= "Clear one angle at a time, or smoke one off, so you only fight one enemy.";
         }
         if (unusedUtilCount >= 2)
         {
-            tags.Add($"{unusedUtilCount} unused nades (${unusedUtilValue})");
-            tip ??= "Spend early smokes, flashes, or molotovs before committing to a dry duel.";
+            tags.Add($"{unusedUtilCount} unused grenades (${unusedUtilValue})");
+            tip ??= "Throw your grenades before you take a fight.";
         }
         if (mateDistM is >= 16.0)
         {
-            tags.Add($"Isolated (nearest mate {mateDistM.Value:0}m away)");
-            tip ??= "Play within 8–12m refrag spacing so a teammate can trade your death.";
+            tags.Add($"Isolated (nearest teammate {mateDistM.Value:0} m away)");
+            tip ??= "Stay 8 to 12 m from a teammate so they can trade you.";
         }
         if (manUp)
         {
-            tags.Add($"Man-up throw ({ownAlive}v{oppAlive})");
-            tip ??= "When up a player, hold a crossfire and let enemies walk into two guns.";
+            tags.Add($"Died a player up ({ownAlive}v{oppAlive})");
+            tip ??= "When you're a player up, hold a crossfire and let them walk into two guns.";
         }
         else if (postPlantT)
         {
-            tags.Add("Post-plant T death");
-            tip ??= "Play time after the plant — only peek on bomb tap or with a teammate trade.";
+            tags.Add("Died as T after the plant");
+            tip ??= "After the plant, play time. Peek when they tap the bomb, or with a teammate.";
         }
         if (b1HitLost)
         {
-            tags.Add("Tagged enemy first but lost duel");
-            tip ??= "Pull down earlier on bullets 2–5 or strafe out after a missed burst.";
+            tags.Add("Hit first but lost the fight");
+            tip ??= "Pull down sooner, or strafe out after a missed burst.";
         }
         else if (swungAfterKill)
         {
             tags.Add("Swung immediately after getting a kill");
-            tip ??= "Expect the refrag right after a pick; tuck behind cover before re-engaging.";
+            tip ??= "Expect a trade after your kill. Get behind cover first.";
         }
 
         if (tags.Count == 0)
         {
             var distTxt = distM.HasValue ? $" at {distM.Value}m" : "";
-            tags.Add($"Lost 1v1 duel{(headshot ? " (HS)" : "")}{distTxt}");
+            tags.Add($"Lost a 1v1{(headshot ? " (HS)" : "")}{distTxt}");
             tip = killWeapon is "awp" or "ssg08"
-                ? "Avoid dry-peeking sniper lines; jump-spot, smoke, or flash before crossing."
+                ? "Don't peek a sniper dry. Jump-spot, smoke or flash first."
                 : distM is <= 9
-                    ? "Clear close corners with a pop-flash or molotov before swinging."
-                    : "Hold tighter cover or pair your swing with a teammate flash.";
+                    ? "Flash or molotov close corners before you swing."
+                    : "Stay closer to cover, or swing off a teammate's flash.";
         }
 
         if (tags.Count > 3) tags.RemoveRange(3, tags.Count - 3);
-        return (string.Join(" · ", tags), tip ?? "Hold tighter cover and pair fights with utility or a trade.");
+        return (string.Join(" · ", tags), tip ?? "Stay close to cover, and fight with a grenade or a teammate.");
     }
 
     private static (double X, double Y, double Z) AngleToForward(float pitchDeg, float yawDeg)
@@ -1803,5 +1839,237 @@ internal sealed class SprayTrack(ulong startTarget)
         pitch = -Math.Atan2(to.Z - from.Z, horiz) * (180.0 / Math.PI);
         yaw = Math.Atan2(dy, dx) * (180.0 / Math.PI);
         return horiz >= 10.0;
+    }
+}
+
+/// <summary>
+/// Collects, per player and enemy, which bullets hit where, how the others missed, and which hits came back.
+/// The server judges a shot by what the shooter's screen showed, so enemies are put back to that moment.
+/// Without it the aim line of a hit on a running enemy is off by about a body width.
+/// </summary>
+internal sealed class AimReviewTracker
+{
+    internal const int MaxFightsPerPlayer = 120;
+    private const int MaxShotsPerFight = 40;
+    private const int PoseTicks = 128;           // 2 s; far more than any playable delay
+    private const int FightGapTicks = 192;       // 3 s without a shot ends a fight
+    private const int EvidenceTicks = 48;        // 0.75 s
+    private const double MaxAimErrorDeg = 12.0;  // further off than this is not a shot at that enemy
+    internal const double StandingHeight = 72.0;
+    private const double CrouchDrop = 18.0;
+    private const double BodyHalfWidth = 14.0;
+    private const double HeadHalfWidth = 6.0;
+    private const double NeckHeight = 60.0;
+    private const double UnitsPerMeter = 39.37;
+
+    private readonly record struct Pose(int Tick, AimPoint Feet, double Duck);
+    private readonly record struct Bullet(int GameTick, AimPoint Origin, double Pitch, double Yaw, double RenderTick);
+    /// <param name="X">Units right of the enemy's middle.</param>
+    /// <param name="Y">Height above the feet on a standing body.</param>
+    internal readonly record struct Offset(double X, double Y, double ErrorDeg, double DistM);
+
+    private sealed class Shot
+    {
+        public int Tick, BulletIndex, HitGroup, Damage;
+        public bool Seen, Moving;
+        public Offset Aim;
+        public Bullet Line;
+    }
+
+    private sealed class Fight
+    {
+        public required AimFight Data;
+        public ulong Owner;
+        public int LastTick;
+        public readonly List<Shot> Shots = [];
+        public readonly List<int> HitTakenTicks = [];
+    }
+
+    private readonly Dictionary<ulong, Pose[]> _poses = [];
+    private readonly Dictionary<uint, Bullet> _bullets = [];
+    private readonly Dictionary<(ulong Owner, ulong Enemy), Fight> _open = [];
+    private readonly Dictionary<ulong, (int Tick, ulong Target, Shot Shot)> _lastShot = [];
+    private readonly Dictionary<ulong, List<AimFight>> _done = [];
+
+    public void Reset()
+    {
+        _open.Clear();
+        _done.Clear();
+        _poses.Clear();
+        _bullets.Clear();
+        _lastShot.Clear();
+    }
+
+    public void AddPose(ulong sid, int gameTick, AimPoint feet, double duck)
+    {
+        if (gameTick < 0) return;
+        if (!_poses.TryGetValue(sid, out var ring))
+        {
+            _poses[sid] = ring = new Pose[PoseTicks];
+            Array.Fill(ring, new Pose(-1, default, 0));
+        }
+        ring[gameTick % PoseTicks] = new Pose(gameTick, feet, duck);
+    }
+
+    public void AddBullet(uint pawnIndex, int gameTick, AimPoint origin, double pitch, double yaw, double renderTick) =>
+        _bullets[pawnIndex] = new Bullet(gameTick, origin, pitch, yaw, renderTick);
+
+    /// <summary>Must be called in the tick of the matching <see cref="AddBullet"/>; shots without one are not judged.</summary>
+    public void AddShot(ulong shooter, int side, uint pawnIndex, int round, int tick, string weapon, int bulletIndex, bool moving,
+        IReadOnlyList<(ulong Sid, string Name, bool Seen)> enemies)
+    {
+        _lastShot.Remove(shooter);
+        if (!_bullets.Remove(pawnIndex, out var line)) return;
+
+        (ulong Sid, string Name, bool Seen) target = (0, "", false);
+        Offset aim = default;
+        double best = MaxAimErrorDeg;
+        foreach (var e in enemies)
+        {
+            if (!TryAim(line, e.Sid, out var o)) continue;
+            // Someone on screen is a more likely target than someone behind a wall
+            double score = e.Seen ? o.ErrorDeg : o.ErrorDeg * 1.5 + 1.0;
+            if (score >= best) continue;
+            (best, target, aim) = (score, e, o);
+        }
+        var shot = new Shot { Tick = tick, BulletIndex = bulletIndex, Moving = moving, Seen = target.Seen, Aim = aim, Line = line };
+        _lastShot[shooter] = (tick, target.Sid, shot);
+        if (target.Sid == 0) return;
+        var fight = GetFight(shooter, target.Sid, target.Name, side, round, tick);
+        if (fight.Shots.Count == 0) fight.Data.DistM = (int)Math.Round(aim.DistM);
+        fight.Data.Weapon = weapon;
+        fight.Shots.Add(shot);
+    }
+
+    public void AddHit(ulong attacker, string attackerName, int attackerSide, ulong victim, string victimName, string weapon,
+        int hitGroup, int damage, int round, int tick)
+    {
+        var taken = GetFight(victim, attacker, attackerName, attackerSide == 3 ? 2 : 3, round, tick);
+        taken.Data.HitsTaken.Add(new AimHitTaken(hitGroup, damage));
+        taken.Data.EnemyWeapon = weapon;
+        taken.HitTakenTicks.Add(tick);
+
+        if (!_lastShot.TryGetValue(attacker, out var last) || last.Tick != tick) return;
+        var shot = last.Shot;
+        if (last.Target != victim)
+        {
+            if (shot.HitGroup != 0 || !TryAim(shot.Line, victim, out var aim)) return; // went through the first enemy
+            string firedWith = weapon;
+            if (last.Target != 0 && _open.TryGetValue((attacker, last.Target), out var wrong))
+            {
+                wrong.Shots.Remove(shot);
+                if (wrong.Data.Weapon.Length > 0) firedWith = wrong.Data.Weapon;
+            }
+            var right = GetFight(attacker, victim, victimName, attackerSide, round, tick);
+            if (right.Shots.Count == 0) right.Data.DistM = (int)Math.Round(aim.DistM);
+            right.Data.Weapon = firedWith;
+            shot.Aim = aim;
+            right.Shots.Add(shot);
+            _lastShot[attacker] = (tick, victim, shot);
+        }
+        // Shotguns report several hits for one shell: keep the head if it was hit
+        shot.Damage += damage;
+        if (shot.HitGroup != 1) shot.HitGroup = hitGroup is >= 1 and <= 8 ? hitGroup : Math.Max(2, shot.HitGroup);
+    }
+
+    public void AddKill(ulong attacker, ulong victim, int tick)
+    {
+        if (_open.TryGetValue((attacker, victim), out var won) && tick - won.LastTick <= FightGapTicks) won.Data.Killed = true;
+        if (_open.TryGetValue((victim, attacker), out var lost) && tick - lost.LastTick <= FightGapTicks) lost.Data.Died = true;
+    }
+
+    public void EndRound()
+    {
+        foreach (var f in _open.Values) Close(f);
+        _open.Clear();
+        _bullets.Clear();
+        _lastShot.Clear();
+    }
+
+    public List<AimFight> GetFights(ulong sid) =>
+        _done.TryGetValue(sid, out var list) ? [.. list.OrderBy(f => f.Tick).Take(MaxFightsPerPlayer)] : [];
+
+    private Fight GetFight(ulong owner, ulong enemy, string enemyName, int side, int round, int tick)
+    {
+        if (_open.TryGetValue((owner, enemy), out var f))
+        {
+            if (tick - f.LastTick <= FightGapTicks)
+            {
+                f.LastTick = tick;
+                return f;
+            }
+            Close(f);
+        }
+        f = new Fight { Data = new AimFight { Round = round, Tick = tick, Side = side, Enemy = enemyName }, Owner = owner, LastTick = tick };
+        _open[(owner, enemy)] = f;
+        return f;
+    }
+
+    private void Close(Fight f)
+    {
+        // Shots count only near proof that the two could see each other; the rest is spam through walls and smoke
+        var proof = f.Shots.Where(s => s.Seen || s.HitGroup != 0).Select(s => s.Tick).Concat(f.HitTakenTicks).ToList();
+        foreach (var s in f.Shots)
+        {
+            if (f.Data.Shots.Count >= MaxShotsPerFight) break;
+            if (!proof.Exists(t => Math.Abs(t - s.Tick) <= EvidenceTicks)) continue;
+            f.Data.Shots.Add(new AimShot(s.BulletIndex, s.HitGroup, Math.Min(100, s.Damage),
+                (int)Math.Round(s.Aim.X), (int)Math.Round(s.Aim.Y), s.HitGroup != 0 ? null : MissCause(s.Aim, s.BulletIndex, s.Moving)));
+        }
+        if (f.Data.Shots.Count == 0 && f.Data.HitsTaken.Count == 0) return;
+        if (!_done.TryGetValue(f.Owner, out var list)) _done[f.Owner] = list = [];
+        list.Add(f.Data);
+    }
+
+    /// <summary>Whether the aim line crossed the body itself.</summary>
+    internal static bool IsOnBody(double x, double y) =>
+        y >= 0 && y <= StandingHeight && Math.Abs(x) <= HalfWidthAt(y);
+
+    internal static double HalfWidthAt(double y) => y > NeckHeight ? HeadHalfWidth : BodyHalfWidth;
+
+    internal static string MissCause(Offset aim, int bulletIndex, bool moving) =>
+        IsOnBody(aim.X, aim.Y) ? (moving ? "m" : "s") : bulletIndex >= 4 ? "r" : "a";
+
+    private bool TryAim(Bullet b, ulong enemy, out Offset offset)
+    {
+        offset = default;
+        // Poses are stored after the tick they belong to, so the screen of tick t shows the pose of t - 1
+        if (!TryPose(enemy, b.RenderTick - 1, out var pose) && !TryPose(enemy, b.GameTick - 1, out pose)) return false;
+        return TryOffset(b.Origin, b.Pitch, b.Yaw, pose.Feet, pose.Duck, out offset);
+    }
+
+    /// <summary>Where an aim line passes an enemy; false when it points away or the two are on top of each other.</summary>
+    internal static bool TryOffset(AimPoint origin, double pitch, double yaw, AimPoint feet, double duck, out Offset offset)
+    {
+        offset = default;
+        double dx = feet.X - origin.X, dy = feet.Y - origin.Y;
+        double dist = Math.Sqrt(dx * dx + dy * dy);
+        if (dist < 20.0) return false;
+        double turn = CoachingTelemetryAccumulator.NormalizeAngle(yaw - Math.Atan2(dy, dx) * (180.0 / Math.PI));
+        if (Math.Abs(turn) > 60.0 || Math.Abs(pitch) > 85.0) return false;
+        double rad = turn * (Math.PI / 180.0);
+        double x = -dist * Math.Tan(rad);
+        double y = origin.Z - Math.Tan(pitch * (Math.PI / 180.0)) * dist / Math.Cos(rad) - feet.Z;
+        double height = StandingHeight - CrouchDrop * Math.Clamp(duck, 0, 1);
+        double offX = Math.Max(0, Math.Abs(x) - BodyHalfWidth), offY = y < 0 ? -y : Math.Max(0, y - height);
+        double error = Math.Atan2(Math.Sqrt(offX * offX + offY * offY), dist) * (180.0 / Math.PI);
+        offset = new Offset(x, y * StandingHeight / height, error, dist / UnitsPerMeter);
+        return double.IsFinite(offset.X) && double.IsFinite(offset.Y);
+    }
+
+    private bool TryPose(ulong sid, double tick, out Pose pose)
+    {
+        pose = default;
+        int t0 = (int)Math.Floor(tick);
+        if (t0 < 0 || !_poses.TryGetValue(sid, out var ring)) return false;
+        var a = ring[t0 % PoseTicks];
+        if (a.Tick != t0) return false;
+        var b = ring[(t0 + 1) % PoseTicks];
+        if (b.Tick != t0 + 1) b = a;
+        double f = tick - t0;
+        pose = new Pose(t0, new AimPoint(
+            a.Feet.X + (b.Feet.X - a.Feet.X) * f, a.Feet.Y + (b.Feet.Y - a.Feet.Y) * f, a.Feet.Z + (b.Feet.Z - a.Feet.Z) * f),
+            a.Duck + (b.Duck - a.Duck) * f);
+        return true;
     }
 }

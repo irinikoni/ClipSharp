@@ -160,7 +160,7 @@ public sealed class DemoVaultService
             }
 
             if (verifiedBytes != sourceBytes || !CryptographicOperations.FixedTimeEquals(sourceHash, verifiedHash))
-                throw new InvalidDataException($"Vault verification failed for '{safeMatchId}': decompressed stream did not match original demo.");
+                throw new InvalidDataException($"The compressed copy didn't match the original demo for match '{safeMatchId}'.");
 
             ct.ThrowIfCancellationRequested();
 
@@ -336,7 +336,7 @@ public sealed class DemoVaultService
             }
 
             if (!CryptographicOperations.FixedTimeEquals(expectedHash, actualHash))
-                throw new InvalidDataException($"Vault SHA-256 verification failed for '{safeMatchId}'. Archive preserved.");
+                throw new InvalidDataException($"The restored demo for '{safeMatchId}' failed its check. The compressed copy is kept.");
 
             ct.ThrowIfCancellationRequested();
 

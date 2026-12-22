@@ -674,7 +674,7 @@ public sealed partial class MainWindow : IDisposable
         if (!_notifiedBackgroundOnce)
         {
             _notifiedBackgroundOnce = true;
-            ShowNotificationOnUi("ClipSharp", "Running in background tray (WebView2 closed). Right-click tray icon to exit.");
+            ShowNotificationOnUi("ClipSharp", "Still running in the tray. Right-click the icon to quit.");
         }
         AppLog.Info("Hidden to background daemon (WebView2 disposed).");
     }
@@ -687,9 +687,9 @@ public sealed partial class MainWindow : IDisposable
         try
         {
             AppendMenuW(menu, MF_STRING, new UIntPtr(IDM_TRAY_OPEN), "Open ClipSharp");
-            AppendMenuW(menu, MF_STRING, new UIntPtr(IDM_TRAY_SYNC), "Sync Now");
+            AppendMenuW(menu, MF_STRING, new UIntPtr(IDM_TRAY_SYNC), "Get matches now");
             if (_bridge.HasOpenRenderSession)
-                AppendMenuW(menu, MF_STRING, new UIntPtr(IDM_TRAY_CLOSE_CS2), "Close CS2 Session");
+                AppendMenuW(menu, MF_STRING, new UIntPtr(IDM_TRAY_CLOSE_CS2), "Close CS2");
             AppendMenuW(menu, MF_SEPARATOR, UIntPtr.Zero, null);
             AppendMenuW(menu, MF_STRING, new UIntPtr(IDM_TRAY_EXIT), "Exit");
 
@@ -916,9 +916,9 @@ public sealed partial class MainWindow : IDisposable
         _forceCloseRequested = true;
         var result = NativeDialogs.ShowMessageBox(
             hwnd,
-            "ClipSharp is still cleaning up a render or sync. Force close now?\n\n" +
-            "CS2 may remain running. Any pending config backup will be retained for recovery on the next launch.",
-            "ClipSharp — cleanup still running",
+            "ClipSharp is still finishing a render or sync. Close anyway?\n\n" +
+            "CS2 may stay open. Your settings backup is kept and restored the next time you start ClipSharp.",
+            "ClipSharp is still finishing up",
             NativeDialogs.MB_OKCANCEL | NativeDialogs.MB_ICONWARNING);
         if (result != NativeDialogs.IDOK)
         {
@@ -1069,7 +1069,7 @@ public sealed partial class MainWindow : IDisposable
                     {
                         var confirm = NativeDialogs.ShowMessageBox(
                             hwnd,
-                            "A render is running. Cancel render and exit?",
+                            "A render is running. Cancel it and quit?",
                             "ClipSharp",
                             NativeDialogs.MB_OKCANCEL | NativeDialogs.MB_ICONWARNING);
                         if (confirm != NativeDialogs.IDOK)

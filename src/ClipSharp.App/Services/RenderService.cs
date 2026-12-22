@@ -77,15 +77,15 @@ internal sealed class RenderService
             if (item.Highlight == null || string.IsNullOrWhiteSpace(item.Highlight.Id))
                 throw new InvalidOperationException("Every render item must identify a scanned highlight.");
             if (!serverHighlights.TryGetValue(item.Highlight.Id.Trim(), out var highlight))
-                throw new InvalidOperationException($"Highlight '{item.Highlight.Id}' is no longer available. Rescan the demo and try again.");
+                throw new InvalidOperationException($"Highlight '{item.Highlight.Id}' is no longer available. Scan the demo again and retry.");
             if (item.Variants == null || item.Variants.Count == 0)
-                throw new InvalidOperationException("Select at least one render variant.");
+                throw new InvalidOperationException("Pick at least one version to render.");
             var variants = item.Variants
                 .Select(v => v?.Trim() ?? "")
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
             if (variants.Any(v => !VariantDefinitions.All.Any(d => d.Id.Equals(v, StringComparison.OrdinalIgnoreCase))))
-                throw new InvalidOperationException("The render request contains an unknown variant.");
+                throw new InvalidOperationException("That clip version doesn't exist.");
             resolved.Add(new RenderRequestItem { Highlight = highlight, Variants = variants });
         }
 
@@ -148,8 +148,8 @@ internal sealed class RenderService
         ["protocol"] = target.Protocol,
         ["mode"] = "automatic",
         ["message"] = alreadyAttempted
-            ? $"The snapshot for CS2 {target.Name} finished but is not routable. Rescan the demo and check the archived build before retrying."
-            : $"CS2 {target.Name} (protocol {target.Protocol}) is required. Preparing an automatic nearest-pack delta; rendering will resume after verification.",
+            ? $"CS2 {target.Name} was saved but can't be used. Check it under CS2 versions, then scan the demo again."
+            : $"CS2 {target.Name} (protocol {target.Protocol}) is needed for this demo. Downloading what's missing, then the render starts.",
     };
 
     /// <summary>
@@ -171,7 +171,7 @@ internal sealed class RenderService
                 await bundle.Queue.CloseOpenSessionAsync("render requested with allow_close_cs2", null);
             await SteamEnvironment.CloseCs2Async();
             if (SteamEnvironment.IsCs2Running())
-                throw new InvalidOperationException("CS2 could not be closed safely; no render was started.");
+                throw new InvalidOperationException("Couldn't close CS2, so nothing was rendered.");
         }
     }
 
@@ -326,7 +326,7 @@ internal sealed class RenderService
                 action?.Round ?? 0,
                 action?.Tick ?? 0,
                 "error",
-                "Invalid death clip request parameters.");
+                "Couldn't make that clip.");
         }
 
         var matchId = action.MatchId!;
@@ -338,15 +338,15 @@ internal sealed class RenderService
 
         var svc = _registry.CurrentBundle;
         if (svc.Queue.IsRunning)
-            return Fail("A render batch is already running. Wait for it to finish before rendering a death clip.");
+            return Fail("A render is already running. Make the death clip when it's done.");
 
         bool ownSessionOpen = svc.Queue.HasOpenSession && !svc.Queue.IsForeignCs2Running();
         if (SteamEnvironment.IsCs2Running() && !ownSessionOpen)
-            return Fail("CS2 is already running. Close CS2 before rendering a death clip (ClipSharp will not kill a running game).");
+            return Fail("CS2 is running. Close it first. ClipSharp won't force-close your game.");
 
         var ff = _registry.Dependencies.FindFfmpeg();
         if (string.IsNullOrWhiteSpace(ff))
-            return Fail("FFmpeg is not installed. Run Setup before rendering a death clip.");
+            return Fail("Install FFmpeg from Setup first.");
 
         var parsed = _scan.GetParsedMatches()
             .FirstOrDefault(m => string.Equals(m.MatchId, matchId, StringComparison.OrdinalIgnoreCase));
@@ -393,7 +393,7 @@ internal sealed class RenderService
         {
             try
             {
-                statusNotice?.Invoke($"Parsing demo for Death R{round}...");
+                statusNotice?.Invoke($"Reading the demo for your round {round} death...");
                 parsed = await _registry.Analyzer.ParseAsync(demoPath, _registry.Settings.Current.IncludeWarmup, ct).ConfigureAwait(false);
             }
             catch (Exception ex)
@@ -441,15 +441,15 @@ internal sealed class RenderService
                 () =>
                 {
                     if (svc.Queue.IsRunning)
-                        throw new InvalidOperationException("A render batch is already running. Wait for it to finish before rendering a death clip.");
+                        throw new InvalidOperationException("A render is already running. Make the death clip when it's done.");
                     bool sessionOpen = svc.Queue.HasOpenSession && !svc.Queue.IsForeignCs2Running();
                     if (SteamEnvironment.IsCs2Running() && !sessionOpen)
-                        throw new InvalidOperationException("CS2 is already running. Close CS2 before rendering a death clip (ClipSharp will not kill a running game).");
+                        throw new InvalidOperationException("CS2 is running. Close it first. ClipSharp won't force-close your game.");
                     svc.Queue.StartBatch([requestItem], reviewSettings, enc);
                 },
                 () => svc.Queue.Completion))
             {
-                return Fail("Archive root changed while preparing the death clip. Try again.");
+                return Fail("The archive folder changed while making the clip. Try again.");
             }
         }
         catch (InvalidOperationException ex)
@@ -463,7 +463,7 @@ internal sealed class RenderService
             round,
             tick,
             "started",
-            $"Rendering Death R{round} (review, no blur, ~25s cold · ~10s warm).",
+            $"Rendering your round {round} death. About 10s, or 25s the first time.",
             switchTab: "clips",
             variant: "review");
     }

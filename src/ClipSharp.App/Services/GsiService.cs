@@ -127,7 +127,7 @@ internal sealed class GsiService : IAppWorker
     private void OnMatchEnded(string mapName)
     {
         _autoSync.NotifyGsiMatchEnded(mapName);
-        _notify("ClipSharp — Match Ended", $"Detected gameover on {mapName}. Sync queued.");
+        _notify("ClipSharp: match ended", $"Your {mapName} match ended. ClipSharp gets it when CS2 closes.");
     }
 
     private string? FindLiveCsgoDir()

@@ -114,7 +114,7 @@ public static class ArchiveHealthService
 
         isLiveIdle ??= () => IsLiveCs2Idle(liveCsgoDir);
         if (ResolveLiveRoot(liveCsgoDir) != null && !isLiveIdle())
-            throw new InvalidOperationException("Steam is updating CS2, or its state is unknown. Wait until Steam is idle, then repair again.");
+            throw new InvalidOperationException("Steam is updating CS2, or its state is unknown. Wait until Steam is idle, then merge again.");
 
         var scan = await ScanInternalAsync(fullRoot, ct, progress, liveCsgoDir).ConfigureAwait(false);
         var errors = new List<string>();
@@ -133,7 +133,7 @@ public static class ArchiveHealthService
                 "repair",
                 doneGroups,
                 totalGroups,
-                $"Repairing duplicate group {doneGroups}/{totalGroups}..."));
+                $"Merging duplicates {doneGroups}/{totalGroups}..."));
 
             var archiveCanonical = group.Canonical.Paths
                 .OrderBy(p => PathSafety.IsWithin(poolDir, p) ? 0 : 1)
@@ -143,7 +143,7 @@ public static class ArchiveHealthService
 
             if (group.Canonical.LivePath != null && !isLiveIdle())
             {
-                RecordError(ref skippedErrors, errors, "Stopped: Steam started updating CS2. Run the repair again when it is idle.");
+                RecordError(ref skippedErrors, errors, "Stopped: Steam started updating CS2. Merge again when Steam is idle.");
                 break;
             }
 
@@ -297,7 +297,7 @@ public static class ArchiveHealthService
             "done",
             totalGroups,
             totalGroups,
-            $"Repaired {repairedFiles} file(s)."));
+            $"Merged {repairedFiles} file(s)."));
 
         return new ArchiveRepairResult(
             ArchiveRoot: fullRoot,
@@ -320,7 +320,7 @@ public static class ArchiveHealthService
             return new ArchiveMoveResult(false, src ?? "", dst ?? "", false, "Source and destination paths are required.", null);
 
         if (hasActiveJobs)
-            return new ArchiveMoveResult(false, src, dst, false, "Wait for active scans, renders, sync, or vault jobs to finish before moving the archive.", null);
+            return new ArchiveMoveResult(false, src, dst, false, "Wait for scans, renders, downloads and vaulting to finish, then move the archive.", null);
 
         var checkCs2 = isCs2Running ?? SteamEnvironment.IsCs2Running;
         if (checkCs2())
@@ -373,7 +373,7 @@ public static class ArchiveHealthService
                 Source: fullSrc,
                 Destination: fullDst,
                 CrossVolume: true,
-                Message: $"Cross-volume move refused ({srcRoot} to {dstRoot}). Copy on the target drive instead, verify files, then update Archive folder in Settings.",
+                Message: $"Can't move from {srcRoot} to {dstRoot}. Copy the folder to the new drive, check the files, then change Archive folder in Settings.",
                 CommandHint: hint);
         }
 
@@ -562,7 +562,7 @@ public static class ArchiveHealthService
                     "hash",
                     hashed,
                     totalToHash,
-                    $"Hashing candidate {hashed}/{totalToHash}..."));
+                    $"Comparing files {hashed}/{totalToHash}..."));
 
                 byte[] hash;
                 try

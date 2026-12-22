@@ -70,8 +70,8 @@ public sealed class SecretStore
         catch (Exception ex) when (ex is not InvalidDataException)
         {
             throw new InvalidDataException(
-                $"The existing secrets file '{_path}' could not be read or decrypted. Refusing to treat it as empty or overwrite it. " +
-                "Restore the file, or move it aside explicitly if you intend to discard the credentials.", ex);
+                $"The existing secrets file '{_path}' could not be read or decrypted, so it was left untouched. " +
+                "Restore it, or move it away if you want to sign in from scratch.", ex);
         }
     }
 

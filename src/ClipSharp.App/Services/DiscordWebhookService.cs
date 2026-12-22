@@ -133,7 +133,7 @@ internal sealed class DiscordWebhookService : IDisposable
                 }
             }
             if (sent > 0 || failed > 0)
-                _notify("ClipSharp — Discord Webhook", failed > 0 ? $"Posted {sent}, failed {failed}." : $"Posted {sent} clip(s) to Discord.");
+                _notify("ClipSharp: Discord", failed > 0 ? $"Posted {sent}, failed {failed}." : $"Posted {sent} clip(s) to Discord.");
         }, ct);
     }
 

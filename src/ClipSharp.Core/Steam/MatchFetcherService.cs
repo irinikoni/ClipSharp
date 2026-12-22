@@ -62,7 +62,7 @@ public sealed class MatchFetcherService
             // A previous worker can still be winding down (final games-played clear) after the
             // status flipped to not-running; never run two sync workers concurrently.
             if (_worker is { IsCompleted: false })
-                throw new InvalidOperationException("The previous match sync is still finishing cleanup.");
+                throw new InvalidOperationException("The last sync is still finishing.");
 
             var cts = new CancellationTokenSource();
             _cts?.Dispose();
@@ -105,7 +105,7 @@ public sealed class MatchFetcherService
         {
             ct.ThrowIfCancellationRequested();
             done++;
-            SetStatus(true, 0, 0, 0, 0, $"Coach backfill {done}/{pending.Count}: re-reading discarded match...");
+            SetStatus(true, 0, 0, 0, 0, $"Adding coach stats {done}/{pending.Count}: reading a skipped match again...");
             string? bz2Path = null, demPath = null;
             try
             {
@@ -153,7 +153,7 @@ public sealed class MatchFetcherService
         {
             var sec = _secrets.Load();
             if (string.IsNullOrWhiteSpace(sec.MatchAuthCode))
-                throw new InvalidOperationException("Missing Steam Match Authentication Code in Settings.");
+                throw new InvalidOperationException("Add your match auth code in Settings.");
 
             var currentCode = (!string.IsNullOrWhiteSpace(seedShareCode)
                 ? seedShareCode.Trim()
@@ -190,7 +190,7 @@ public sealed class MatchFetcherService
                     // Never advance past an unreadable code: doing so could skip a valid match.
                     // Stop with an actionable error so the user can replace the seed or fix the
                     // proxy/API response instead of repeatedly failing without an explanation.
-                    incompleteReason = "The API returned a malformed next share code. Sync stopped without advancing the saved position. Enter a different seed share code or fix the proxy/API response.";
+                    incompleteReason = "The server sent back a malformed next share code, so your place wasn't moved. Try a different first share code, or check the proxy.";
                     break;
                 }
                 var matchId = DemoAnalyzer.CreateMatchId(decoded.MatchId, decoded.OutcomeId, decoded.Token);
@@ -199,13 +199,13 @@ public sealed class MatchFetcherService
                 if (!_ledger.HasMatch(matchId))
                 {
                     checkedCount++;
-                    SetStatus(true, checkedCount, kept, discarded, expired, $"Querying CS2 GC for match {decoded.MatchId}...");
+                    SetStatus(true, checkedCount, kept, discarded, expired, $"Asking CS2's servers about match {decoded.MatchId}...");
                     var matchList = await _steam.RequestMatchInfoAsync(decoded, ct);
                     if (matchList == null)
                     {
                         // Transient GC failure: do NOT advance the persisted position; stop here
                         // so this match is retried on the next sync instead of being skipped.
-                        incompleteReason = $"GC timed out for match {decoded.MatchId}; will retry next sync.";
+                        incompleteReason = $"CS2's servers didn't answer for match {decoded.MatchId}. Will retry next time.";
                         break;
                     }
 
@@ -213,7 +213,7 @@ public sealed class MatchFetcherService
                     var info = matchList.Matches.FirstOrDefault(m => m.MatchId == decoded.MatchId);
                     if (info == null)
                     {
-                        incompleteReason = $"GC returned no data for match {decoded.MatchId}; will retry next sync.";
+                        incompleteReason = $"No data for match {decoded.MatchId} yet. Will retry next time.";
                         break;
                     }
 
@@ -246,7 +246,7 @@ public sealed class MatchFetcherService
                                     await resp.Content.CopyToAsync(fs, ct);
                                 }
 
-                                SetStatus(true, checkedCount, kept, discarded, expired, $"Decompressing & evaluating {decoded.MatchId}...");
+                                SetStatus(true, checkedCount, kept, discarded, expired, $"Unpacking and scanning {decoded.MatchId}...");
                                 await DemoTriageService.DecompressBzip2Async(bz2Path, demPath, ct);
                                 try { File.Delete(bz2Path); } catch { }
 
@@ -368,7 +368,7 @@ public sealed class MatchFetcherService
     internal static void ValidateSeedShareCode(string? shareCode)
     {
         if (string.IsNullOrWhiteSpace(shareCode))
-            throw new InvalidOperationException("Provide one starting share code (CSGO-...) once so sync can crawl forward.");
+            throw new InvalidOperationException("Provide one starting share code (CSGO-...) in Settings. Sync works forward from it.");
         try
         {
             ShareCodeCodec.Decode(shareCode!.Trim());
@@ -386,7 +386,7 @@ public sealed class MatchFetcherService
         if (statusCode == System.Net.HttpStatusCode.PreconditionFailed)
             throw new InvalidOperationException(
                 "Steam rejected the share code (HTTP 412): it is invalid or belongs to a different Steam account. " +
-                "Use a valid code from this account's match history; a local demo filename cannot reconstruct the full outcome id. The saved position was not advanced.");
+                "Use a valid code from this account's match history; a local demo filename doesn't hold enough to rebuild the code. The saved position was not advanced.");
         if ((int)statusCode < 200 || (int)statusCode >= 300)
             throw new InvalidOperationException(
                 $"Steam share-code request failed with HTTP {(int)statusCode} ({statusCode}). The saved position was not advanced.");
@@ -443,7 +443,7 @@ public sealed class MatchFetcherService
         }
         else
         {
-            throw new InvalidOperationException("Configure either the Cloudflare Worker Proxy URL or a personal Steam Web API Key in Settings.");
+            throw new InvalidOperationException("Add a proxy URL or your own Steam Web API key in Settings.");
         }
 
         using var resp = await Http.GetAsync(url, ct);

@@ -93,14 +93,14 @@ public sealed partial class GuidedSnapshotManager
         lock (_gate)
         {
             if (_status.Running || _workerTask is { IsCompleted: false })
-                throw new InvalidOperationException("A snapshot acquisition is already running.");
+                throw new InvalidOperationException("A download is already running.");
             _cts?.Dispose();
             _cts = new CancellationTokenSource();
             ct = _cts.Token;
             _skipRequested = false;
             ResetAutomaticStateLocked();
             _status = new GuidedSnapshotStatus(true, "waiting_steam", branchName, targetProtocol, 0,
-                $"Opening CS2 Properties — select Betas → '{branchName}' to begin download.", null);
+                $"Opening CS2 properties. Pick Betas → '{branchName}' to start the download.", null);
         var worker = Task.Run(async () =>
         {
             try
@@ -129,7 +129,7 @@ public sealed partial class GuidedSnapshotManager
                     if (!st.IsKnown)
                     {
                         SetStatus(true, "waiting_steam", branchName, targetProtocol, 0,
-                            "Waiting for Steam's app manifest to become readable so the download state can be verified.", null);
+                            "Waiting to read Steam's download status.", null);
                         await Task.Delay(1500, ct);
                         continue;
                     }
@@ -160,7 +160,7 @@ public sealed partial class GuidedSnapshotManager
 
                 // Phase 2: Snapshot into CAS/anchor folder with 0-byte NTFS hardlinks.
                 SetStatus(true, "snapshotting", branchName, targetProtocol, 90,
-                    $"Creating 0-byte NTFS hardlink snapshot for CS2 {branchName}...", null);
+                    $"Saving CS2 {branchName}. This takes almost no extra disk space...", null);
 
                 int proto = targetProtocol > 0
                     ? targetProtocol
@@ -170,14 +170,14 @@ public sealed partial class GuidedSnapshotManager
                 bool created = _pool.TrySnapshotLiveCs2(liveCsgo, proto, minFreeFraction: 0.05, customFolderName: snapshotFolder);
                 if (!_pool.HasCompleteSnapshot(proto, snapshotFolder))
                     throw new InvalidOperationException(
-                        $"CS2 {branchName} did not produce a complete snapshot. Check the existing snapshot folder and ensure at least 5% free drive space, then try again.");
+                        $"Couldn't save all of CS2 {branchName}. Check its folder, keep at least 5% of the drive free, and try again.");
                 _skipRequested = false;
 
                 // Phase 3: Prompt user to switch Betas back to None before matchmaking.
                 SetStatus(true, "waiting_restore", branchName, proto, 95,
                     created
-                        ? $"Snapshot saved for {branchName}! Switch Betas back to 'None' in Steam (or click Done)."
-                        : $"Existing snapshot for {branchName} was verified. Switch Betas back to 'None' in Steam (or click Done).",
+                        ? $"Saved {branchName}. Set Betas back to 'None' in Steam, or click Done."
+                        : $"You already had {branchName}. Set Betas back to 'None' in Steam, or click Done.",
                     null);
 
                 while (true)
@@ -187,7 +187,7 @@ public sealed partial class GuidedSnapshotManager
                     if (!st.IsKnown)
                     {
                         SetStatus(true, "waiting_restore", branchName, proto, 95,
-                            "Steam's app manifest is unavailable. The render will resume when the restore state can be verified.", null);
+                            "Can't read Steam's status. The render continues once it can.", null);
                         await Task.Delay(1500, ct);
                         continue;
                     }
@@ -196,12 +196,12 @@ public sealed partial class GuidedSnapshotManager
                     if (ShouldFinishRestoreWait(st, _skipRequested)) break;
                     if (_skipRequested)
                         SetStatus(true, "waiting_restore", branchName, proto, 95,
-                            "Steam is not ready yet. The render will resume when CS2 finishes updating and reaches a ready state.", null);
+                            "Steam isn't ready. The render continues when CS2 finishes updating.", null);
                     await Task.Delay(1500, ct);
                 }
 
                 SetStatus(false, "done", branchName, proto, 100,
-                    $"CS2 {branchName} archived and ready!", null);
+                    $"CS2 {branchName} is saved and ready.", null);
             }
             catch (OperationCanceledException)
             {

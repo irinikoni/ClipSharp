@@ -236,16 +236,16 @@ public static class CoachingEngine
         var econList = hasContextEcon
             ? new List<CoachEconSummary>
             {
-                ToEcon("Pistol Rounds (R1/R13)", ctxPistol),
-                ToEcon("Gun vs Gun (Even Buy)", ctxGun),
-                ToEcon("Anti-Eco (Gear Adv)", ctxAntiEco),
-                ToEcon("Eco / Hero (vs Buy)", ctxHero),
+                ToEcon("Pistol rounds (1 and 13)", ctxPistol),
+                ToEcon("Even buys", ctxGun),
+                ToEcon("Anti-Eco (you're ahead)", ctxAntiEco),
+                ToEcon("Your eco vs their buy", ctxHero),
             }
             : new List<CoachEconSummary>
             {
                 ToEcon("Eco (<$2000)", eco),
                 ToEcon("Force ($2000-$3899)", force),
-                ToEcon("Full Buy ($3900+)", full),
+                ToEcon("Full buy ($3900+)", full),
             };
         var clutchTiers = new List<CoachClutchTierSummary>
         {
@@ -670,18 +670,18 @@ public static class CoachingEngine
             new("aim", "Aim", Clamp100(aimBase), null, aimPrimary, aimDetail),
             new("movement", "Movement", movementScore, null,
                 string.Create(CultureInfo.InvariantCulture, $"{a.CounterStrafePct:0}%"),
-                "Stopped precision shots"),
+                "Stopped before shooting"),
             new("spray", "Spray", sprayScore, null,
                 string.Create(CultureInfo.InvariantCulture, $"{a.SprayAccPct:0}%"),
                 firstHitDuels >= 6
-                    ? string.Create(CultureInfo.InvariantCulture, $"{a.Kills * 100.0 / firstHitDuels:0}% finish · {a.SprayKills} spray K")
-                    : string.Create(CultureInfo.InvariantCulture, $"Burst {a.BurstAccPct:0}% · {a.SprayKills} spray K")),
+                    ? string.Create(CultureInfo.InvariantCulture, $"{a.Kills * 100.0 / firstHitDuels:0}% finish · {a.SprayKills} spray kills")
+                    : string.Create(CultureInfo.InvariantCulture, $"Burst {a.BurstAccPct:0}% · {a.SprayKills} spray kills")),
             new("utility", "Utility", utilScore, null,
                 string.Create(CultureInfo.InvariantCulture, $"{utilDmg24:0} dmg/24r"),
-                string.Create(CultureInfo.InvariantCulture, $"{enemyBlind24:0.0}s blind · {a.SmokesThrown} smk")),
+                string.Create(CultureInfo.InvariantCulture, $"{enemyBlind24:0.0}s blind · {a.SmokesThrown} smokes")),
             new("opening", "Opening", openingScore, null,
                 string.Create(CultureInfo.InvariantCulture, $"{a.OpeningWr:0}% WR"),
-                string.Create(CultureInfo.InvariantCulture, $"{a.OpeningWins}W/{a.OpeningLosses}L · {a.OpeningInvolvementPct:0}% rds")),
+                string.Create(CultureInfo.InvariantCulture, $"{a.OpeningWins}W/{a.OpeningLosses}L · {a.OpeningInvolvementPct:0}% of rounds")),
             new("teamplay", "Teamplay", teamplayScore, null,
                 string.Create(CultureInfo.InvariantCulture, $"{a.KastPct:0}% KAST"),
                 string.Create(CultureInfo.InvariantCulture, $"{a.TradeKills} trades · {a.UntradedDeathPct:0}% untraded")),
@@ -711,25 +711,25 @@ public static class CoachingEngine
                 sev,
                 string.Create(CultureInfo.InvariantCulture, $"{a.CounterStrafePct:0.0}% stopped"),
                 "Target ≥ 78%",
-                "Precision rifle/sniper opening shots are firing above the 34% accuracy speed cap (34 u/s scoped AWP, ~73 u/s AK). Tap the opposite strafe key before bullet 1.",
+                "Too many of your first rifle and sniper shots are fired while you're still moving. Tap the opposite strafe key before your first bullet.",
                 [ToDrill(WorkshopCatalog.CsStatsTraining), ToDrill(WorkshopCatalog.AimRush)])));
         }
 
         if (a.AvgCrosshairErrDeg.HasValue && a.ChErrCount >= 8 && a.AvgCrosshairErrDeg.Value > 9.5)
         {
             string pitchNote = a.AvgCrosshairPitchDeg is < -2.0
-                ? " Crosshair sits below head level."
+                ? " You aim below head height."
                 : a.AvgCrosshairPitchDeg is > 2.0
-                    ? " Crosshair sits above head level."
+                    ? " You aim above head height."
                     : "";
             string sev = a.AvgCrosshairErrDeg.Value > 13.5 ? "critical" : "warn";
             spots.Add((sev == "critical" ? 95 : 75, new CoachWeakSpot(
                 "crosshair_placement",
-                "Wide pre-aim correction",
+                "Crosshair starts too far off",
                 sev,
                 string.Create(CultureInfo.InvariantCulture, $"{a.AvgCrosshairErrDeg.Value:0.0}° off"),
                 "Target ≤ 8.0°",
-                $"Opening bullets require large flicks onto visible targets.{pitchNote} Hold wider off wall corners so enemies walk into your crosshair.",
+                $"You need a big flick to hit enemies you can already see.{pitchNote} Hold a little off the corner so they walk into your crosshair.",
                 [ToDrill(WorkshopCatalog.YpracHub), ToDrill(WorkshopCatalog.CsStatsTraining)])));
         }
 
@@ -738,11 +738,11 @@ public static class CoachingEngine
             string sev = a.AvgTtdMs.Value > 680.0 ? "critical" : "warn";
             spots.Add((sev == "critical" ? 90 : 70, new CoachWeakSpot(
                 "ttd",
-                "Slow time-to-damage",
+                "Slow to hit first",
                 sev,
                 string.Create(CultureInfo.InvariantCulture, $"{a.AvgTtdMs.Value:0} ms"),
                 "Target ≤ 520 ms",
-                "Too much time passes between spotting an aware enemy and landing your first hit. Warm up micro-adjustments on moving bots.",
+                "It takes you too long to hit an enemy after you see them. Warm up small corrections on moving bots.",
                 [ToDrill(WorkshopCatalog.FastAimReflex), ToDrill(WorkshopCatalog.AimBotz)])));
         }
 
@@ -755,7 +755,7 @@ public static class CoachingEngine
                 sev,
                 string.Create(CultureInfo.InvariantCulture, $"{a.SprayAccPct:0.0}% hit"),
                 "Target ≥ 26%",
-                "Combat shots after bullet 3 drift off target. Drill the first 10 bullets of AK-47 and M4 on Recoil Master.",
+                "Your shots drift off after bullet 3. Practice the first 10 bullets of the AK and M4 on Recoil Master.",
                 [ToDrill(WorkshopCatalog.RecoilMaster), ToDrill(WorkshopCatalog.AimRush)])));
         }
 
@@ -763,11 +763,11 @@ public static class CoachingEngine
         {
             spots.Add((firstHitConvPct.Value < 50.0 ? 84 : 67, new CoachWeakSpot(
                 "duel_conversion",
-                "Losing duels after landing first hit",
+                "Losing fights after you hit first",
                 firstHitConvPct.Value < 50.0 ? "critical" : "warn",
-                string.Create(CultureInfo.InvariantCulture, $"{firstHitConvPct.Value:0}% converted"),
+                string.Create(CultureInfo.InvariantCulture, $"{firstHitConvPct.Value:0}% won"),
                 "Target ≥ 68%",
-                $"You tagged the enemy first and still lost the duel {disc.Bullet1HitLost} times. Pull down earlier on bullets 2–5 instead of resetting aim mid-fight.",
+                $"{disc.Bullet1HitLost} times you hit first and still lost. Pull down sooner on bullets 2 to 5 instead of re-aiming mid-fight.",
                 [ToDrill(WorkshopCatalog.RecoilMaster), ToDrill(WorkshopCatalog.FiveEAimHub)])));
         }
 
@@ -776,34 +776,34 @@ public static class CoachingEngine
         {
             spots.Add((78, new CoachWeakSpot(
                 "team_flash",
-                "Heavy team flashing",
+                "Flashing your teammates",
                 teamBlind24 >= 4.2 ? "critical" : "warn",
                 string.Create(CultureInfo.InvariantCulture, $"{teamBlind24:0.0}s / 24r"),
                 "Target ≤ 1.6s / 24r",
-                "Flashes are blinding teammates in front of you. Throw high pop-flashes behind their sightlines or call the flash 1s early.",
+                "Your flashes blind the teammates in front of you. Throw high pop flashes, or call the flash a second early.",
                 [ToDrill(WorkshopCatalog.YpracHub)])));
         }
 
         if (a.UnusedUtilPerDeath >= 1.3 && a.Deaths >= 10)
         {
             string earlyNote = a.EarlyUnusedUtilOnDeath >= 4
-                ? $" ({a.EarlyUnusedUtilOnDeath} nades lost on early 5v5/4v5 deaths)"
+                ? $" ({a.EarlyUnusedUtilOnDeath} grenades lost to early deaths)"
                 : "";
             spots.Add((62, new CoachWeakSpot(
                 "unused_util",
-                "Dying with unused utility",
+                "Dying with grenades left",
                 "warn",
-                string.Create(CultureInfo.InvariantCulture, $"{a.UnusedUtilPerDeath:0.0} nades / death"),
+                string.Create(CultureInfo.InvariantCulture, $"{a.UnusedUtilPerDeath:0.0} grenades per death"),
                 "Target ≤ 1.0",
-                $"Spend early smokes, HEs, or molotovs before taking dry duels{earlyNote}, or buy fewer nades on aggressive peeks.",
+                $"Throw smokes, HEs or molotovs before you take a fight{earlyNote}. If you're peeking aggressively, buy fewer.",
                 [ToDrill(WorkshopCatalog.YpracHub)])));
         }
 
         if ((a.OpeningWins + a.OpeningLosses) >= 6 && a.OpeningWr < 45.0)
         {
             string ctGiveaway = a.CtOpeningLosses >= 4 && a.CtOpeningLosses * 2 > a.OpeningLosses
-                ? " Most opening losses are on CT side — stop dry-peeking when you already hold the site."
-                : " Avoid dry-peeking common AWP/anchor angles; ask for an entry pop-flash.";
+                ? " You lose most opening duels on CT side. Don't peek for a fight when you already hold the site."
+                : " Don't peek common AWP angles dry. Ask for a flash.";
             spots.Add((72, new CoachWeakSpot(
                 "opening_duels",
                 "Losing opening duels",
@@ -821,11 +821,11 @@ public static class CoachingEngine
         {
             spots.Add((64, new CoachWeakSpot(
                 "headshot_pct",
-                "Low rifle / pistol headshot rate",
+                "Few rifle and pistol headshots",
                 "warn",
                 string.Create(CultureInfo.InvariantCulture, $"{checkHsPct:0.0}% HS"),
                 "Target ≥ 44%",
-                "Rifle and pistol kills are finishing on the body instead of the head. Practice strict 2-bullet head-level bursts.",
+                "Your rifle and pistol kills end on the body more than the head. Practice 2-bullet bursts at head height.",
                 [ToDrill(WorkshopCatalog.AimBotz), ToDrill(WorkshopCatalog.FiveEAimHub)])));
         }
 
@@ -833,11 +833,11 @@ public static class CoachingEngine
         {
             spots.Add((58, new CoachWeakSpot(
                 "untraded_deaths",
-                "Isolated untraded deaths",
+                "Dying where no one can trade",
                 "warn",
                 string.Create(CultureInfo.InvariantCulture, $"{a.UntradedDeathPct:0}% untraded"),
                 "Target ≤ 68%",
-                "Excludes 1vX clutch deaths: teammates were alive when you died, yet couldn't refrag within 5s. Swing within trade spacing.",
+                "Teammates were alive but couldn't trade you within 5 seconds. Clutch deaths aren't counted. Stay close enough to be traded.",
                 [ToDrill(WorkshopCatalog.AimRush)])));
         }
 
@@ -846,11 +846,11 @@ public static class CoachingEngine
         {
             spots.Add((63, new CoachWeakSpot(
                 "crossfire_exposure",
-                "Swinging into 2+ enemy crossfires",
+                "Peeking into two enemies",
                 cfPct >= 42.0 ? "critical" : "warn",
                 string.Create(CultureInfo.InvariantCulture, $"{cfPct:0}% of deaths"),
                 "Target ≤ 26%",
-                "Nearly a third of your deaths involve taking damage from 2+ enemies within 2.5s. Slice angles thinner or smoke off one lane.",
+                "You often take fire from two or more enemies at once. Clear one angle at a time, or smoke one off.",
                 [ToDrill(WorkshopCatalog.YpracHub)])));
         }
 
@@ -861,11 +861,11 @@ public static class CoachingEngine
             {
                 spots.Add((65, new CoachWeakSpot(
                     "anti_eco_throws",
-                    "Donating rifles against eco pistols",
+                    "Losing rifles to eco pistols",
                     aeKd < 1.0 ? "critical" : "warn",
                     string.Create(CultureInfo.InvariantCulture, $"{aeKd:0.00} anti-eco K/D"),
                     "Target ≥ 2.00 K/D",
-                    $"Died {antiEco.Deaths}x with full rifles against sub-$2000 eco gear. Keep long-range angles and clear close corners with utility.",
+                    $"You died {antiEco.Deaths} times with a rifle against eco buys. Hold long angles and clear close corners with grenades.",
                     [ToDrill(WorkshopCatalog.AimRush)])));
             }
         }
@@ -879,7 +879,7 @@ public static class CoachingEngine
                 "warn",
                 string.Create(CultureInfo.InvariantCulture, $"{worstMap.WinPct:0}% WR · {worstMap.Adr:0} ADR"),
                 "Target ≥ 50% WR",
-                $"Practice key {worstMap.MapDisplay} smokes, flashes, and prefire angles to turn around early rounds.",
+                $"Practice the main {worstMap.MapDisplay} smokes, flashes and prefire angles.",
                 [ToDrill(WorkshopCatalog.MapUtilitySearch(worstMap.Map)), ToDrill(WorkshopCatalog.YpracHub)])));
         }
 
@@ -890,11 +890,11 @@ public static class CoachingEngine
         {
             spots.Add((disc.GreedyRepeeks >= 6 ? 88 : 66, new CoachWeakSpot(
                 "greedy_repeeks",
-                "Greedy post-kill re-peeks",
+                "Peeking again after a kill",
                 disc.GreedyRepeeks >= 6 ? "critical" : "warn",
                 string.Create(CultureInfo.InvariantCulture, $"{greedyPer100K:0.0} / 100K"),
                 "Target ≤ 8.0",
-                "You re-peeked the same angle after getting a pick. Reposition right after kill 1 and force them to clear two spots.",
+                "You peeked the same angle again after a kill. Move after your first kill so they have to find you.",
                 [ToDrill(WorkshopCatalog.YpracHub)])));
         }
 
@@ -903,11 +903,11 @@ public static class CoachingEngine
         {
             spots.Add((badReloadPct >= 12.0 ? 86 : 64, new CoachWeakSpot(
                 "bad_reloads",
-                "Dying mid-reload (≥10 bullets)",
+                "Dying while reloading (10+ bullets left)",
                 badReloadPct >= 12.0 ? "critical" : "warn",
                 string.Create(CultureInfo.InvariantCulture, $"{badReloadPct:0.0}% of deaths"),
                 "Target ≤ 4.0%",
-                "Resist habit-reloading with 10+ bullets left. Ten rifle bullets is enough for 2 kills — tuck behind hard cover first.",
+                "You reload out of habit. Ten rifle bullets is enough for two kills, so get behind cover before you reload.",
                 [ToDrill(WorkshopCatalog.AimRush)])));
         }
 
@@ -917,11 +917,11 @@ public static class CoachingEngine
         {
             spots.Add((67, new CoachWeakSpot(
                 "caught_out",
-                "Caught holding util / knife / C4",
+                "Caught without your gun out",
                 caughtPct >= 15.0 ? "critical" : "warn",
                 string.Create(CultureInfo.InvariantCulture, $"{caughtPct:0.0}% of deaths"),
                 "Target ≤ 6.0%",
-                $"Died {disc.CaughtUtilDeaths}x holding nades, {disc.CaughtKnifeDeaths}x knife, {disc.CaughtC4Deaths}x C4. Clear danger angles or step behind cover before switching.",
+                $"Deaths holding a grenade: {disc.CaughtUtilDeaths}, a knife: {disc.CaughtKnifeDeaths}, the bomb: {disc.CaughtC4Deaths}. Check angles or get behind cover before you switch.",
                 [ToDrill(WorkshopCatalog.YpracHub)])));
         }
 
@@ -930,11 +930,11 @@ public static class CoachingEngine
         {
             spots.Add((59, new CoachWeakSpot(
                 "early_crouch",
-                "Instant crouch-commit on duels",
+                "Crouching at the start of fights",
                 "warn",
                 string.Create(CultureInfo.InvariantCulture, $"{earlyCrouchPct:0}% crouched"),
                 "Target ≤ 50%",
-                "You crouch on bullets 1–2, making your head an easy stationary target. Fire bullets 1–3 standing so you can strafe out.",
+                "You crouch on your first two bullets and become an easy target. Stay standing for three so you can strafe out.",
                 [ToDrill(WorkshopCatalog.AimBotz)])));
         }
 
@@ -943,11 +943,11 @@ public static class CoachingEngine
         {
             spots.Add((61, new CoachWeakSpot(
                 "man_up_throws",
-                "Giving away man-up advantages",
+                "Dying when you're a player up",
                 "warn",
                 string.Create(CultureInfo.InvariantCulture, $"{manUpPct:0}% of deaths"),
                 "Target ≤ 32%",
-                "Too many deaths happen while your team is up 5v4 or 4v3. Pair up in crossfires so any death is instantly traded.",
+                "You die too often when your team has more players. Hold crossfires so any death gets traded.",
                 [ToDrill(WorkshopCatalog.YpracHub)])));
         }
 
@@ -961,13 +961,13 @@ public static class CoachingEngine
                 double high = Math.Max(sideCt.Adr, sideT.Adr);
                 spots.Add((57, new CoachWeakSpot(
                     "weak_side",
-                    $"Weak {weak} side impact",
+                    $"Weaker {weak} side",
                     "warn",
                     string.Create(CultureInfo.InvariantCulture, $"{low:0.0} vs {high:0.0} ADR"),
                     "Target gap ≤ 14 ADR",
                     weak == "CT"
-                        ? "CT ADR lags behind T side. Hold survivable fall-back angles, spend incendiary/smoke early, and fight with your rotator."
-                        : "T ADR lags behind CT side. Stop dry-swinging anchors; clear close corners with molotovs and swing off teammate flashes.",
+                        ? "Your CT damage is behind your T damage. Hold angles you can fall back from, use your smoke and incendiary early, and fight next to your rotator."
+                        : "Your T damage is behind your CT damage. Clear close corners with molotovs and swing off a teammate's flash.",
                     [ToDrill(WorkshopCatalog.YpracHub)])));
             }
         }
@@ -980,11 +980,11 @@ public static class CoachingEngine
             {
                 spots.Add((56, new CoachWeakSpot(
                     "session_fatigue",
-                    "Late-session fatigue drop-off",
+                    "Tiring in long sessions",
                     "warn",
                     string.Create(CultureInfo.InvariantCulture, $"{late.AvgAdr:0.0} vs {g1.AvgAdr:0.0} ADR"),
                     $"Break after {fatigue.Count - 1} games",
-                    $"Output drops by {(g1.AvgAdr - late.AvgAdr):0.0} ADR by {late.GameNum} in continuous 3h sessions. Take a 15-minute reset before queueing again.",
+                    $"By {late.GameNum} of a long session you do {(g1.AvgAdr - late.AvgAdr):0.0} less ADR. Take 15 minutes off before you queue again.",
                     [ToDrill(WorkshopCatalog.FastAimReflex)])));
             }
         }
@@ -993,11 +993,11 @@ public static class CoachingEngine
         {
             spots.Add((10, new CoachWeakSpot(
                 "maintenance",
-                "Solid baseline across tracked stats",
+                "No clear weak spot",
                 "good",
                 string.Create(CultureInfo.InvariantCulture, $"{a.AvgRating:0.00} score"),
-                "Keep sharpening",
-                "Nothing stands out as a major leak here. Run a short warm-up and keep expanding map utility lineups.",
+                "Keep it up",
+                "Nothing stands out. Warm up before you play and learn a few more lineups.",
                 [ToDrill(WorkshopCatalog.FiveEAimHub), ToDrill(WorkshopCatalog.YpracHub)])));
         }
 

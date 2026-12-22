@@ -32,7 +32,7 @@ public sealed partial class SteamSessionManager
 
             var endpoints = await FetchCmWebSocketEndpointsAsync(ct);
             if (endpoints.Count == 0)
-                throw new InvalidOperationException("No Steam WebSocket CM servers returned.");
+                throw new InvalidOperationException("Couldn't find Steam's servers.");
 
             ClientWebSocket? connected = null;
             foreach (var ep in endpoints.Take(3))
@@ -52,7 +52,7 @@ public sealed partial class SteamSessionManager
                 }
             }
             if (connected == null)
-                throw new InvalidOperationException("Could not connect to any Steam WebSocket CM server.");
+                throw new InvalidOperationException("Couldn't connect to Steam.");
             if (Volatile.Read(ref _disposed) != 0 || Interlocked.Read(ref _lifecycleVersion) != lifecycleVersion)
             {
                 connected.Dispose();
@@ -102,7 +102,7 @@ public sealed partial class SteamSessionManager
                 var done = await Task.WhenAny(ctx.LogonTcs.Task, Task.Delay(TimeSpan.FromSeconds(20), ct));
                 ct.ThrowIfCancellationRequested();
                 if (done != ctx.LogonTcs.Task)
-                    throw new TimeoutException("Timed out waiting for Steam logon response.");
+                    throw new TimeoutException("Steam took too long to sign you in.");
 
                 var eresult = await ctx.LogonTcs.Task;
                 // BeginTeardown completes LogonTcs with 0 during Logout/Dispose. Report the
@@ -113,7 +113,7 @@ public sealed partial class SteamSessionManager
                     throw new OperationCanceledException("Steam login was cancelled because the Steam session changed. Please retry.");
                 }
                 if (eresult != 1)
-                    throw new InvalidOperationException($"Steam logon failed (EResult={eresult}). Please scan QR again.");
+                    throw new InvalidOperationException($"Steam sign-in failed (code {eresult}). Scan the QR code again.");
 
                 ctx.LoggedOn = true;
                 if (Volatile.Read(ref _disposed) != 0 || Interlocked.Read(ref _lifecycleVersion) != lifecycleVersion)
@@ -160,9 +160,9 @@ public sealed partial class SteamSessionManager
             if (done == tcs.Task && await tcs.Task)
                 return;
             if (ctx.IsClosed)
-                throw new InvalidOperationException("Steam connection was closed while waiting for the Game Coordinator.");
+                throw new InvalidOperationException("Steam disconnected while waiting for CS2's servers.");
         }
-        throw new TimeoutException("CS2 Game Coordinator did not respond.");
+        throw new TimeoutException("CS2's servers didn't respond.");
     }
 
     /// <summary>
@@ -412,7 +412,7 @@ public sealed partial class SteamSessionManager
                 // letting the hello loop time out with a misleading "did not respond".
                 var (code, country) = ParseGcLogonFatalError(gcPayload);
                 ctx.GcReadyTcs?.TrySetException(new InvalidOperationException(
-                    $"CS2 Game Coordinator rejected the session (ClientLogonFatalError code {code}" +
+                    $"CS2's servers rejected the sign-in (ClientLogonFatalError code {code}" +
                     (string.IsNullOrEmpty(country) ? "" : $", country {country}") +
                     "). The account may be restricted (VAC/game ban or cooldown), or the client hello version is stale."));
             }

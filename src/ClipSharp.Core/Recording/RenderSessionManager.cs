@@ -223,7 +223,7 @@ public sealed class RenderSessionManager : IDisposable
                 psi.ArgumentList.Add(a);
 
             var modeTag = supportsRange ? "" : ", legacy beta seek";
-            log?.Invoke($"Launching CS2 ({rw}x{rh} @ {s.Fps} FPS{modeTag}, persistent session — re-takes roll the replay back instead of relaunching)...");
+            log?.Invoke($"Launching CS2 ({rw}x{rh} @ {s.Fps} FPS{modeTag}, CS2 stays open, so the next take starts without relaunching)...");
             proc = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start cs2.exe.");
             vc = new VConsoleClient();
             if (!await vc.ConnectAsync(TimeSpan.FromSeconds(35), ct).ConfigureAwait(false))
@@ -313,7 +313,7 @@ public sealed class RenderSessionManager : IDisposable
         var cfgText = BuildTakeCfg(h, s, demoRel, rawName, supportsRange, demoQuitafterPlayback: 0, includeQuit: false);
         await File.WriteAllTextAsync(cfgPath, cfgText, ct).ConfigureAwait(false);
 
-        log?.Invoke($"Re-using the open CS2 session — rolling the replay back and recording take {takeIndex} with the current settings (no relaunch)...");
+        log?.Invoke($"CS2 is already open. Rewinding the demo to record take {takeIndex} with your current settings...");
         vc.SendCommand($"exec {cfgName}");
 
         return new SessionTakeContext
@@ -375,11 +375,11 @@ public sealed class RenderSessionManager : IDisposable
         // command was lost, and fail loudly rather than handing a corrupt raw to the encoder.
         if (!await WaitForPlayableMp4Async(ffmpeg, ctx.RawMp4, ctx.Vc, log, ct).ConfigureAwait(false))
             throw new InvalidOperationException(
-                $"The raw capture '{Path.GetFileName(ctx.RawMp4)}' was not finalized by CS2 within the timeout (playback stop did not complete); the take is rejected rather than encoded from a corrupt file.");
+                $"The raw capture '{Path.GetFileName(ctx.RawMp4)}' wasn't saved by CS2 in time, so this take was thrown out.");
 
         var (rawDur, rawFps) = await DiscordCompressor.ProbeDurationAndFpsAsync(ffmpeg, ctx.RawMp4, ct).ConfigureAwait(false);
         if (!rawDur.HasValue)
-            throw new InvalidOperationException("The raw capture could not be probed after finalization; the take is rejected.");
+            throw new InvalidOperationException("Couldn't read the recording after CS2 saved it, so this take was thrown out.");
         double effFps = rawFps ?? s.Fps;
         bool reliableTimeline = rawDur.HasValue && demoRenderFrames.HasValue &&
                                 effFps > 0 && !double.IsNaN(effFps) && !double.IsInfinity(effFps);
@@ -409,7 +409,7 @@ public sealed class RenderSessionManager : IDisposable
                 NativeMethods.PushProcessWindowsBehind(p.Id);
         }
         catch { }
-        log?.Invoke("CS2 kept open at the main menu — change settings and render again: the next take rolls the replay back and re-records without relaunching.");
+        log?.Invoke("CS2 is still open. Change settings and render again without relaunching.");
         return (keptRaw, trimS, timelineStartTick);
     }
 
@@ -460,7 +460,7 @@ public sealed class RenderSessionManager : IDisposable
                     var (dur, _) = await DiscordCompressor.ProbeDurationAndFpsAsync(ffmpeg, path, ct).ConfigureAwait(false);
                     if (dur.HasValue && dur.Value > 0)
                     {
-                        if (!announced) log?.Invoke("Raw capture finalized (moov atom present) — probing timeline...");
+                        if (!announced) log?.Invoke("Recording saved. Checking its timing...");
                         return true;
                     }
                 }
@@ -470,7 +470,7 @@ public sealed class RenderSessionManager : IDisposable
             {
                 try { vc.SendCommand("disconnect"); } catch { }
                 nextDisconnectResend = DateTime.UtcNow + TimeSpan.FromSeconds(4);
-                if (!announced) { log?.Invoke("Waiting for CS2 to finalize the raw MP4 (re-sending disconnect)..."); announced = true; }
+                if (!announced) { log?.Invoke("Waiting for CS2 to finish saving the video..."); announced = true; }
             }
             await Task.Delay(500, ct).ConfigureAwait(false);
         }
@@ -497,7 +497,7 @@ public sealed class RenderSessionManager : IDisposable
             ClearStateLocked();
         }
 
-        log?.Invoke($"Closing the persistent CS2 session ({reason})...");
+        log?.Invoke($"Closing CS2 ({reason})...");
         try { vc?.SendCommand("disconnect"); } catch { }
         try { vc?.SendCommand("quit"); } catch { }
         var exited = false;
@@ -510,9 +510,9 @@ public sealed class RenderSessionManager : IDisposable
         var restored = false;
         try { restored = guard?.TryRestore() ?? true; } catch { }
         if (!restored)
-            log?.Invoke("ERROR: CS2 config restoration could not be verified after closing the session; the backup was retained for recovery.");
+            log?.Invoke("ERROR: CS2 config restoration could not be verified after closing CS2. The backup is kept so it can be restored.");
         else
-            log?.Invoke("Restored original CS2 configs.");
+            log?.Invoke("Your CS2 settings are restored.");
 
         foreach (var f in cfgFiles) { try { File.Delete(f); } catch { } }
         try { if (conlogPath != null && File.Exists(conlogPath)) File.Delete(conlogPath); } catch { }

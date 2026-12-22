@@ -38,20 +38,20 @@ window.chrome.webview.addEventListener("message", (event) => {
       if (typeof activateTab === "function") activateTab(msg.switch_tab || "clips");
       state.wasRendering = true;
       if (typeof startRenderPolling === "function") startRenderPolling();
-      toast(msg.message || "Death clip started (~25s cold · ~10s warm).", 5000, "ok");
+      toast(msg.message || "Making the death clip. About 10s, or 25s the first time.", 5000, "ok");
     } else if (msg.status === "restoring") {
       toast(msg.message || "Restoring demo from vault...", 4500, "info");
     } else {
-      toast(msg.message || "Death clip failed.", 6000, "err");
+      toast(msg.message || "Couldn't make the death clip.", 6000, "err");
     }
     return;
   }
   if (msg.event_type === "suite:action_rejected") {
-    toast(msg.message || "Action rejected.", 5000, "err");
+    toast(msg.message || "Couldn't do that.", 5000, "err");
     return;
   }
   if (msg.event_type === "files_dropped") {
-    if (msg.error) toast(`Drop error: ${msg.error}`, 5000, "err");
+    if (msg.error) toast(`Couldn't add those files: ${msg.error}`, 5000, "err");
     else if (msg.added > 0) {
       const skipNote = msg.skipped > 0 ? ` (${msg.skipped} skipped)` : "";
       toast(`Added ${msg.added} dropped demo(s)${skipNote}.`, 4000, msg.skipped > 0 ? "info" : "ok");
@@ -152,7 +152,7 @@ function startPolling(key, fn, ms) {
       p.errors++;
       if (p.errors >= 3) {
         stopPolling(key);
-        toast(`Background check stopped: ${e?.message || "IPC error"}`, 5000, "err");
+        toast(`Stopped checking in the background: ${e?.message || "no response"}`, 5000, "err");
         return;
       }
     }
@@ -247,7 +247,7 @@ async function init() {
     await refreshCoachStatus();
     pollRenderOnce();
   } catch (e) {
-    toast(`Startup error: ${e.message}`, 6000, "err");
+    toast(`ClipSharp didn't start properly: ${e.message}`, 6000, "err");
   } finally {
     ipc("suite.ready").catch(() => {});
   }
@@ -270,7 +270,7 @@ async function refreshStatus(syncSettings = false) {
   $("env-summary").textContent = st.csgo_dir ? `${acc} · ${st.replay_count} demos${resTxt ? ` · ${resTxt}` : ""}` : "CS2 not found";
   const encLabel = st.gpu_encoder ? st.gpu_encoder.label : "CPU libx264";
   const depState = st.deps.ready_full && st.csgo_dir ? "ok" : st.deps.ready_basic && st.csgo_dir ? "warn" : "err";
-  const depText = depState === "ok" ? "Ready" : depState === "warn" ? "No Blur" : "Setup";
+  const depText = depState === "ok" ? "Ready" : depState === "warn" ? "No blur" : "Setup";
   $("deps-label").textContent = depText;
   $("deps-dot").className = `status-dot ${depState}`;
   $("btn-open-setup").title = `${depText} · ${encLabel}`;
@@ -332,11 +332,11 @@ async function refreshCoachStatus() {
     const btn = $("btn-companion-action");
     if (ready) {
       if (title) title.textContent = "CoachSharp is ready.";
-      if (sub) sub.textContent = "Review deaths, recoil patterns, and live round mistakes. Shares your demo archive.";
+      if (sub) sub.textContent = "Review your deaths, sprays and round mistakes. It uses the same demos.";
       if (btn) btn.textContent = "Open CoachSharp";
     } else {
-      if (title) title.textContent = "Want better clips? Get CoachSharp.";
-      if (sub) sub.textContent = "Review deaths, practice real CS2 recoil patterns, and catch live round mistakes. Shares your demo archive automatically.";
+      if (title) title.textContent = "Get CoachSharp to see why you die";
+      if (sub) sub.textContent = "It reviews your deaths, lets you practice CS2 spray patterns and flags mistakes each round, using the same demos.";
       if (btn) btn.textContent = "Get CoachSharp";
     }
   } catch { }
@@ -356,7 +356,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   actionBtn?.addEventListener("click", () => {
     ipc("suite.open_coach", {}).then((res) => {
-      if (res?.action === "github") toast("CoachSharp not installed. Opened GitHub page.", 3200);
+      if (res?.action === "github") toast("CoachSharp isn't installed, so its GitHub page is open.", 3200);
       else if (res?.action === "launched" || res?.action === "focused") toast("Opened CoachSharp.", 2500, "ok");
     }).catch((err) => toast(`CoachSharp error: ${err.message}`, 4000, "err"));
   });
