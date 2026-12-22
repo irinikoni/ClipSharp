@@ -111,7 +111,7 @@ internal sealed class AppServiceRegistry : IDisposable
         _notify = notify;
         _onOutputDirChanged = onOutputDirChanged;
         if (recoveredConfigWarning)
-            _startupWarnings.Add("Recovered & restored your original CS2 config files from an interrupted previous session.");
+            _startupWarnings.Add("Your CS2 settings were restored after an interrupted session.");
 
         Settings = new SettingsStore();
         _hardware = HardwareAutoTuner.Detect();
@@ -224,8 +224,8 @@ internal sealed class AppServiceRegistry : IDisposable
                     StringComparison.OrdinalIgnoreCase);
                 if (rootChanged && IsServicePoolBusyLocked())
                     throw new InvalidOperationException(
-                        "Archive Root (or the CS2 folder it is derived from) cannot be changed while a render, match sync, or archive acquisition is running. " +
-                        "Wait for it to finish, then save again — nothing was saved.");
+                        "You can't change the archive or CS2 folder while a render, sync or download is running. " +
+                        "Wait for it to finish, then save again. Nothing was saved.");
 
                 validate(next);
                 var saved = SaveSettingsLocked(next);
@@ -255,7 +255,7 @@ internal sealed class AppServiceRegistry : IDisposable
                         Source: currentRoot,
                         Destination: destination,
                         CrossVolume: false,
-                        Message: "Wait for active scans, renders, sync, vault, or open CS2 sessions to finish before moving the archive.",
+                        Message: "Before moving the archive, let scans, renders, syncs and vaulting finish, and close CS2.",
                         CommandHint: null);
                 }
 
@@ -299,7 +299,7 @@ internal sealed class AppServiceRegistry : IDisposable
                         }
                         catch (Exception dbEx)
                         {
-                            rollbackErrors.Add($"ledger rollback failed: {dbEx.Message}");
+                            rollbackErrors.Add($"couldn't undo the database change: {dbEx.Message}");
                         }
                     }
 
@@ -309,12 +309,12 @@ internal sealed class AppServiceRegistry : IDisposable
                     }
                     catch (Exception dirEx)
                     {
-                        rollbackErrors.Add($"folder rollback failed ({moveResult.Destination} -> {moveResult.Source}): {dirEx.Message}");
+                        rollbackErrors.Add($"couldn't move the folder back ({moveResult.Destination} -> {moveResult.Source}): {dirEx.Message}");
                     }
 
                     var message = rollbackErrors.Count == 0
-                        ? $"Archive move was rolled back after persistence failed: {ex.Message}"
-                        : $"Archive move failed ({ex.Message}) and rollback was incomplete ({string.Join("; ", rollbackErrors)}). Folder may remain at '{moveResult.Destination}'.";
+                        ? $"Couldn't save the new location, so the archive was moved back: {ex.Message}"
+                        : $"Archive move failed ({ex.Message}) and couldn't be fully undone ({string.Join("; ", rollbackErrors)}). Folder may remain at '{moveResult.Destination}'.";
                     AppLog.Error(message, ex);
                     return new ArchiveMoveResult(
                         Ok: false,
@@ -399,7 +399,7 @@ internal sealed class AppServiceRegistry : IDisposable
         {
             var best = outcome.Gate.BestHighlight;
             if (best != null)
-                _notify("ClipSharp — Highlight Found!", $"{best.MapDisplay} R{best.Round} {best.Label} ({best.PlayerName}) ready to render.");
+                _notify("ClipSharp: new highlight", $"{best.MapDisplay} R{best.Round} {best.Label} ({best.PlayerName}) ready to render.");
         };
 
         var recorder = new ClipRecorderService(Dependencies, Ledger, router, pool.DemosDir, _renderSessions, vault);
@@ -408,7 +408,7 @@ internal sealed class AppServiceRegistry : IDisposable
         {
             int ok = snap.Jobs.Count(j => j.Status == "done");
             int err = snap.Jobs.Count(j => j.Status == "failed");
-            _notify("ClipSharp — Render Finished", err > 0 ? $"{ok} done, {err} failed." : $"{ok} clip(s) saved.");
+            _notify("ClipSharp: render finished", err > 0 ? $"{ok} done, {err} failed." : $"{ok} clip(s) saved.");
             RenderBatchFinished?.Invoke(snap);
         };
 
@@ -530,7 +530,7 @@ internal sealed class AppServiceRegistry : IDisposable
             // bundle after a root swap.
             if (!ReferenceEquals(svc, _svc)) return false;
             if (svc.ActiveOperations != 0)
-                throw new InvalidOperationException("Another render, match sync, or archive acquisition is already running. Wait for it to finish and try again.");
+                throw new InvalidOperationException("A render, sync or download is already running. Try again when it's done.");
             reservation = ReserveOperationLocked(svc);
         }
 

@@ -29,7 +29,7 @@ function renderGsiStatus(gsi) {
     const phase = gsi.current_phase ? ` (${gsi.current_phase})` : "";
     el.textContent = `Live · ${map}${phase}`;
   } else {
-    el.textContent = gsi.config_installed ? `Listening on 127.0.0.1:${gsi.port}` : `:${gsi.port} (no cfg)`;
+    el.textContent = gsi.config_installed ? `Listening on 127.0.0.1:${gsi.port}` : `:${gsi.port} (config not installed)`;
   }
 }
 
@@ -228,7 +228,7 @@ function bindEvents() {
   $("btn-close-setup").addEventListener("click", () => closeModalEl("modal-setup"));
   $("btn-recheck-deps").addEventListener("click", async () => {
     try { await refreshStatus(false); renderDepsModal(); toast("Re-checked."); }
-    catch (e) { toast(`Check error: ${e.message}`, 4000, "err"); }
+    catch (e) { toast(`Check failed: ${e.message}`, 4000, "err"); }
   });
   $("btn-check-updates")?.addEventListener("click", async () => {
     const out = $("update-status");
@@ -255,8 +255,8 @@ function bindEvents() {
       const saved = await ipc("settings.save", { discord_mb: Number.isFinite(mb) ? mb : 0 });
       if (saved?.settings && state.status) state.status.settings = saved.settings;
       if ($("cfg-discord_mb")) $("cfg-discord_mb").value = String(mb);
-      toast(mb > 0 ? `Auto-compress copy: ${mb} MB` : "Local output only", 2200, "ok");
-    } catch (err) { toast(`Save error: ${err.message}`, 4000, "err"); }
+      toast(mb > 0 ? `Auto-compress copy: ${mb} MB` : "Keeping the full file only", 2200, "ok");
+    } catch (err) { toast(`Couldn't save: ${err.message}`, 4000, "err"); }
   });
   $("btn-steam-qr").addEventListener("click", openQrModal);
   $("btn-close-qr").addEventListener("click", () => {
@@ -266,7 +266,7 @@ function bindEvents() {
   });
   $("btn-steam-logout").addEventListener("click", async () => {
     try { await ipc("steam.logout"); await refreshStatus(false); toast("Signed out."); }
-    catch (e) { toast(`Sign-out error: ${e.message}`, 4000, "err"); }
+    catch (e) { toast(`Couldn't sign out: ${e.message}`, 4000, "err"); }
   });
   $("btn-save-auth").addEventListener("click", async () => {
     const pErr = proxyUrlError();
@@ -282,8 +282,8 @@ function bindEvents() {
       $("sec-steam_web_api_key").value = "";
       if (state.status?.settings) state.status.settings.proxy_url = proxyVal;
       await refreshStatus(false);
-      toast("Steam auth saved.", 2500, "ok");
-    } catch (e) { toast(`Auth save error: ${e.message}`, 5000, "err"); }
+      toast("Sign-in saved.", 2500, "ok");
+    } catch (e) { toast(`Couldn't save sign-in: ${e.message}`, 5000, "err"); }
   });
 
   $("btn-sync-now").addEventListener("click", startMatchSync);
@@ -299,13 +299,13 @@ function bindEvents() {
       const r = await ipc("archive.snapshot.live");
       toast(r.message, 4500);
       refreshPacks().catch(() => {});
-    } catch (e) { toast(`Snapshot error: ${e.message}`, 5000, "err"); }
+    } catch (e) { toast(`Couldn't save that version: ${e.message}`, 5000, "err"); }
   });
   $("btn-add-extra-build").addEventListener("click", async () => {
     try {
       const r = await ipc("archive.extra.add");
-      if (r.added) { toast(`Added archived build: ${r.csgo_dir}`, 3500, "ok"); refreshPacks().catch(() => {}); }
-    } catch (e) { toast(`Add folder error: ${e.message}`, 5000, "err"); }
+      if (r.added) { toast(`Added version: ${r.csgo_dir}`, 3500, "ok"); refreshPacks().catch(() => {}); }
+    } catch (e) { toast(`Couldn't add the folder: ${e.message}`, 5000, "err"); }
   });
   $("btn-open-steam-cs2").addEventListener("click", () => ipc("steam.openCs2").catch((e) => toast(e.message, 4000, "err")));
   $("btn-archive-skip").addEventListener("click", () => ipc("archive.guided.skip").catch((e) => toast(e.message, 4000, "err")));
@@ -326,14 +326,14 @@ function bindEvents() {
     const protocol = parseInt(row.dataset.protocol || "0", 10);
     clearRenderAcquisition();
     window.startGuidedBranch(row.dataset.branchName || "", Number.isFinite(protocol) ? protocol : 0);
-    toast("Guided snapshot started.");
+    toast("Waiting for Steam to download that version.");
   });
   $("btn-archive-gc").addEventListener("click", async () => {
     try {
       const r = await ipc("archive.gc");
       toast(`Cleaned ${r.deleted_files} file(s) (${(r.reclaimed_bytes / 1e9).toFixed(2)} GB).`, 3000, "ok");
       refreshPacks().catch(() => {});
-    } catch (e) { toast(`GC error: ${e.message}`, 4000, "err"); }
+    } catch (e) { toast(`Couldn't clean up: ${e.message}`, 4000, "err"); }
   });
   $("btn-health-scan")?.addEventListener("click", () => window.scanArchiveHealth());
   $("btn-health-repair")?.addEventListener("click", () => window.repairArchiveHardlinks());
@@ -342,7 +342,7 @@ function bindEvents() {
     try {
       const res = await ipc("dialog.browse", { mode: "archive", initial_dir: $("inp-archive-move-dst").value });
       if (res.result) $("inp-archive-move-dst").value = res.result;
-    } catch (e) { toast(`Browse error: ${e.message}`, 4000, "err"); }
+    } catch (e) { toast(`Couldn't open the folder picker: ${e.message}`, 4000, "err"); }
   });
   $("btn-archive-move-copy")?.addEventListener("click", async () => {
     const cmd = $("archive-move-cmd")?.textContent || "";
@@ -364,7 +364,7 @@ function bindEvents() {
       } else if (res.skipped > 0) {
         toast(`Skipped ${res.skipped} unreadable demo file(s).`, 5000, "err");
       }
-    } catch (e) { toast(`Add demo error: ${e.message}`, 4000, "err"); }
+    } catch (e) { toast(`Couldn't add the demo: ${e.message}`, 4000, "err"); }
   });
 
   $("sel-player").addEventListener("change", (e) => { state.playerQuery = e.target.value; refetchHighlightsInstant(); });
@@ -387,7 +387,7 @@ function bindEvents() {
       e.stopPropagation();
       const mid = coachBtn.dataset.openCoach || "";
       ipc("suite.open_coach", { match_id: mid }).then((res) => {
-        if (res?.action === "github") toast("CoachSharp not installed. Opened GitHub page.", 3200);
+        if (res?.action === "github") toast("CoachSharp isn't installed, so its GitHub page is open.", 3200);
         else toast("Opened match in CoachSharp.", 2500, "ok");
       }).catch((err) => toast(`CoachSharp error: ${err.message}`, 4000, "err"));
       return;
@@ -438,7 +438,7 @@ function bindEvents() {
       const st = await ipc("render.status");
       if (st.running) { await ipc("render.cancel"); toast("Cancelling..."); }
       else { state.wasRendering = false; $("render-bar-active").classList.add("hidden"); updateRenderBar(); }
-    } catch (e) { toast(`Cancel error: ${e.message}`, 4000, "err"); }
+    } catch (e) { toast(`Couldn't cancel: ${e.message}`, 4000, "err"); }
   });
   $("btn-close-session").addEventListener("click", async () => {
     try {
@@ -446,9 +446,9 @@ function bindEvents() {
       $("session-note").textContent = "";
       $("btn-close-session").classList.add("hidden");
       stopPolling("renderPolling");
-      toast(r.session_closed ? "CS2 session closed; config restored." : "No open session.");
+      toast(r.session_closed ? "CS2 closed and your settings are restored." : "ClipSharp has no CS2 open.");
       updateRenderBar();
-    } catch (e) { toast(`Close session error: ${e.message}`, 4000, "err"); }
+    } catch (e) { toast(`Couldn't close CS2: ${e.message}`, 4000, "err"); }
   });
 
   $("inp-clip-search").addEventListener("input", (e) => { state.clipSearch = e.target.value; renderClipsList(); });
@@ -460,7 +460,7 @@ function bindEvents() {
     try {
       await ipc("clips.copy", { name: state.selectedClip.name });
       toast("Copied clip to clipboard.", 2500, "ok");
-    } catch (err) { toast(`Copy error: ${err.message}`, 4000, "err"); }
+    } catch (err) { toast(`Couldn't copy: ${err.message}`, 4000, "err"); }
   });
   $("btn-discord-20").addEventListener("click", () => makeDiscordCopy(20));
   $("btn-discord-50").addEventListener("click", () => makeDiscordCopy(50));
@@ -479,7 +479,7 @@ function bindEvents() {
       toast(msg, 3500, "ok");
     } catch (e) {
       if (state.selectedClip?.name === targetName) note.textContent = `Error: ${e.message}`;
-      toast(`Discord error: ${e.message}`, 5000, "err");
+      toast(`Discord upload failed: ${e.message}`, 5000, "err");
     } finally {
       actionIds.forEach((id) => { $(id).disabled = false; });
     }
@@ -503,7 +503,7 @@ function bindEvents() {
       const res = await ipc("clips.trim", { name: state.selectedClip.name, start_s: s, end_s: e });
       toast(`Trimmed: ${res.name}`, 3500, "ok");
       await refreshClips();
-    } catch (err) { toast(`Trim error: ${err.message}`, 4000, "err"); }
+    } catch (err) { toast(`Couldn't trim: ${err.message}`, 4000, "err"); }
     finally { btn.disabled = false; }
   });
   $("btn-delete-clip").addEventListener("click", async () => {
@@ -519,7 +519,7 @@ function bindEvents() {
       toast("Deleted.");
       await refreshClips();
     } catch (e) {
-      toast(`Delete error: ${e.message}`, 4000, "err");
+      toast(`Couldn't delete: ${e.message}`, 4000, "err");
       await refreshClips();
     }
   });
@@ -600,7 +600,7 @@ function bindEvents() {
       }
       await refreshStatus(false);
       toast("Discord webhook saved.", 2500, "ok");
-    } catch (e) { toast(`Webhook save error: ${e.message}`, 5000, "err"); }
+    } catch (e) { toast(`Couldn't save the webhook: ${e.message}`, 5000, "err"); }
   });
   $("btn-clear-webhook").addEventListener("click", async () => {
     try {
@@ -608,7 +608,7 @@ function bindEvents() {
       $("sec-discord_webhook_url").value = "";
       await refreshStatus(false);
       toast("Discord webhook cleared.", 2500, "ok");
-    } catch (e) { toast(`Webhook clear error: ${e.message}`, 4000, "err"); }
+    } catch (e) { toast(`Couldn't clear the webhook: ${e.message}`, 4000, "err"); }
   });
   $("btn-test-webhook").addEventListener("click", async () => {
     const btn = $("btn-test-webhook");
@@ -616,7 +616,7 @@ function bindEvents() {
     try {
       await ipc("integrations.webhook.test");
       toast("Webhook test message sent.", 3000, "ok");
-    } catch (e) { toast(`Webhook test error: ${e.message}`, 5000, "err"); }
+    } catch (e) { toast(`Test failed: ${e.message}`, 5000, "err"); }
     finally { btn.disabled = false; }
   });
   $("view-settings").addEventListener("input", updateSettingsDirty);
@@ -637,7 +637,7 @@ function bindEvents() {
       if (res.settings.output_dir !== prevOutDir) refreshClips();
       if (state.demosScanned > 0) refetchHighlightsInstant();
     } catch (e) {
-      toast(`Save error: ${e.message}`, 5000, "err");
+      toast(`Couldn't save: ${e.message}`, 5000, "err");
     }
   });
   $("btn-reset-settings").addEventListener("click", async () => {
@@ -652,26 +652,26 @@ function bindEvents() {
       toast("Reset to defaults.", 2500, "ok");
       if (state.demosScanned > 0) refetchHighlightsInstant();
     } catch (e) {
-      toast(`Reset error: ${e.message}`, 5000, "err");
+      toast(`Couldn't reset: ${e.message}`, 5000, "err");
     }
   });
   $("btn-browse-out").addEventListener("click", async () => {
     try {
       const res = await ipc("dialog.browse", { mode: "folder", initial_dir: $("cfg-output_dir").value });
       if (res.result) { $("cfg-output_dir").value = res.result; updateSettingsDirty(); }
-    } catch (e) { toast(`Browse error: ${e.message}`, 4000, "err"); }
+    } catch (e) { toast(`Couldn't open the folder picker: ${e.message}`, 4000, "err"); }
   });
   $("btn-browse-csgo").addEventListener("click", async () => {
     try {
       const res = await ipc("dialog.browse", { mode: "csgo" });
       if (res.result) { $("cfg-csgo_dir_override").value = res.result; updateSettingsDirty(); await refreshStatus(false); }
-    } catch (e) { toast(`Browse error: ${e.message}`, 4000, "err"); }
+    } catch (e) { toast(`Couldn't open the folder picker: ${e.message}`, 4000, "err"); }
   });
   $("btn-browse-archive").addEventListener("click", async () => {
     try {
       const res = await ipc("dialog.browse", { mode: "archive", initial_dir: $("cfg-archive_root").value });
       if (res.result) { $("cfg-archive_root").value = res.result; updateSettingsDirty(); }
-    } catch (e) { toast(`Browse error: ${e.message}`, 4000, "err"); }
+    } catch (e) { toast(`Couldn't open the folder picker: ${e.message}`, 4000, "err"); }
   });
 }
 

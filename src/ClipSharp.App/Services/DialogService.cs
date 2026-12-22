@@ -59,7 +59,7 @@ internal sealed class DialogService
         {
             if (mode == "csgo")
             {
-                var picked = NativeDialogs.PickFolder(_getHwnd(), initial, "Select CS2 game/csgo folder");
+                var picked = NativeDialogs.PickFolder(_getHwnd(), initial, "Pick CS2's game/csgo folder");
                 if (string.IsNullOrWhiteSpace(picked)) return null;
                 // Return the canonical game/csgo directory when the pick is recognizable
                 // (CS2 root, game folder, or csgo folder) so the csgo_dir_override saved by
@@ -69,8 +69,8 @@ internal sealed class DialogService
                     ?? picked;
             }
             if (mode == "archive")
-                return NativeDialogs.PickFolder(_getHwnd(), initial, "Select Archive Root Folder (Same NTFS Drive as CS2)");
-            return NativeDialogs.PickFolder(_getHwnd(), initial, "Select Output Folder");
+                return NativeDialogs.PickFolder(_getHwnd(), initial, "Pick an archive folder on the same drive as CS2");
+            return NativeDialogs.PickFolder(_getHwnd(), initial, "Pick where clips are saved");
         });
 
         return new JsonObject { ["result"] = folder };

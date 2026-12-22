@@ -5,7 +5,7 @@ function renderClipsList() {
   const clips = q ? all.filter((c) => c.name.toLowerCase().includes(q)) : all;
   const listEl = $("clips-list");
   if (!all.length) {
-    listEl.innerHTML = `<div class="empty-box" style="border:none;background:transparent;">No exports</div>`;
+    listEl.innerHTML = `<div class="empty-box" style="border:none;background:transparent;">No clips yet</div>`;
     return;
   }
   if (!clips.length) {
@@ -66,7 +66,7 @@ async function refreshClips() {
   try {
     data = await ipc("clips.list");
   } catch (e) {
-    toast(`Clips error: ${e.message}`, 4000, "err");
+    toast(`Couldn't load your clips: ${e.message}`, 4000, "err");
     return;
   }
   $("btn-open-output-folder").dataset.tooltip = data.output_dir || "";
@@ -223,8 +223,8 @@ async function makeDiscordCopy(mb) {
     toast(`Saved ${res.name}`, 3500, "ok");
     await refreshClips();
   } catch (e) {
-    if (state.selectedClip?.name === targetName) note.textContent = `Error: ${e.message}`;
-    toast(`Error: ${e.message}`, 5000, "err");
+    if (state.selectedClip?.name === targetName) note.textContent = `Couldn't trim: ${e.message}`;
+    toast(`Couldn't trim: ${e.message}`, 5000, "err");
   } finally {
     actionIds.forEach((id) => { $(id).disabled = false; });
   }

@@ -18,49 +18,49 @@ public static class WorkshopCatalog
         "Aim Botz - Aim Training",
         "https://steamcommunity.com/sharedfiles/filedetails/?id=3070244462",
         "map_workshop 3070244462 aim_botz",
-        "Raw aim, taps, flicks & head-level crosshair height");
+        "Aim, taps, flicks and head height");
 
     public static readonly WorkshopDrill RecoilMaster = new(
         "recoil_master",
         "Recoil Master - Spray Training",
         "https://steamcommunity.com/sharedfiles/filedetails/?id=3100869952",
         "map_workshop 3100869952 recoil_master",
-        "AK/M4 spray patterns with ghost crosshair guide");
+        "AK and M4 spray with a guide crosshair");
 
     public static readonly WorkshopDrill FastAimReflex = new(
         "fast_aim_reflex",
         "Fast Aim / Reflex Training",
         "https://steamcommunity.com/sharedfiles/filedetails/?id=3070758981",
         "map_workshop 3070758981",
-        "Reaction speed & time-to-damage on rushing targets");
+        "Reaction time on rushing targets");
 
     public static readonly WorkshopDrill CsStatsTraining = new(
         "csstats_hub",
         "CSStats Training Map (CSGOHUB)",
         "https://steamcommunity.com/sharedfiles/filedetails/?id=3070389038",
         "map_workshop 3070389038",
-        "Counter-strafe shuffle bots, prefire, range & movement");
+        "Counter-strafing, prefire, range and movement");
 
     public static readonly WorkshopDrill YpracHub = new(
         "yprac_hub",
         "Yprac Hub",
         "https://steamcommunity.com/sharedfiles/filedetails/?id=3070715607",
         "map_workshop 3070715607",
-        "64+ prefire routes & 1,400+ smoke/flash/molly lineups");
+        "64+ prefire routes and 1,400+ grenade lineups");
 
     public static readonly WorkshopDrill AimRush = new(
         "aim_rush",
         "Aim_Rush",
         "https://steamcommunity.com/sharedfiles/filedetails/?id=3105821815",
         "map_workshop 3105821815",
-        "Realistic peeking duels, opening shots & spray transfers");
+        "Peek duels, opening shots and spray transfers");
 
     public static readonly WorkshopDrill FiveEAimHub = new(
         "5e_aimhub",
         "5E Aim Hub",
         "https://steamcommunity.com/sharedfiles/filedetails/?id=3086023598",
         "map_workshop 3086023598",
-        "Daily warm-up routines & structured aim drills");
+        "Warm-up routines and aim drills");
 
     public static WorkshopDrill MapUtilitySearch(string mapName)
     {
@@ -68,9 +68,9 @@ public static class WorkshopCatalog
         var query = Uri.EscapeDataString($"{pretty} utility prefire");
         return new WorkshopDrill(
             $"map_{mapName.ToLowerInvariant()}",
-            $"{pretty} Utility & Prefire (Workshop)",
+            $"{pretty} grenades and prefire (Workshop)",
             $"https://steamcommunity.com/workshop/browse/?appid=730&searchtext={query}",
             "map_workshop 3070715607",
-            $"Smokes, pop-flashes & prefire routes on {pretty}");
+            $"Smokes, pop flashes and prefire on {pretty}");
     }
 }

@@ -108,7 +108,7 @@ public sealed partial class ClipRecorderService
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            log?.Invoke($"GPU join ({encoder.Label}) failed ({ex.Message}); retrying with CPU libx264...");
+            log?.Invoke($"GPU join ({encoder.Label}) failed ({ex.Message}). Retrying on the CPU...");
             try { if (File.Exists(outPath)) File.Delete(outPath); } catch { }
             await RunProcessAsync(ffmpeg, BuildArgs(cpu), log, ct);
         }
@@ -157,7 +157,7 @@ public sealed partial class ClipRecorderService
 
     private static Cs2CleanupException Cs2CleanupError()
     {
-        var ex = new Cs2CleanupException("CS2 could not be stopped; config restoration was deferred and the backup was retained.");
+        var ex = new Cs2CleanupException("Couldn't close CS2, so your settings aren't restored yet. The backup is kept.");
         ex.Data[Cs2CleanupFailedKey] = true;
         return ex;
     }
@@ -191,7 +191,7 @@ public sealed partial class ClipRecorderService
         var (screenW, screenH) = NativeMethods.GetPrimaryScreenSize();
         if (screenW >= 640 && screenH >= 480 && (rw > screenW || rh > screenH))
         {
-            log?.Invoke($"Clamping capture resolution {rw}x{rh} to monitor size {screenW}x{screenH}...");
+            log?.Invoke($"Lowering capture resolution from {rw}x{rh} to your monitor's {screenW}x{screenH}...");
             rw = Math.Min(rw, screenW);
             rh = Math.Min(rh, screenH);
         }
@@ -250,7 +250,7 @@ public sealed partial class ClipRecorderService
         {
             var overlaySrcVpk = Path.Combine(Path.GetFullPath(Path.Combine(normCsgoDir, "..", "..")), "cs2clip_overlay_src", "pak02_dir.vpk");
             if (File.Exists(overlaySrcVpk) && overlayGuard.TryMountOverlay(overlaySrcVpk))
-                log?.Invoke("Mounted compact cosmetic overlay VPK (Option 3+1) above pak01 for this archived build.");
+                log?.Invoke("Added the compact cosmetics pack for this saved CS2 version.");
         }
 
         Process? activeProc = null;
@@ -304,7 +304,7 @@ public sealed partial class ClipRecorderService
                     demoRenderFrames = null;
                     log?.Invoke(takeCtx.LaunchedFresh
                         ? $"Take started in a fresh persistent CS2 session (attempt {attempt}/2)..."
-                        : $"Take started in the open CS2 session — replay rolled back, no relaunch (attempt {attempt}/2)...");
+                        : $"Take started in the open CS2: demo rewound, no relaunch (attempt {attempt}/2)...");
                 }
                 else
                 {
@@ -418,7 +418,7 @@ public sealed partial class ClipRecorderService
                             if (line.Contains("NETWORK_DISCONNECT_REPLAY_INCOMPATIBLE", StringComparison.OrdinalIgnoreCase) ||
                                 line.Contains("is incompatible", StringComparison.OrdinalIgnoreCase))
                             {
-                                incompatibleError = $"Demo incompatible with selected CS2 build ({line}). Archive or select a matching older CS2 build.";
+                                incompatibleError = $"This CS2 version can't play the demo ({line}). Save or download a matching one.";
                                 errorDetectedAt ??= now;
                                 log?.Invoke($"CS2 ERROR: {line}");
                             }
@@ -455,7 +455,7 @@ public sealed partial class ClipRecorderService
                                 // seconds while the process stays alive for the next take).
                                 vc.SendCommand("disconnect");
                                 takeEnded = true;
-                                log?.Invoke($"Take recorded ({demoRenderFrames?.ToString(CultureInfo.InvariantCulture) ?? "?"} render frames) — playback stopped, movie finalizing; CS2 stays open for the next take.");
+                                log?.Invoke($"Take recorded ({demoRenderFrames?.ToString(CultureInfo.InvariantCulture) ?? "?"} render frames). Saving the video; CS2 stays open for the next take.");
                             }
 
                             if (!supportsRange)
@@ -478,16 +478,16 @@ public sealed partial class ClipRecorderService
                                             // demo_goto during signon can race the initial full entity update and
                                             // crash in CopyNewEntity. Wait until playback itself has advanced.
                                             if (HasLegacySignonTimedOut(now, legacySignonWaitStarted.Value))
-                                                throw new InvalidOperationException($"CS2 demo playback remained at tick {curTick} for {LegacySignonTimeout.TotalSeconds:0}s during signon; the initial seek was not sent.");
+                                                throw new InvalidOperationException($"CS2 demo playback remained at tick {curTick} for {LegacySignonTimeout.TotalSeconds:0}s while loading, so it never jumped to the highlight.");
                                             if (!legacySeekWaitLogged)
                                             {
-                                                log?.Invoke($"Demo loaded ({totalTicks} ticks) — waiting for signon/playback before seeking to tick {expectedSkipTick}...");
+                                                log?.Invoke($"Demo loaded ({totalTicks} ticks) . Waiting for playback before jumping to tick {expectedSkipTick}...");
                                                 legacySeekWaitLogged = true;
                                             }
                                         }
                                         else
                                         {
-                                            log?.Invoke($"Demo playback ready at tick {curTick} — seeking directly to tick {expectedSkipTick}...");
+                                            log?.Invoke($"Demo playback ready at tick {curTick} . Jumping to tick {expectedSkipTick}...");
                                             vc.SendCommand(FormattableString.Invariant($"demo_goto {expectedSkipTick}"));
                                             legacySeekSent = true;
                                             legacySeekGate.OnCommandSent(now);
@@ -510,7 +510,7 @@ public sealed partial class ClipRecorderService
 
                                     if (locked && !legacyStopping && curTick >= h.EndTick)
                                     {
-                                        log?.Invoke($"Reached end tick {h.EndTick} — finalizing MP4...");
+                                        log?.Invoke($"Reached the end of the clip. Saving the MP4...");
                                         if (session == null)
                                         {
                                             vc.SendCommand("disconnect");
@@ -548,13 +548,13 @@ public sealed partial class ClipRecorderService
 
                         if (errorDetectedAt.HasValue && (now - errorDetectedAt.Value).TotalSeconds > 3.5)
                         {
-                            log?.Invoke("CS2 hung during shutdown after rejecting demo; terminating process...");
+                            log?.Invoke("CS2 froze while closing after it rejected the demo. Forcing it to close...");
                             if (session == null) { try { proc.Kill(true); } catch { } }
                             break;
                         }
                         if (playbackFinishedAt.HasValue && (now - playbackFinishedAt.Value).TotalSeconds > 25.0)
                         {
-                            log?.Invoke("CS2 hung during shutdown after playback finished; terminating process...");
+                            log?.Invoke("CS2 froze while closing. Forcing it to close...");
                             if (session == null) { try { proc.Kill(true); } catch { } }
                             break;
                         }
@@ -563,7 +563,7 @@ public sealed partial class ClipRecorderService
                             vcClosedAt ??= now;
                             if ((now - vcClosedAt.Value).TotalSeconds > 10.0)
                             {
-                                log?.Invoke("CS2 VConsole closed but process hung; terminating...");
+                                log?.Invoke("CS2 froze while closing. Forcing it to close...");
                                 if (session == null) { try { proc.Kill(true); } catch { } }
                                 break;
                             }
@@ -607,7 +607,7 @@ public sealed partial class ClipRecorderService
                         await Task.Delay(3000, ct);
                         continue;
                     }
-                    throw new InvalidOperationException($"CS2 exited with code {proc.ExitCode}; raw clip missing or incomplete.");
+                    throw new InvalidOperationException($"CS2 exited with code {proc.ExitCode}. The recording is missing or incomplete.");
                 }
             }
 
@@ -623,10 +623,10 @@ public sealed partial class ClipRecorderService
             if (cs2CleanupFailed)
                 throw Cs2CleanupError();
             if (cfgGuard!.TryRestore())
-                log?.Invoke("Restored original CS2 configs.");
+                log?.Invoke("Your CS2 settings are restored.");
             else
                 throw new InvalidOperationException(
-                    "Original CS2 config restoration could not be verified; the render will not be marked successful and the backup was retained for recovery.");
+                    "Couldn't confirm your CS2 settings were restored, so this render isn't marked done. The backup is kept.");
 
             var (rawDur, rawFps) = await DiscordCompressor.ProbeDurationAndFpsAsync(ffmpeg, rawMp4, ct);
             double effFps = rawFps ?? s.Fps;
@@ -669,7 +669,7 @@ public sealed partial class ClipRecorderService
                     if (pendingError != null)
                         pendingError.Data[Cs2CleanupFailedKey] = true;
                     // Do not delete files out from under a process that could not be stopped.
-                    log?.Invoke("CS2 cleanup incomplete; config restoration and temporary-file cleanup deferred; backup retained.");
+                    log?.Invoke("Couldn't finish cleaning up CS2. Your settings backup is kept.");
                     if (pendingError == null)
                         throw Cs2CleanupError();
                 }
@@ -681,7 +681,7 @@ public sealed partial class ClipRecorderService
                     if (!restored)
                     {
                         var restoreError = new InvalidOperationException(
-                            "CS2 config restoration could not be verified; the backup was retained for recovery.");
+                            "Couldn't confirm your CS2 settings were restored. The backup is kept.");
                         if (pendingError == null)
                             throw restoreError;
                         pendingError.Data["ClipSharp.ConfigRestoreFailed"] = true;

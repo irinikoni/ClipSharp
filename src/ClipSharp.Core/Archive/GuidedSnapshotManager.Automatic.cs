@@ -39,7 +39,7 @@ public sealed partial class GuidedSnapshotManager
         lock (_gate)
         {
             if (_status.Running || _workerTask is { IsCompleted: false })
-                throw new InvalidOperationException("A snapshot acquisition is already running.");
+                throw new InvalidOperationException("A download is already running.");
             _cts?.Dispose();
             _cts = new CancellationTokenSource();
             ct = _cts.Token;
@@ -48,7 +48,7 @@ public sealed partial class GuidedSnapshotManager
             _automaticMode = true;
             _autoConfirmation = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             _status = new GuidedSnapshotStatus(true, "planning", branchName, targetProtocol, 2,
-                "Finding the nearest reusable Legacy Pack...", null) { Mode = "automatic" };
+                "Looking for a saved version to reuse...", null) { Mode = "automatic" };
             var worker = Task.Run(() => RunAutomaticAsync(branchName, targetProtocol, csgoDirOverride, ct));
             _workerTask = worker;
         }
@@ -60,11 +60,11 @@ public sealed partial class GuidedSnapshotManager
         lock (_gate)
         {
             if (!_automaticMode || !_status.Running || !_status.AwaitingConfirmation || _autoConfirmation == null)
-                throw new InvalidOperationException("Automatic acquisition is not waiting for download confirmation.");
+                throw new InvalidOperationException("There is no download waiting for you to confirm.");
             confirmation = _autoConfirmation;
         }
         if (!confirmation.TrySetResult(true))
-            throw new InvalidOperationException("Automatic acquisition confirmation was already completed.");
+            throw new InvalidOperationException("That download was already confirmed.");
     }
 
     private void ResetAutomaticStateLocked()
@@ -121,18 +121,18 @@ public sealed partial class GuidedSnapshotManager
             phase = "fetching_manifests";
             pct = 5;
             SetAutomaticStatus(true, phase, pct, baseCandidate.HasValue
-                ? $"Nearest base: {baseCandidate.Value.Build.Id} (protocol {baseCandidate.Value.Build.Protocol}). Fetching pinned target manifests..."
-                : "No reusable Legacy Pack was found. Fetching pinned target manifests for an honest full-build fallback...");
+                ? $"Reusing {baseCandidate.Value.Build.Id} (protocol {baseCandidate.Value.Build.Protocol}). Getting the file list..."
+                : "No saved version to reuse, so this is a full download. Getting the file list...");
 
             var backend = _deltaBackend ??= new DepotDownloaderBackend();
             var manifests = await backend.FetchManifestsAsync(branchName, manifestDir, progress, ct).ConfigureAwait(false);
 
             phase = "comparing";
             pct = 15;
-            SetAutomaticStatus(true, phase, pct, "Comparing the target manifest with local build sources; every reused file is hashed before staging...");
+            SetAutomaticStatus(true, phase, pct, "Comparing with the files you already have and checking each one...");
             string? fallbackRoot = null;
             try { fallbackRoot = _liveFallbackRootProvider(csgoDirOverride); }
-            catch (Exception ex) { AppLog.Warn($"Live CS2 reuse fallback skipped: {ex.Message}"); }
+            catch (Exception ex) { AppLog.Warn($"Couldn't reuse your installed CS2: {ex.Message}"); }
             if (fallbackRoot != null)
                 ThrowIfSteamNotIdle(csgoDirOverride);
             var plan = DeltaAcquisitionPlanner.CreatePlan(
@@ -145,10 +145,10 @@ public sealed partial class GuidedSnapshotManager
             pct = 20;
             var localReuse = DescribeLocalReuse(plan);
             var confirmationMessage = localReuse.Length > 0
-                ? $"Ready to reuse {localReuse}. Changed/missing file data: {FormatBytes(plan.ChangedDataBytes)}; actual chunk download may be smaller. Additional disk: {FormatBytes(plan.AdditionalDiskBytes)}."
+                ? $"Ready to reuse {localReuse}. Changed/missing file data: {FormatBytes(plan.ChangedDataBytes)}; the download may be smaller. Extra disk space: {FormatBytes(plan.AdditionalDiskBytes)}."
                 : plan.BasePackId != null
-                    ? $"No exact local matches were reused from {plan.BasePackId}. Full target file data: {FormatBytes(plan.ChangedDataBytes)}. Confirm only if you want this full download."
-                    : $"No reusable base is available. Full target file data: {FormatBytes(plan.ChangedDataBytes)}. Confirm only if you want this full download.";
+                    ? $"Nothing in {plan.BasePackId} matches. Full download: {FormatBytes(plan.ChangedDataBytes)}. Confirm if you want it."
+                    : $"No saved version to reuse. Full download: {FormatBytes(plan.ChangedDataBytes)}. Confirm if you want it.";
             SetAutomaticStatus(true, phase, pct, confirmationMessage, awaitingConfirmation: true);
 
             Task confirmation;
@@ -172,7 +172,7 @@ public sealed partial class GuidedSnapshotManager
 
             phase = "preparing";
             pct = 25;
-            SetAutomaticStatus(true, phase, pct, "Preparing isolated staging. Safe archived matches are hardlinked; live fallback and changed files are independent copies...");
+            SetAutomaticStatus(true, phase, pct, "Preparing the files. Unchanged ones are shared with what you have...");
             Directory.CreateDirectory(payloadDir);
             PreparePayload(plan, payloadDir, sharedLinks, progress, ct);
             CopyBaseMetadata(plan.BaseRoot, payloadDir);
@@ -186,13 +186,13 @@ public sealed partial class GuidedSnapshotManager
 
             phase = "downloading";
             pct = 40;
-            SetAutomaticStatus(true, phase, pct, $"Downloading only missing/changed chunks for the pinned {branchName} manifests...");
+            SetAutomaticStatus(true, phase, pct, $"Downloading what's missing for {branchName}...");
             var result = await backend.DownloadAsync(manifests, branchName, payloadDir, fileListPath, progress, ct).ConfigureAwait(false);
             lock (_gate) _autoDownloadedBytes = result.CompressedBytesDownloaded;
 
             phase = "verifying";
             pct = 85;
-            SetAutomaticStatus(true, phase, pct, "Verifying every target file hash and the actual CS2 protocol before publishing...");
+            SetAutomaticStatus(true, phase, pct, "Checking every file before saving...");
             VerifyPayload(plan, payloadDir, progress, ct);
             CopyTargetTextMetadata(manifestDir, payloadDir);
             WriteAcquisitionMetadata(plan, payloadDir, result.CompressedBytesDownloaded);
@@ -214,7 +214,7 @@ public sealed partial class GuidedSnapshotManager
             };
             var created = _pool.PublishDeltaSnapshot(payloadDir, snapshotFolder, targetProtocol, markerLines);
             var downloaded = result.CompressedBytesDownloaded.HasValue
-                ? $" Final downloader pass reported {FormatBytes(result.CompressedBytesDownloaded.Value)} of compressed chunk data."
+                ? $" Downloaded {FormatBytes(result.CompressedBytesDownloaded.Value)}."
                 : "";
             var doneLocalReuse = DescribeLocalReuse(plan);
             var doneReuseText = doneLocalReuse.Length > 0
@@ -228,13 +228,13 @@ public sealed partial class GuidedSnapshotManager
         {
             finalPhase = "cancelled";
             finalPct = 0;
-            finalMessage = "Automatic acquisition cancelled. The base pack was not modified.";
+            finalMessage = "Download cancelled. Your saved versions weren't changed.";
         }
         catch (DepotAccessException ex)
         {
             finalPhase = "error";
             finalPct = 0;
-            finalMessage = $"{ex.Message} Retry automatic acquisition to scan a different account, or use the guided Steam snapshot flow.";
+            finalMessage = $"{ex.Message} Try again with a different account, or choose Use Steam instead.";
             finalError = ex.Message;
             finalCanFallback = true;
         }
@@ -242,7 +242,7 @@ public sealed partial class GuidedSnapshotManager
         {
             finalPhase = "error";
             finalPct = 0;
-            finalMessage = $"{ex.Message} You can use the guided Steam snapshot flow instead.";
+            finalMessage = $"{ex.Message} You can choose Use Steam instead.";
             finalError = ex.Message;
             finalCanFallback = true;
         }
@@ -274,7 +274,7 @@ public sealed partial class GuidedSnapshotManager
         }
         catch (Exception ex)
         {
-            AppLog.Warn($"Live CS2 reuse fallback unavailable: {ex.Message}");
+            AppLog.Warn($"Couldn't reuse your installed CS2: {ex.Message}");
             return null;
         }
     }
@@ -298,7 +298,7 @@ public sealed partial class GuidedSnapshotManager
     {
         if (_steamStableProbe(csgoDirOverride)) return;
         throw new InvalidOperationException(
-            "Steam is updating CS2 or its app manifest state is unknown. Wait until Steam is idle and the manifest is readable, then retry automatic acquisition; no staged files were published.");
+            "Steam is updating CS2 or its app manifest state is unknown. Wait until Steam is idle and the manifest is readable, then try again. Nothing was saved.");
     }
 
     private static void EnsureNoReparsePath(string archiveRoot, string candidate)
@@ -374,7 +374,7 @@ public sealed partial class GuidedSnapshotManager
 
             index++;
             if (index % 32 == 0)
-                progress.Report(new DepotBackendProgress($"Prepared {index}/{plan.Files.Count} target files in isolated staging..."));
+                progress.Report(new DepotBackendProgress($"Prepared {index}/{plan.Files.Count} files..."));
         }
     }
 
@@ -478,17 +478,17 @@ public sealed partial class GuidedSnapshotManager
                 throw new InvalidDataException($"Target file '{relative}' has length {info.Length}, expected {file.ManifestFile.Size}.");
             var actual = DeltaAcquisitionPlanner.ComputeSha1(path);
             if (!actual.Equals(file.ManifestFile.Sha1Hex, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException($"Target file '{relative}' failed SHA-1 verification; the snapshot was not published.");
+                throw new InvalidDataException($"Target file '{relative}' failed its SHA-1 check, so nothing was saved.");
             index++;
             if (index % 128 == 0)
-                progress.Report(new DepotBackendProgress($"Verified {index}/{plan.Files.Count} target file hashes..."));
+                progress.Report(new DepotBackendProgress($"Checked {index}/{plan.Files.Count} files..."));
         }
 
         var csgo = PathSafety.ResolveCs2CsgoDir(payloadDir)
                    ?? throw new InvalidDataException("The downloaded target is not a routable CS2 build.");
         var protocol = SteamEnvironment.PatchVersionToProtocol(SteamEnvironment.ReadPatchVersion(csgo));
         if (protocol != plan.TargetProtocol)
-            throw new InvalidDataException($"Downloaded steam.inf protocol {protocol?.ToString() ?? "unknown"} does not match target {plan.TargetProtocol}; the snapshot was not published.");
+            throw new InvalidDataException($"Downloaded steam.inf protocol {protocol?.ToString() ?? "unknown"} does not match target {plan.TargetProtocol}, so nothing was saved.");
     }
 
     private static void VerifyNoUnexpectedPayloadFiles(DeltaAcquisitionPlan plan, string payloadDir)
@@ -496,7 +496,7 @@ public sealed partial class GuidedSnapshotManager
         var expected = plan.Files.Select(f => f.ManifestFile.RelativePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var stagingMetadata = Path.Combine(payloadDir, ".DepotDownloader", "staging");
         if (Directory.Exists(stagingMetadata) && EnumerateFilesWithoutReparsePoints(stagingMetadata).Any())
-            throw new InvalidDataException("DepotDownloader left temporary chunk files after completion; refusing to publish.");
+            throw new InvalidDataException("DepotDownloader left temporary chunk files after finishing, so nothing was saved.");
 
         foreach (var path in EnumerateFilesWithoutReparsePoints(payloadDir))
         {
@@ -506,7 +506,7 @@ public sealed partial class GuidedSnapshotManager
                 relative.StartsWith(".DepotDownloader/", StringComparison.OrdinalIgnoreCase) ||
                 relative.StartsWith(".cs2clipper/", StringComparison.OrdinalIgnoreCase))
                 continue;
-            throw new InvalidDataException($"Unexpected file '{relative}' appeared in the delta payload; refusing to publish.");
+            throw new InvalidDataException($"Unexpected file '{relative}' showed up in the download, so nothing was saved.");
         }
     }
 

@@ -138,7 +138,7 @@ public sealed partial class SafeConfigGuard : IDisposable
             SweepAbandonedBuildingDirectories(DefaultBackupDir);
             if (HasPendingBackups(DefaultBackupDir) && !RecoverIfStale(DefaultBackupDir))
                 throw new InvalidOperationException(
-                    "A previous CS2 config backup is still pending. Close CS2 and restart ClipSharp so the original config can be recovered before rendering again.");
+                    "An earlier CS2 settings backup isn't restored yet. Close CS2 and restart ClipSharp to restore it, then render again.");
         }
 
         var parent = Path.GetDirectoryName(_backupDir) ?? throw new InvalidOperationException("Invalid backup directory.");
@@ -250,7 +250,7 @@ public sealed partial class SafeConfigGuard : IDisposable
     {
         if (!TryRestore())
             throw new InvalidOperationException(
-                $"CS2 config restoration could not be verified. The original backup is retained at '{_backupDir}'.");
+                $"Couldn't confirm your CS2 settings were restored. The original backup is at '{_backupDir}'.");
     }
 
     public bool TryRestore()

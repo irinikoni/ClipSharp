@@ -185,7 +185,12 @@ public sealed class DemoAnalyzer
         parser.GameEvents.FireBullets += e =>
         {
             if (e.Extra is { HasInaccuracyMove: true, HasInaccuracyAir: true } x)
+            {
                 coach.OnFireBullets(e.Player & 0x3FFF, parser.CurrentDemoTick.Value, x.InaccuracyMove, x.InaccuracyAir);
+                if (e.Origin is { } from && e.Angles is { } look)
+                    coach.OnBulletAim(e.Player & 0x3FFF, (int)parser.CurrentGameTick.Value, new AimPoint(from.X, from.Y, from.Z), look.X, look.Y,
+                        x.RenderTickCount + (double)x.RenderTickFrac);
+            }
         };
         parser.Source1GameEvents.WeaponFire += e =>
         {
@@ -278,6 +283,7 @@ public sealed class DemoAnalyzer
         while (await reader.MoveNextAsync(ct))
         {
             var curTick = parser.CurrentDemoTick.Value;
+            coach.OnPoseTick(parser.Players, (int)parser.CurrentGameTick.Value);
             if (curTick % 2 == 0)
                 coach.OnVisibilityTick(parser.Players, curTick, tickRate);
         }

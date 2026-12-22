@@ -298,7 +298,7 @@ public sealed class IpcBridge : IDisposable
                 return new JsonObject
                 {
                     ["event_type"] = "suite:action_rejected",
-                    ["message"] = "Demo path is outside your configured archive folders.",
+                    ["message"] = "That demo isn't in one of your archive folders.",
                 };
             }
             safeDemoPath = action.DemoPath;
@@ -367,7 +367,7 @@ public sealed class IpcBridge : IDisposable
             : null;
         var matchId = string.IsNullOrWhiteSpace(rawMatchId) ? null : rawMatchId.Trim();
         if (matchId != null && !SuiteActionValidator.IsSafeMatchId(matchId))
-            throw new ArgumentException("Invalid match ID.");
+            throw new ArgumentException("That match ID isn't valid.");
 
         var exe = CoachPresenceDetector.FindExecutablePath();
         if (string.IsNullOrEmpty(exe))

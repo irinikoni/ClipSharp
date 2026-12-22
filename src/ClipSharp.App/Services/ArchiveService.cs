@@ -259,15 +259,15 @@ internal sealed class ArchiveService
                 ["created"] = created,
                 ["protocol"] = proto,
                 ["message"] = created
-                    ? $"Created 0-byte NTFS hardlink snapshot for protocol {proto}."
-                    : $"Snapshot for protocol {proto} already exists, is incomplete, or drive space is below 5%.",
+                    ? $"Saved CS2 protocol {proto}. It takes almost no extra disk space."
+                    : $"Couldn't save protocol {proto}. It's already saved, it's incomplete, or less than 5% of the drive is free.",
             };
         }
     }
 
     internal JsonObject AddExtraArchivedBuild()
     {
-        var picked = _invokeUiString(() => NativeDialogs.PickFolder(_getHwnd(), null, "Select Archived CS2 Build Folder (game/csgo or root)"));
+        var picked = _invokeUiString(() => NativeDialogs.PickFolder(_getHwnd(), null, "Pick a saved CS2 folder (its game/csgo or top folder)"));
         if (string.IsNullOrWhiteSpace(picked))
             return new JsonObject { ["added"] = false };
 
@@ -295,7 +295,7 @@ internal sealed class ArchiveService
         if (string.Equals(normTarget, normActive, StringComparison.OrdinalIgnoreCase) ||
             string.Equals(normTarget, activeRoot, StringComparison.OrdinalIgnoreCase) ||
             PathSafety.IsWithin(normTarget, normActive))
-            throw new InvalidOperationException("Close the kept-open CS2 session before deleting this archived build.");
+            throw new InvalidOperationException("Close CS2 before deleting this version.");
     }
 
     internal JsonObject RemoveExtraArchivedBuild(JsonElement args)
@@ -381,7 +381,7 @@ internal sealed class ArchiveService
                 .FirstOrDefault(pm => string.Equals(pm.MatchId, safeMatchId, StringComparison.OrdinalIgnoreCase));
 
             if (parsedMatch == null && ledgerMatch == null)
-                throw new KeyNotFoundException($"Match '{safeMatchId}' not found in scan cache or ledger.");
+                throw new KeyNotFoundException($"Match '{safeMatchId}' isn't in your scanned demos or database.");
             if (parsedMatch == null && ledgerMatch != null && !string.IsNullOrWhiteSpace(ledgerMatch.VaultPath))
                 throw new InvalidOperationException($"Match '{safeMatchId}' is already vaulted.");
 
@@ -481,7 +481,7 @@ internal sealed class ArchiveService
         var fileName = Path.GetFileName(fullDemPath);
         if (!string.IsNullOrEmpty(fileName) &&
             activeDemo.Contains(fileName, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("Close the kept-open CS2 session before vaulting this demo.");
+            throw new InvalidOperationException("Close CS2 before vaulting this demo.");
     }
 
     private List<(string MatchId, string DemPath, int Protocol, long Bytes)> FindNonHighlightDemoCandidates(

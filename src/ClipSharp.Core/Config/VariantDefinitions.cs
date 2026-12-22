@@ -10,13 +10,13 @@ public static class VariantDefinitions
 {
     public static readonly IReadOnlyList<VariantDefinition> All =
     [
-        new("live", "Live", "Live-accurate maxed preset (120→600→60 FPS).", false),
-        new("xray", "X-Ray", "Player outlines through walls — great for smokes & wallbangs (60→600→60 FPS).", false),
-        new("lowflash_xray", "LowFlash", "30% flashbang opacity + X-Ray so blind kills stay visible.", false),
-        new("fragmovie", "Frag", "Killfeed-only HUD, no radar, vibrant grade, 75% Gaussian blur.", false),
-        new("cinematic", "Cine", "Clean no-HUD look captured with HUD and radar disabled.", false),
-        new("slowmo", "0.5x", "Half-speed 60 FPS slow-mo generated from raw capture (no extra CS2 launch).", true),
-        new("review", "Review", "Quick review clip without blur, keeping current resolution (~25s cold · ~10s warm).", false),
+        new("live", "Live", "What you saw live, at max settings (120→600→60 FPS).", false),
+        new("xray", "X-Ray", "Outlines through walls, good for smokes and wallbangs (60→600→60 FPS).", false),
+        new("lowflash_xray", "LowFlash", "Flashes at 30% with X-Ray, so you can see blind kills.", false),
+        new("fragmovie", "Frag", "Killfeed only, no radar, stronger colors and 75% motion blur.", false),
+        new("cinematic", "Cine", "No HUD and no radar.", false),
+        new("slowmo", "0.5x", "Half speed at 60 FPS, made from the same recording.", true),
+        new("review", "Review", "Quick review clip, no blur, at your current resolution. About 10s, or 25s the first time.", false),
     ];
 
     public static AppSettings ApplyVariantOverrides(AppSettings baseSettings, string variantId)

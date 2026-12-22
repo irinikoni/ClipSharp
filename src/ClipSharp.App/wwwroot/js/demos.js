@@ -15,7 +15,7 @@ async function pollScanStatus() {
   } catch (e) {
     stopPolling("scanPolling");
     $("scan-msg").textContent = `Error: ${e.message}`;
-    toast(`Scan status error: ${e.message}`, 5000);
+    toast(`Couldn't check the scan: ${e.message}`, 5000);
     return;
   }
   const sc = data.scan;
@@ -35,7 +35,7 @@ async function refetchHighlightsInstant() {
     const data = await ipc("scan.status", { player: state.playerQuery, min_kills: state.minKills });
     applyScanResponse(data);
   } catch (e) {
-    toast(`Refresh error: ${e.message}`, 4000, "err");
+    toast(`Couldn't refresh: ${e.message}`, 4000, "err");
   }
 }
 
@@ -112,7 +112,7 @@ async function nudgeHighlight(hid, dPre, dPost, reset = false) {
       state.nudges = prevMap;
       await refetchHighlightsInstant();
     }
-    toast(`Nudge error: ${e.message}`, 4000, "err");
+    toast(`Couldn't change the clip: ${e.message}`, 4000, "err");
   }
 }
 
@@ -235,7 +235,7 @@ function renderHighlights() {
     const btns = [];
     if (state.minKills > 2) btns.push(`<button class="btn btn-sm" data-action="set-min-kills" data-kills="2">Show 2K+</button>`);
     if (state.minKills > 1) btns.push(`<button class="btn btn-sm" data-action="set-min-kills" data-kills="1">Show 1K+</button>`);
-    if (state.activeFilter !== "all" || state.searchQuery) btns.push(`<button class="btn btn-sm" data-action="reset-filters">Clear Filters</button>`);
+    if (state.activeFilter !== "all" || state.searchQuery) btns.push(`<button class="btn btn-sm" data-action="reset-filters">Clear filters</button>`);
     $("empty-actions").innerHTML = btns.join("");
     updateRenderBar();
     return;
@@ -284,7 +284,7 @@ function renderHighlights() {
     const expCount = (h.exported_variants || []).length;
     const summaryHtml = activeLabels.length
       ? `<span class="var-pill-active">${esc(activeLabels.join(" · "))}</span>`
-      : `<span class="var-pill-idle">Live</span>${recLabels.length ? `<span class="var-pill-rec" title="Suggested: ${esc(recLabels.join(", "))}">+${recLabels.length} rec</span>` : ""}${expCount ? `<span class="var-pill-exp" title="${expCount} already in Exports">✓${expCount}</span>` : ""}`;
+      : `<span class="var-pill-idle">Live</span>${recLabels.length ? `<span class="var-pill-rec" title="Suggested: ${esc(recLabels.join(", "))}">+${recLabels.length} suggested</span>` : ""}${expCount ? `<span class="var-pill-exp" title="${expCount} already in Exports">✓${expCount}</span>` : ""}`;
     const varHtml = varShort.map(([vid, lbl, desc]) => {
       const on = isSel && chosen.has(vid);
       const rec = (h.suggested_variants || []).includes(vid) && vid !== "live";
@@ -294,11 +294,11 @@ function renderHighlights() {
     }).join("");
 
     const renderedHtml = h.is_rendered ? `<span class="rendered-tag" title="Already rendered">✓</span>` : "";
-    const cutHtml = h.has_dead_time_cut ? `<span class="cut-tag" title="Auto-cuts long dead gap between kills">TIGHT</span>` : "";
+    const cutHtml = h.has_dead_time_cut ? `<span class="cut-tag" title="Cuts the long quiet gap between kills">TIGHT</span>` : "";
     const nudge = getHighlightNudge(h.id);
     const hasNudge = nudge.pre_delta_s !== 0 || nudge.post_delta_s !== 0;
     const nudgeBadge = hasNudge
-      ? `<span class="nudge-tag" title="Saved start/end nudge">${esc(`Pre ${formatNudgeDelta(nudge.pre_delta_s)} · Post ${formatNudgeDelta(nudge.post_delta_s)}`)}</span>`
+      ? `<span class="nudge-tag" title="You changed the start or end">${esc(`Pre ${formatNudgeDelta(nudge.pre_delta_s)} · Post ${formatNudgeDelta(nudge.post_delta_s)}`)}</span>`
       : "";
     const nudgeInline = `<div class="nudge-inline">`
       + `<button class="nudge-btn" type="button" data-nudge-id="${esc(h.id)}" data-dpre="-2" title="Trim 2s off start">Pre -2s</button>`
@@ -310,7 +310,7 @@ function renderHighlights() {
       ? `<button class="btn btn-sm btn-row-coach" type="button" data-open-coach="${esc(h.match_id)}" title="Open this match in CoachSharp">Coach</button>`
       : "";
     const vaultBtn = h.match_id && h.demo_path
-      ? `<button class="btn btn-sm btn-row-vault" type="button" data-vault-match="${esc(h.match_id)}" data-vault-path="${esc(h.demo_path)}" data-vault-proto="${esc(h.network_protocol ?? 0)}" title="Compress .dem to lossless .dem.gz in vault">Vault</button>`
+      ? `<button class="btn btn-sm btn-row-vault" type="button" data-vault-match="${esc(h.match_id)}" data-vault-path="${esc(h.demo_path)}" data-vault-proto="${esc(h.network_protocol ?? 0)}" title="Compress this demo into the vault">Vault</button>`
       : "";
     rows.push(`
       <tr class="hl-row ${isSel ? "selected" : ""} ${hasNudge ? "has-nudge" : ""}" data-row-id="${esc(h.id)}">
@@ -322,7 +322,7 @@ function renderHighlights() {
         <td class="col-kills"><span class="k-tag ${kCls}">${esc(h.label)}</span></td>
         <td class="col-player" title="${esc(h.player_name)}">${esc(h.player_name)}</td>
         <td class="col-info"><div class="info-main">${weaponsHtml}${hsTag}${tagsHtml}</div></td>
-        <td class="col-span num" title="Kill span / estimated clip duration"><div class="span-main"><span>${h.span_s}s / ~${h.est_duration_s}s</span>${nudgeBadge}</div>${nudgeInline}</td>
+        <td class="col-span num" title="Time between kills / clip length"><div class="span-main"><span>${h.span_s}s / ~${h.est_duration_s}s</span>${nudgeBadge}</div>${nudgeInline}</td>
         <td class="col-vars"><div class="var-cell"><div class="var-summary">${summaryHtml}</div><div class="var-toggles">${varHtml}</div></div></td>
         <td class="col-act">${coachBtn}${vaultBtn}<button class="btn btn-sm" data-tl="${esc(h.id)}">${isExp ? "Hide" : "Kills"}</button></td>
       </tr>`);
@@ -350,7 +350,7 @@ function renderHighlights() {
         + `<button class="btn btn-sm" type="button" data-nudge-id="${esc(h.id)}" data-dpost="-2">Post -2s</button>`
         + `<button class="btn btn-sm" type="button" data-nudge-id="${esc(h.id)}" data-dpost="2">Post +2s</button>`
         + `${hasNudge ? `<button class="btn btn-sm" type="button" data-nudge-id="${esc(h.id)}" data-nudge-reset="1">Reset</button>` : ""}`
-        + `<span class="meta-text nudge-hint">Review death clips: ~25s cold · ~10s warm</span>`
+        + `<span class="meta-text nudge-hint">A death clip takes about 10s, or 25s the first time</span>`
         + `</div>`;
       rows.push(`<tr class="tl-row-wrap"><td colspan="${hidePlayer ? 7 : 8}">${nudgeBar}<div class="tl-grid">${tlLines}</div></td></tr>`);
     }
@@ -450,7 +450,7 @@ async function startRender(allowCloseCs2 = false, isResume = false, explicitItem
       if (res.acquisition_required) {
         if (res.already_attempted) {
           clearRenderAcquisition();
-          toast(res.message || "The snapshot finished but is not routable. Check the archive and rescan.", 7000);
+          toast(res.message || "That version was saved but can't be used. Check the archive and scan again.", 7000);
           return;
         }
         const acquisition = state.renderAcquisition || (state.renderAcquisition = {
@@ -463,7 +463,7 @@ async function startRender(allowCloseCs2 = false, isResume = false, explicitItem
         const key = `${res.protocol || 0}:${res.branch_name || ""}`;
         if (acquisition.attempted.has(key)) {
           clearRenderAcquisition();
-          toast(`Snapshot for ${res.branch_name} finished, build not detected. Rescan.`, 7000, "err");
+          toast(`Saved ${res.branch_name} but couldn't find it. Scan again.`, 7000, "err");
           return;
         }
         acquisition.attempted.add(key);
@@ -474,7 +474,7 @@ async function startRender(allowCloseCs2 = false, isResume = false, explicitItem
           if (state.renderAcquisition !== acquisition) return;
           if (p.error || p.phase === "cancelled") {
             clearRenderAcquisition();
-            toast(`Render not started: ${p.error || p.message || "snapshot acquisition cancelled."}`, 6000);
+            toast(`Render not started: ${p.error || p.message || "the download was cancelled."}`, 6000);
             return;
           }
           await startRender(allowCloseCs2, true);
@@ -565,7 +565,7 @@ async function pollRenderOnce() {
           renderHighlights();
         }
         refreshClips();
-        toast("Render done. CS2 kept open.", 3000, "ok");
+        toast("Render done. CS2 is still open.", 3000, "ok");
       }
       return;
     }

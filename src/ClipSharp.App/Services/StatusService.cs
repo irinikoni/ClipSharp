@@ -35,10 +35,10 @@ internal sealed class StatusService
 
         var warnings = new JsonArray();
         foreach (var w in _registry.StartupWarnings) IpcJson.AddStr(warnings, w);
-        if (vid.IsReadOnly) IpcJson.AddStr(warnings, "cs2_video.txt is Read-Only (ClipSharp will safely unlock & restore its flag during renders).");
-        if (vid.AspectMismatch) IpcJson.AddStr(warnings, $"CS2 cs2_video.txt aspect ratio mode differs from {vid.Width}x{vid.Height} — ClipSharp will enforce the matching aspect mode during renders.");
-        if (!appState.IsKnown) IpcJson.AddStr(warnings, "Steam's app manifest is missing or unreadable; CS2 beta/update state is unknown. Guided resume and snapshots will wait for a readable manifest.");
-        if (!string.IsNullOrEmpty(appState.BetaKey)) IpcJson.AddStr(warnings, $"CS2 is currently on Steam Beta '{appState.BetaKey}' — switch Betas back to 'None' in Steam before playing matchmaking.");
+        if (vid.IsReadOnly) IpcJson.AddStr(warnings, "cs2_video.txt is read-only. ClipSharp unlocks it for renders and locks it again after.");
+        if (vid.AspectMismatch) IpcJson.AddStr(warnings, $"The aspect ratio in cs2_video.txt doesn't match {vid.Width}x{vid.Height}. ClipSharp sets the matching one while rendering.");
+        if (!appState.IsKnown) IpcJson.AddStr(warnings, "Can't read Steam's status for CS2, so saving versions waits until it can.");
+        if (!string.IsNullOrEmpty(appState.BetaKey)) IpcJson.AddStr(warnings, $"CS2 is on the '{appState.BetaKey}' beta. Set Betas back to 'None' in Steam before you play matchmaking.");
 
         var accArr = new JsonArray();
         foreach (var a in accounts)

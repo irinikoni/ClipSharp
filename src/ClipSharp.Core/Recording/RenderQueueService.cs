@@ -102,7 +102,7 @@ public sealed class RenderQueueService
         lock (_gate)
         {
             if (_snap.Running || _batchTask is { IsCompleted: false })
-                throw new InvalidOperationException("A render batch is already running or finishing cleanup.");
+                throw new InvalidOperationException("A render is already running or finishing up.");
             _cts?.Dispose();
 
             _lastFailedItems = [];
@@ -151,7 +151,7 @@ public sealed class RenderQueueService
                 Running = true,
                 CurrentIndex = 0,
                 TotalJobs = jobs.Count,
-                CurrentLabel = "Starting batch...",
+                CurrentLabel = "Starting renders...",
                 StatusLine = "Preparing...",
                 Jobs = jobs,
                 Logs = [],
@@ -328,8 +328,8 @@ public sealed class RenderQueueService
                 {
                     _snap.Error = null;
                     _snap.StatusLine = _snap.Jobs.Any(j => j.Status == "failed")
-                        ? "Batch render finished with errors."
-                        : "Batch render complete.";
+                        ? "Finished, but some clips failed."
+                        : "All clips rendered.";
                 }
             }
             try { BatchFinished?.Invoke(GetSnapshot()); }
@@ -391,7 +391,7 @@ public sealed class RenderQueueService
         catch (Exception ex)
         {
             state.Failed = true;
-            AppendLog($"ERROR: Render finalization deferred: {ex.Message}");
+            AppendLog($"ERROR: Couldn't finish cleaning up after the render: {ex.Message}");
         }
     }
 

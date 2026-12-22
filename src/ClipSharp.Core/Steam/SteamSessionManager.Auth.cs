@@ -21,7 +21,7 @@ public sealed partial class SteamSessionManager
         var raw = await resp.Content.ReadAsByteArrayAsync(ct);
         var hdrResult = resp.Headers.TryGetValues("x-eresult", out var vals) ? vals.FirstOrDefault() : "1";
         if (hdrResult != "1" && hdrResult != "0")
-            throw new InvalidOperationException($"Steam auth endpoint returned EResult={hdrResult}.");
+            throw new InvalidOperationException($"Steam sign-in returned code {hdrResult}.");
         return raw;
     }
 

@@ -128,7 +128,7 @@ public static class DeltaAcquisitionPlanner
 
             planned.Add(new DeltaPlannedFile(file, kind, source, unchanged));
             if (planned.Count % 128 == 0)
-                progress?.Report(new DepotBackendProgress($"Compared {planned.Count}/{files.Count} files with local build sources..."));
+                progress?.Report(new DepotBackendProgress($"Compared {planned.Count}/{files.Count} files with what you already have..."));
         }
 
         var plannedPaths = planned.Select(f => f.ManifestFile.RelativePath).ToHashSet(StringComparer.OrdinalIgnoreCase);

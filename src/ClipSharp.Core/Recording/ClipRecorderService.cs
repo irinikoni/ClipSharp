@@ -298,7 +298,7 @@ public sealed partial class ClipRecorderService
         if (string.IsNullOrEmpty(csgoDir))
         {
             throw new InvalidOperationException(h.NetworkProtocol.HasValue
-                ? $"No compatible CS2 build was found for demo protocol {h.NetworkProtocol.Value}. Install/select a matching archived build or beta branch; the live build will not be used as an incompatible fallback."
+                ? $"No saved CS2 version can play this demo (protocol {h.NetworkProtocol.Value}). Save or download a matching one under CS2 versions."
                 : "CS2 game/csgo folder could not be resolved.");
         }
 
@@ -309,7 +309,7 @@ public sealed partial class ClipRecorderService
         var cfgDir = SteamEnvironment.FindActiveCs2CfgDir(steamPath)
                      ?? throw new InvalidOperationException("Could not detect active CS2 local cfg directory.");
 
-        var ffmpeg = _deps.FindFfmpeg() ?? throw new InvalidOperationException("FFmpeg not found. Install it from Setup.");
+        var ffmpeg = _deps.FindFfmpeg() ?? throw new InvalidOperationException("FFmpeg isn't installed. Add it from Setup.");
         var blurCli = _deps.FindBlurCli();
         var s = VariantDefinitions.ApplyVariantOverrides(baseSettings, variantId);
         var encoder = preProbedEncoder ?? HardwareEncoderProbe.Detect(ffmpeg, s.GpuEncode);
@@ -331,7 +331,7 @@ public sealed partial class ClipRecorderService
         {
             if (cachedRawPath != null && File.Exists(cachedRawPath))
             {
-                log?.Invoke($"Reusing captured raw clip for variant '{variantId}' (no extra CS2 launch)...");
+                log?.Invoke($"Reusing the recording for '{variantId}' (no CS2 launch needed)...");
                 rawToUse = cachedRawPath;
                 trimS = cachedTrimS;
             }
@@ -343,7 +343,7 @@ public sealed partial class ClipRecorderService
                     // TIGHT clip: record only the action clusters the auto-cut keeps (action-aware lead-in,
                     // kills, action-aware tail; exactly h.Segments), one take
                     // per cluster (same CS2 session), instead of the whole span with its dead time.
-                    log?.Invoke($"Recording only the {h.Segments.Count} action clusters that make up the clip (dead time between them is skipped, not recorded)...");
+                    log?.Invoke($"Recording only the {h.Segments.Count} parts of the clip with action and skipping the quiet time...");
                     var captures = new List<(string Path, double TrimS)>();
                     for (int i = 0; i < h.Segments.Count; i++)
                     {
@@ -368,7 +368,7 @@ public sealed partial class ClipRecorderService
                         captures.Add((segRaw, segTrim));
                     }
                     rawToUse = Path.Combine(workDir, "clip_tight.mp4");
-                    log?.Invoke($"Joining {captures.Count} recorded clusters ({encoder.Label})...");
+                    log?.Invoke($"Joining {captures.Count} recorded parts ({encoder.Label})...");
                     await JoinCapturesAsync(ffmpeg, captures, rawToUse, encoder, log, ct);
                     trimS = 0.0;
                     segmentsAlreadyCut = true;
@@ -397,7 +397,7 @@ public sealed partial class ClipRecorderService
             if (!segmentsAlreadyCut && s.AutoCutDeadTime && h.Segments.Count > 1 && variantId != "slowmo")
             {
                 var cutFile = Path.Combine(workDir, "clip_tight.mp4");
-                log?.Invoke($"Auto-cutting dead time across {h.Segments.Count} active kill clusters...");
+                log?.Invoke($"Cutting the quiet time between {h.Segments.Count} groups of kills...");
                 await StitchSegmentsAsync(ffmpeg, rawToUse, trimS, h.StartTick, h.TickRate, h.Segments, cutFile, log, ct);
                 rawToUse = cutFile;
                 trimS = 0.0;
@@ -432,7 +432,7 @@ public sealed partial class ClipRecorderService
                 var blurCfg = Path.Combine(blurDir, ".blur-config.cfg");
                 BlurConfigWriter.Write(blurCfg, s, encoder.IsHardware);
 
-                log?.Invoke($"Trimming & stretching high-FPS master ({encoder.Label})...");
+                log?.Invoke($"Trimming the high-FPS recording ({encoder.Label})...");
                 var masterTail = new[] { "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", interMp4 };
                 var masterArgs = new List<string>(ffArgs);
                 if (encoder.IsHardware)
@@ -446,7 +446,7 @@ public sealed partial class ClipRecorderService
                 }
                 catch (Exception ex) when (encoder.IsHardware && !ct.IsCancellationRequested)
                 {
-                    log?.Invoke($"GPU master encode ({encoder.Label}) failed ({ex.Message}); falling back to CPU libx264...");
+                    log?.Invoke($"GPU master encode ({encoder.Label}) failed ({ex.Message}). Retrying on the CPU...");
                     try { if (File.Exists(interMp4)) File.Delete(interMp4); } catch { }
                     var fallbackMaster = new List<string>(ffArgs);
                     fallbackMaster.AddRange(["-c:v", "libx264", "-preset", "veryfast", "-crf", "12"]);
@@ -478,7 +478,7 @@ public sealed partial class ClipRecorderService
                 }
                 catch (Exception ex) when (encoder.IsHardware && !ct.IsCancellationRequested)
                 {
-                    log?.Invoke($"GPU encoder ({encoder.Label}) failed ({ex.Message}); retrying with CPU libx264...");
+                    log?.Invoke($"GPU encoder ({encoder.Label}) failed ({ex.Message}). Retrying on the CPU...");
                     // encodedPath is private to this workDir; remove only our partial temp output.
                     try { if (File.Exists(encodedPath)) File.Delete(encodedPath); } catch { }
                     var fallbackArgs = new List<string>(ffArgs);
@@ -490,13 +490,13 @@ public sealed partial class ClipRecorderService
                 outPath = PublishUniqueOutput(encodedPath, h, variantId, Path.GetDirectoryName(outPath)!, outPath);
             }
 
-            log?.Invoke($"SAVED: {outPath} ({new FileInfo(outPath).Length:N0} bytes)");
+            log?.Invoke($"Saved: {outPath} ({new FileInfo(outPath).Length:N0} bytes)");
 
             if (s.DiscordMb > 0)
             {
                 log?.Invoke($"Creating {s.DiscordMb} MB Discord copy...");
                 var disc = await DiscordCompressor.CreateDiscordCopyAsync(ffmpeg, encoder.Encoder, outPath, s.DiscordMb, ct);
-                log?.Invoke($"SAVED DISCORD COPY: {disc}");
+                log?.Invoke($"Saved a Discord copy: {disc}");
             }
 
             // Rendered status and demo deletion are finalized by RenderQueueService only
@@ -520,7 +520,7 @@ public sealed partial class ClipRecorderService
         try { normDem = PathSafety.FullPath(h.DemoPath); }
         catch (Exception ex)
         {
-            log?.Invoke($"Rendered status recorded, but the demo path could not be verified: {ex.Message}");
+            log?.Invoke($"Marked as rendered, but couldn't check the demo path: {ex.Message}");
             TryMarkRendered(h.MatchId, null, log);
             return;
         }
@@ -530,23 +530,23 @@ public sealed partial class ClipRecorderService
         {
             if (_archiveDemosDir == null)
             {
-                log?.Invoke("Demo cleanup deferred because no archive demo directory is configured; demo retained.");
+                log?.Invoke("Kept the demo: no archive folder is set.");
             }
             else if (!PathSafety.IsWithin(_archiveDemosDir, normDem))
             {
                 // Never delete an arbitrary path supplied in a render DTO. Only the active
                 // pool's demos directory is eligible, including custom archive roots.
-                log?.Invoke("Demo cleanup skipped because the demo is outside the active archive demos directory; demo retained.");
+                log?.Invoke("Kept the demo: it's outside your archive folder.");
             }
             else if (!_ledger.IsSyncedDemoPath(normDem))
             {
                 // Only demos Auto-Sync downloaded itself are disposable. Imported CS2 replays and
                 // picked/dropped demos are the user's own files and are always kept.
-                log?.Invoke("Demo cleanup skipped: the demo was imported from CS2 replays or added by you, not downloaded by Auto-Sync; demo retained.");
+                log?.Invoke("Kept the demo: you added it or it came from CS2's replays, so ClipSharp didn't download it.");
             }
             else if (SteamEnvironment.IsCs2Running())
             {
-                log?.Invoke("Demo cleanup deferred because CS2 is still running; demo retained.");
+                log?.Invoke("Kept the demo for now because CS2 is still open.");
             }
             else
             {
@@ -557,14 +557,14 @@ public sealed partial class ClipRecorderService
                         if (vaultInsteadOfDelete && _vault != null)
                         {
                             var entry = Task.Run(() => _vault.VaultAsync(h.MatchId, normDem, h.NetworkProtocol ?? 0, CancellationToken.None)).GetAwaiter().GetResult();
-                            log?.Invoke($"Vaulted rendered archive demo: {Path.GetFileName(entry.VaultPath)} ({entry.CompressedBytes:N0} bytes)");
+                            log?.Invoke($"Vaulted the rendered demo: {Path.GetFileName(entry.VaultPath)} ({entry.CompressedBytes:N0} bytes)");
                         }
                         else
                         {
                             File.Delete(normDem);
                             if (File.Exists(normDem))
                                 throw new IOException("The demo file still exists after deletion.");
-                            log?.Invoke($"Cleaned up rendered archive demo: {Path.GetFileName(normDem)}");
+                            log?.Invoke($"Deleted the rendered demo: {Path.GetFileName(normDem)}");
                         }
                     }
                     demoRetained = File.Exists(normDem);
@@ -572,7 +572,7 @@ public sealed partial class ClipRecorderService
                 catch (Exception ex)
                 {
                     // A failed deletion retains the ledger path so cleanup can be retried.
-                    log?.Invoke($"Demo cleanup deferred: {ex.Message}; demo retained.");
+                    log?.Invoke($"Kept the demo: {ex.Message}");
                     demoRetained = true;
                 }
             }

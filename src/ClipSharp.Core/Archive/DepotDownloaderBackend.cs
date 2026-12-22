@@ -163,7 +163,7 @@ public sealed class DepotDownloaderBackend : IDepotDeltaBackend
                     RejectAccountCandidate(accountCandidate,
                         clearSaved: string.Equals(savedAccount, accountCandidate, StringComparison.OrdinalIgnoreCase));
                     if (hasAnotherCandidate)
-                        progress.Report(new DepotBackendProgress($"Steam could not reuse the token for '{accountCandidate}'. Trying the next saved Windows Steam login..."));
+                        progress.Report(new DepotBackendProgress($"Couldn't reuse the saved sign-in for '{accountCandidate}'. Trying the next one..."));
                 }
                 catch (DepotAccessException ex)
                 {
@@ -171,11 +171,11 @@ public sealed class DepotDownloaderBackend : IDepotDeltaBackend
                     // another saved Windows account may already have the required access.
                     lastAccessFailure = ex;
                     if (hasAnotherCandidate)
-                        progress.Report(new DepotBackendProgress($"{ex.Message} Trying the next saved Windows Steam login..."));
+                        progress.Report(new DepotBackendProgress($"{ex.Message} Trying the next saved sign-in..."));
                 }
             }
 
-            var reason = lastAccessFailure?.Message ?? "No saved DepotDownloader token could be reused.";
+            var reason = lastAccessFailure?.Message ?? "No saved sign-in worked.";
             progress.Report(new DepotBackendProgress(
                 $"{reason} Starting QR login; scan with the CS2-owning account. No password is needed."));
         }
@@ -191,7 +191,7 @@ public sealed class DepotDownloaderBackend : IDepotDeltaBackend
         }
         catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
         {
-            throw new DepotAuthenticationException("Steam QR sign-in timed out after five minutes. No game data was downloaded; retry automatic acquisition to scan a new code.", ex);
+            throw new DepotAuthenticationException("Steam QR sign-in timed out after five minutes. No game data was downloaded; start the download again to get a new code.", ex);
         }
     }
 
@@ -297,7 +297,7 @@ public sealed class DepotDownloaderBackend : IDepotDeltaBackend
         {
             if (DepotDownloaderOutput.TryParseDeniedDepotId(line) is { } skipped && !pinnedDepots.Contains(skipped))
                 progress?.Report(new DepotBackendProgress(
-                    $"DepotDownloader skipped optional depot {skipped} (not available from this account); it is not part of this account's CS2 installation. Continuing without it."));
+                    $"DepotDownloader skipped optional depot {skipped} because this account doesn't have it. Carrying on without it."));
         }
 
         if (DepotDownloaderOutput.FindDepotAccessFailure(output, pinnedDepots) is { } depotAccessFailure)
@@ -317,8 +317,8 @@ public sealed class DepotDownloaderBackend : IDepotDeltaBackend
                     ? "The scanned Steam account"
                     : "The anonymous Steam account";
             throw new DepotAccessException(
-                $"{actor} logged in, but Steam denied required CS2 content: {depotAccessFailure} " +
-                "No incomplete snapshot was published. Use the Steam account that owns/runs CS2 on this PC.");
+                $"{actor} signed in, but Steam wouldn't give it the CS2 files: {depotAccessFailure} " +
+                "Nothing was saved. Use the Steam account that plays CS2 on this PC.");
         }
         if (raw.ExitCode != 0)
             throw new InvalidOperationException($"DepotDownloader exited with code {raw.ExitCode}: {DepotDownloaderOutput.ErrorTail(output)}");

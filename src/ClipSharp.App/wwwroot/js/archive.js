@@ -19,7 +19,7 @@ function renderDepsModal() {
 
   $("dep-list").innerHTML = `
     <tr>
-      <td><strong>CS2 &amp; Steam</strong></td>
+      <td><strong>CS2 and Steam</strong></td>
       <td><span class="${st.csgo_dir ? "st-ok" : "st-err"}">${st.csgo_dir ? "Found" : "Not found"}</span> (${st.steam_running ? "Steam open" : "Steam closed"})<div class="meta-text mono">${esc(st.csgo_dir || "Select game/csgo folder")}</div></td>
       <td><button class="btn btn-sm" data-action="browse-csgo">Locate</button></td>
     </tr>
@@ -34,8 +34,8 @@ function renderDepsModal() {
       <td>${deps.ffmpeg.installed ? "Ready" : `<button class="btn btn-sm" data-action="install-dep" data-mode="ffmpeg" ${state.depInstalling ? "disabled" : ""}>Install</button>`}</td>
     </tr>
     <tr>
-      <td><strong>GPU Encoder</strong></td>
-      <td><span class="${st.gpu_encoder?.encoder ? "st-ok" : "st-miss"}">${esc(st.gpu_encoder?.label || "Not probed")}</span><div class="meta-text">${esc((st.gpu_names || []).join(", "))}</div>${st.hardware_profile?.summary ? `<div class="meta-text mono">Auto-tuned: ${esc(st.hardware_profile.summary)}</div>` : ""}</td>
+      <td><strong>GPU encoder</strong></td>
+      <td><span class="${st.gpu_encoder?.encoder ? "st-ok" : "st-miss"}">${esc(st.gpu_encoder?.label || "Not checked")}</span><div class="meta-text">${esc((st.gpu_names || []).join(", "))}</div>${st.hardware_profile?.summary ? `<div class="meta-text mono">Auto-tuned: ${esc(st.hardware_profile.summary)}</div>` : ""}</td>
       <td>Auto</td>
     </tr>`;
 }
@@ -53,7 +53,7 @@ window.browseCsgoDir = async function () {
       toast("CS2 folder saved.", 2500, "ok");
     }
   } catch (e) {
-    toast(`Browse error: ${e.message}`, 5000, "err");
+    toast(`Couldn't open the folder picker: ${e.message}`, 5000, "err");
   }
   try { await refreshStatus(false); } catch { }
   renderDepsModal();
@@ -97,7 +97,7 @@ async function openQrModal() {
     await ipc("steam.qr.start");
   } catch (e) {
     $("qr-status").textContent = `Error: ${e.message}`;
-    toast(`QR start error: ${e.message}`, 5000, "err");
+    toast(`Couldn't start QR sign-in: ${e.message}`, 5000, "err");
     return;
   }
   startPolling("qrPolling", async () => {
@@ -128,7 +128,7 @@ async function startMatchSync() {
     startPolling("syncPolling", async () => {
       const s = await ipc("sync.status");
       if (s.error) $("sync-msg").textContent = `Error: ${s.error}`;
-      else if (s.running) $("sync-msg").textContent = `${s.message} (kept ${s.kept}, discarded ${s.discarded}, expired ${s.expired})`;
+      else if (s.running) $("sync-msg").textContent = `${s.message} (${s.kept} kept, ${s.discarded} discarded, ${s.expired} expired)`;
       else $("sync-msg").textContent = s.message;
       if (!s.running) {
         stopPolling("syncPolling");
@@ -169,7 +169,7 @@ function updateAutomaticArchiveRow(p) {
   $("btn-archive-auto-guided").classList.toggle("hidden", !p.can_fallback_guided);
   $("btn-archive-auto-confirm").textContent = p.base_pack_id ? "Download missing chunks" : "Download full build";
   $("archive-auto-msg").textContent = p.awaiting_confirmation
-    ? `${p.base_pack_id ? `Base: ${p.base_pack_id} (proto ${p.base_protocol})` : "No base pack (full download)"}\nReused: ${formatArchiveBytes(p.reused_bytes)} (${formatArchiveBytes(p.hardlink_bytes)} hardlinked)\nDelta: ${formatArchiveBytes(p.changed_data_bytes)} · Extra disk: ${formatArchiveBytes(p.additional_disk_bytes)}`
+    ? `${p.base_pack_id ? `Base: ${p.base_pack_id} (protocol ${p.base_protocol})` : "Nothing to reuse (full download)"}\nReused: ${formatArchiveBytes(p.reused_bytes)} (${formatArchiveBytes(p.hardlink_bytes)} shared)\nTo download: ${formatArchiveBytes(p.changed_data_bytes)} · Extra disk space: ${formatArchiveBytes(p.additional_disk_bytes)}`
     : (p.error ? `Error: ${p.error}` : p.message);
   $("archive-qr").classList.toggle("hidden", !p.qr_ascii);
   $("archive-qr").textContent = p.qr_ascii || "";
@@ -205,7 +205,7 @@ function startArchivePolling(onComplete = null) {
       $("btn-archive-cancel").classList.add("hidden");
       $("btn-archive-auto-confirm").classList.add("hidden");
       refreshPacks();
-      if (!p.error) toast(p.message || "Snapshot complete.");
+      if (!p.error) toast(p.message || "Version saved.");
       if (onComplete) await onComplete(p);
     }
   }, 600);
@@ -221,7 +221,7 @@ async function refreshPacks() {
     const totalB = Math.max(1, poolB + demosB + freeB);
     $("usage-seg-pool").style.width = `${Math.max(poolB > 0 ? 1.5 : 0, (poolB / totalB) * 100)}%`;
     $("usage-seg-demos").style.width = `${Math.max(demosB > 0 ? 1.5 : 0, (demosB / totalB) * 100)}%`;
-    $("archive-usage-pill").textContent = `Pool ${fmt(poolB)} · Demos ${fmt(demosB)} · Free ${fmt(freeB)}`;
+    $("archive-usage-pill").textContent = `Versions ${fmt(poolB)} · Demos ${fmt(demosB)} · Free ${fmt(freeB)}`;
   } catch (_) {}
 
   try {
@@ -232,16 +232,16 @@ async function refreshPacks() {
     for (const b of brData.branches || []) {
       const status = b.is_live
         ? `<span class="st-ok">Live CS2</span>`
-        : b.installed ? `<span class="st-ok">Archived</span>` : `<span class="st-miss">Not archived</span>`;
+        : b.installed ? `<span class="st-ok">Saved</span>` : `<span class="st-miss">Not saved</span>`;
       const actions = b.is_live
         ? `<span class="meta-text">Active</span>`
         : b.installed
           ? (b.can_delete ? `<button class="btn btn-sm btn-danger" data-action="delete-build" data-csgo-dir="${esc(b.csgo_dir)}">Delete</button>` : `<span class="meta-text">External</span>`)
-          : `<button class="btn btn-sm btn-primary" data-action="auto-branch" data-branch-name="${esc(b.branch_name)}" data-protocol="${esc(b.protocol ?? 0)}">Auto Delta</button><button class="btn btn-sm" data-action="guided-branch" data-branch-name="${esc(b.branch_name)}" data-protocol="${esc(b.protocol ?? 0)}">Guided</button>`;
+          : `<button class="btn btn-sm btn-primary" data-action="auto-branch" data-branch-name="${esc(b.branch_name)}" data-protocol="${esc(b.protocol ?? 0)}">Download</button><button class="btn btn-sm" data-action="guided-branch" data-branch-name="${esc(b.branch_name)}" data-protocol="${esc(b.protocol ?? 0)}">Guided</button>`;
       const rowHtml = `
         <div class="pack-row">
           <div>
-            <strong>CS2 ${esc(b.branch_name)}</strong> <span class="mono meta-text">proto ${b.protocol}${b.date ? ` • ${esc(b.date)}` : ""}</span> ${status}
+            <strong>CS2 ${esc(b.branch_name)}</strong> <span class="mono meta-text">protocol ${b.protocol}${b.date ? ` • ${esc(b.date)}` : ""}</span> ${status}
             ${b.csgo_dir ? `<div class="meta-text mono selectable">${esc(b.csgo_dir)}</div>` : ""}
           </div>
           <div class="bar-group pack-actions">${actions}</div>
@@ -258,7 +258,7 @@ async function refreshPacks() {
       activeRows.push(`
         <div class="pack-row">
           <div>
-            <strong>${esc(a.id)}</strong> <span class="mono meta-text">${esc(a.patch_version || "?")} • proto ${a.protocol || "?"} (${esc(a.source)})</span> <span class="st-ok">Archived</span>
+            <strong>${esc(a.id)}</strong> <span class="mono meta-text">${esc(a.patch_version || "?")} • protocol ${a.protocol || "?"} (${esc(a.source)})</span> <span class="st-ok">Saved</span>
             <div class="meta-text mono selectable">${esc(a.csgo_dir)}</div>
           </div>
           <div class="bar-group pack-actions">${btn}</div>
@@ -266,9 +266,9 @@ async function refreshPacks() {
     }
     let branchesHtml = activeRows.join("");
     if (unarchivedRows.length) {
-      branchesHtml += `<details class="unarchived-group"${activeRows.length ? "" : " open"}><summary>Show ${unarchivedRows.length} unarchived build${unarchivedRows.length === 1 ? "" : "s"} ▾</summary>${unarchivedRows.join("")}</details>`;
+      branchesHtml += `<details class="unarchived-group"${activeRows.length ? "" : " open"}><summary>Show ${unarchivedRows.length} version${unarchivedRows.length === 1 ? "" : "s"} not saved ▾</summary>${unarchivedRows.join("")}</details>`;
     }
-    bEl.innerHTML = branchesHtml || `<div class="meta-text" style="padding:8px;">No CS2 beta branches detected in local Steam appcache yet.</div>`;
+    bEl.innerHTML = branchesHtml || `<div class="meta-text" style="padding:8px;">Steam hasn't listed any CS2 beta versions yet.</div>`;
   } catch (_) {}
 
   const packs = await ipc("archive.packs.list");
@@ -277,11 +277,11 @@ async function refreshPacks() {
     const targets = p.guided_targets || [];
     const allArchived = targets.length > 0 && targets.every((t) => t.installed);
     const status = allArchived
-      ? `<span class="st-ok">Archived</span>`
+      ? `<span class="st-ok">Saved</span>`
       : p.installed
         ? `<span class="st-ok">Installed</span>`
         : targets.length
-          ? `<span class="st-miss">Not archived</span>`
+          ? `<span class="st-miss">Not saved</span>`
           : `<span class="meta-text">Metadata</span>`;
     const actions = targets.length
       ? targets.map((t) => t.installed
@@ -302,10 +302,10 @@ async function refreshPacks() {
 window.startAutomaticBranch = async function (branchName, protocol) {
   try {
     $("archive-bar").style.width = "3%";
-    $("archive-progress-msg").textContent = `Finding the nearest archived base for ${branchName}...`;
+    $("archive-progress-msg").textContent = `Looking for a saved version close to ${branchName}...`;
     await ipc("archive.automatic.start", { branch_name: branchName, protocol });
     startArchivePolling();
-  } catch (e) { toast(`Automatic acquisition error: ${e.message}`, 5000); }
+  } catch (e) { toast(`Download failed: ${e.message}`, 5000); }
 };
 
 window.startGuidedBranch = async function (branchName, protocol) {
@@ -315,16 +315,16 @@ window.startGuidedBranch = async function (branchName, protocol) {
     $("archive-progress-msg").textContent = `Opening CS2 in Steam for ${branchName}...`;
     await ipc("archive.guided.start", { branch_name: branchName, protocol });
     startArchivePolling();
-  } catch (e) { toast(`Guided snapshot error: ${e.message}`, 5000); }
+  } catch (e) { toast(`Couldn't save that version: ${e.message}`, 5000); }
 };
 
 window.deleteArchivedBuild = async function (csgoDir) {
-  if (!confirm(`Delete archived build?\n${csgoDir}`)) return;
+  if (!confirm(`Delete this saved version?\n${csgoDir}`)) return;
   try {
     const res = await ipc("archive.build.delete", { csgo_dir: csgoDir });
     toast(`Deleted (${(res.reclaimed_bytes / 1e9).toFixed(2)} GB reclaimed)`);
     refreshPacks();
-  } catch (e) { toast(`Delete blocked: ${e.message}`, 5000, "err"); }
+  } catch (e) { toast(`Couldn't delete: ${e.message}`, 5000, "err"); }
 };
 
 window.removeExtraBuild = async function (csgoDir, deleteFiles) {
@@ -350,13 +350,13 @@ function renderArchiveHealthReport(r) {
   recEl.classList.toggle("st-miss", Number(r.reclaimable_duplicate_bytes || 0) > 0);
   const parts = [`${r.scanned_files || 0} files scanned`];
   if (Number(r.duplicate_group_count || 0) > 0) {
-    parts.push(`${r.duplicate_file_count} dup (${r.duplicate_group_count} group${r.duplicate_group_count === 1 ? "" : "s"})`);
+    parts.push(`${r.duplicate_file_count} duplicates (${r.duplicate_group_count} group${r.duplicate_group_count === 1 ? "" : "s"})`);
   } else {
     parts.push("no duplicates");
   }
-  if (Number(r.mutable_skipped_files || 0) > 0) parts.push(`${r.mutable_skipped_files} mutable skipped`);
+  if (Number(r.mutable_skipped_files || 0) > 0) parts.push(`${r.mutable_skipped_files} changing files skipped`);
   if (Number(r.overlay_unique_bytes || 0) > 0) parts.push(`overlays ${formatGiB(r.overlay_unique_bytes)}`);
-  if (Number(r.skipped_errors || 0) > 0) parts.push(`${r.skipped_errors} skipped/err`);
+  if (Number(r.skipped_errors || 0) > 0) parts.push(`${r.skipped_errors} skipped`);
   $("health-status-msg").textContent = parts.join(" · ");
 }
 
@@ -377,14 +377,14 @@ window.scanArchiveHealth = async function () {
     renderArchiveHealthReport(report);
     toast(
       Number(report.reclaimable_duplicate_bytes || 0) > 0
-        ? `Found ${formatGiB(report.reclaimable_duplicate_bytes)} reclaimable.`
-        : "Archive hardlinks look clean.",
+        ? `Found ${formatGiB(report.reclaimable_duplicate_bytes)} can be freed.`
+        : "No duplicates to merge.",
       3500,
       "ok"
     );
   } catch (e) {
-    $("health-status-msg").textContent = `Scan error: ${e.message}`;
-    toast(`Health scan error: ${e.message}`, 5000, "err");
+    $("health-status-msg").textContent = `Scan failed: ${e.message}`;
+    toast(`Scan failed: ${e.message}`, 5000, "err");
   } finally {
     setArchiveHealthBusy(false);
   }
@@ -395,19 +395,19 @@ window.repairArchiveHardlinks = async function () {
     return;
   }
   setArchiveHealthBusy(true);
-  $("health-status-msg").textContent = "Checking and linking files. This can take several minutes...";
+  $("health-status-msg").textContent = "Checking and merging files. This can take several minutes...";
   try {
     const res = await ipc("archive.health.repair");
-    const errPart = Number(res.skipped_errors || 0) > 0 ? `, ${res.skipped_errors} skipped/err` : "";
-    const msg = `Repaired ${res.repaired_files || 0} file(s) (${formatGiB(res.reclaimed_bytes)} reclaimed${errPart}).`;
+    const errPart = Number(res.skipped_errors || 0) > 0 ? `, ${res.skipped_errors} skipped` : "";
+    const msg = `Merged ${res.repaired_files || 0} file(s) (${formatGiB(res.reclaimed_bytes)} freed${errPart}).`;
     $("health-status-msg").textContent = msg;
     toast(msg, 4500, Number(res.skipped_errors || 0) > 0 ? "info" : "ok");
     const report = await ipc("archive.health.scan");
     renderArchiveHealthReport(report);
     refreshPacks().catch(() => {});
   } catch (e) {
-    $("health-status-msg").textContent = `Repair error: ${e.message}`;
-    toast(`Repair error: ${e.message}`, 5000, "err");
+    $("health-status-msg").textContent = `Merge failed: ${e.message}`;
+    toast(`Merge failed: ${e.message}`, 5000, "err");
   } finally {
     setArchiveHealthBusy(false);
   }
@@ -438,7 +438,7 @@ window.moveArchiveSameVolume = async function () {
       await refreshLedger().catch(() => {});
       return;
     }
-    hintMsg.textContent = res.message || "Move refused.";
+    hintMsg.textContent = res.message || "Couldn't move the archive.";
     if (res.command_hint) {
       cmdEl.textContent = res.command_hint;
       cmdEl.classList.remove("hidden");
@@ -449,9 +449,9 @@ window.moveArchiveSameVolume = async function () {
       $("btn-archive-move-copy").classList.add("hidden");
     }
     hintBox.classList.remove("hidden");
-    toast(res.cross_volume ? "Cross-volume move refused. See copy command below." : (res.message || "Move refused."), 5000, "err");
+    toast(res.cross_volume ? "Can't move to another drive. Copy it with the command below." : (res.message || "Couldn't move the archive."), 5000, "err");
   } catch (e) {
-    toast(`Move error: ${e.message}`, 5000, "err");
+    toast(`Couldn't move the archive: ${e.message}`, 5000, "err");
   } finally {
     setArchiveHealthBusy(false);
   }
@@ -468,8 +468,8 @@ async function refreshVault() {
     if (note) {
       const totalTxt = formatArchiveBytes(data.total_compressed_bytes || 0);
       note.textContent = items.length
-        ? `${totalTxt} stored · lossless .dem.gz (~72% of raw; CS2 demos are Snappy-compressed)`
-        : "Lossless .dem.gz (~72% of raw size; CS2 demos are Snappy-compressed)";
+        ? `${totalTxt} stored · compressed with nothing lost, about 72% of the original size`
+        : "Vaulted demos are compressed with nothing lost, to about 72% of their size.";
     }
     const tbody = $("vault-list");
     if (!tbody) return;
@@ -492,9 +492,9 @@ async function refreshVault() {
           <td class="col-act">${btn}</td>
         </tr>`;
       }).join("")
-      : `<tr><td colspan="7" class="meta-text" style="text-align:center;padding:14px;">No vaulted demos.</td></tr>`;
+      : `<tr><td colspan="7" class="meta-text" style="text-align:center;padding:14px;">No vaulted demos yet.</td></tr>`;
   } catch (e) {
-    toast(`Vault error: ${e.message}`, 4000, "err");
+    toast(`Vault failed: ${e.message}`, 4000, "err");
   }
 }
 
@@ -509,12 +509,12 @@ async function openVaultBulkModal() {
     const bulk = data.bulk_candidates || { count: 0, bytes: 0, estimated_vault_bytes: 0 };
     state.vaultBulk = bulk;
     if (!bulk.count) {
-      summary.textContent = "No unvaulted non-highlight demos found in your archive.";
+      summary.textContent = "No demos without highlights left to vault.";
       return;
     }
     const curGb = (Number(bulk.bytes || 0) / 1e9).toFixed(2);
     const estGb = (Number(bulk.estimated_vault_bytes || 0) / 1e9).toFixed(2);
-    summary.textContent = `${bulk.count} non-highlight demo${bulk.count === 1 ? "" : "s"}\nCurrent size: ${curGb} GB\nEstimated .dem.gz: ~${estGb} GB (~72%, CS2 demos are internally Snappy-compressed)\n\nEach demo is verified via SHA-256 before removing the raw .dem.`;
+    summary.textContent = `${bulk.count} non-highlight demo${bulk.count === 1 ? "" : "s"}\nCurrent size: ${curGb} GB\nAfter vaulting: about ${estGb} GB\n\nEach compressed copy is checked against the original before the original is deleted.`;
     confirmBtn.disabled = false;
   } catch (e) {
     summary.textContent = `Error: ${e.message}`;
@@ -537,7 +537,7 @@ async function confirmVaultBulk() {
     await refreshPacks();
     if (typeof refetchHighlightsInstant === "function" && state.demosScanned > 0) refetchHighlightsInstant();
   } catch (e) {
-    toast(`Bulk vault error: ${e.message}`, 5000, "err");
+    toast(`Vaulting failed: ${e.message}`, 5000, "err");
   } finally {
     btn.disabled = false;
   }
@@ -558,7 +558,7 @@ window.vaultMatchDemo = async function (matchId, demoPath, protocol, btnEl = nul
     refreshPacks().catch(() => {});
     if (typeof refetchHighlightsInstant === "function" && state.demosScanned > 0) refetchHighlightsInstant();
   } catch (e) {
-    toast(`Vault error: ${e.message}`, 5000, "err");
+    toast(`Vault failed: ${e.message}`, 5000, "err");
     if (btnEl) btnEl.disabled = false;
   }
 };
@@ -573,7 +573,7 @@ window.restoreVaultDemo = async function (matchId) {
     refreshPacks().catch(() => {});
     if (typeof triggerScan === "function") triggerScan().catch(() => {});
   } catch (e) {
-    toast(`Restore error: ${e.message}`, 5000, "err");
+    toast(`Couldn't restore the demo: ${e.message}`, 5000, "err");
   }
 };
 

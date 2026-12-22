@@ -78,6 +78,40 @@ public sealed record MapHeatPoint(
     [property: JsonPropertyName("z")] int? Z = null,
     [property: JsonPropertyName("tk")] int? Tick = null);
 
+/// <summary>One bullet aimed at an enemy. The aim point is where the crosshair line crossed the enemy, before random spread.</summary>
+public sealed record AimShot(
+    [property: JsonPropertyName("i")] int Bullet,
+    /// <summary>Hit group (1 head, 2 chest, 3 stomach, 4/5 arms, 6/7 legs, 8 neck), or 0 for a miss.</summary>
+    [property: JsonPropertyName("h")] int HitGroup,
+    [property: JsonPropertyName("d")] int Damage,
+    /// <summary>Game units right (+) or left (-) of the enemy's middle, as the shooter saw it.</summary>
+    [property: JsonPropertyName("x")] int X,
+    /// <summary>Height above the enemy's feet, scaled to a standing body of 72 units.</summary>
+    [property: JsonPropertyName("y")] int Y,
+    /// <summary>Why it missed: "m" moving, "s" aim was on the body (spread or cover), "r" off after bullet 3, "a" off on bullets 1 to 3.</summary>
+    [property: JsonPropertyName("c"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Cause = null);
+
+/// <summary>One bullet that hit the player.</summary>
+public sealed record AimHitTaken(
+    [property: JsonPropertyName("h")] int HitGroup,
+    [property: JsonPropertyName("d")] int Damage);
+
+/// <summary>Shots traded with one enemy without a long pause.</summary>
+public sealed class AimFight
+{
+    [JsonPropertyName("r")] public int Round { get; set; }
+    [JsonPropertyName("tk")] public int Tick { get; set; }
+    [JsonPropertyName("s")] public int Side { get; set; }
+    [JsonPropertyName("en")] public string Enemy { get; set; } = "";
+    [JsonPropertyName("w")] public string Weapon { get; set; } = "";
+    [JsonPropertyName("ew")] public string EnemyWeapon { get; set; } = "";
+    [JsonPropertyName("dm")] public int DistM { get; set; }
+    [JsonPropertyName("k")] public bool Killed { get; set; }
+    [JsonPropertyName("x")] public bool Died { get; set; }
+    [JsonPropertyName("sh")] public List<AimShot> Shots { get; set; } = [];
+    [JsonPropertyName("ht")] public List<AimHitTaken> HitsTaken { get; set; } = [];
+}
+
 public sealed class DisciplineStats
 {
     [JsonPropertyName("greedy_repeeks")] public int GreedyRepeeks { get; set; }
@@ -202,6 +236,8 @@ public sealed class PlayerMatchStats
     [JsonPropertyName("crossfire_deaths")] public int CrossfireDeaths { get; set; }
     [JsonPropertyName("heat_points")] public List<MapHeatPoint>? HeatPoints { get; set; }
     [JsonPropertyName("discipline")] public DisciplineStats? Discipline { get; set; }
+    /// <summary>Null for matches scanned before this was recorded.</summary>
+    [JsonPropertyName("aim_fights"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<AimFight>? AimFights { get; set; }
 
     // V2 combat-filtered & context-aware diagnostics (backward-compatible defaults for older SQLite rows)
     [JsonPropertyName("has_v2_telemetry")] public bool HasV2Telemetry { get; set; }

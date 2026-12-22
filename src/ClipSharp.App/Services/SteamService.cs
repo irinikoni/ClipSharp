@@ -93,7 +93,7 @@ internal sealed partial class SteamService
         var activeSid = _registry.Steam.SteamId64 is > 0
             ? _registry.Steam.SteamId64.Value
             : SteamEnvironment.DetectSteamAccounts(steamPath).FirstOrDefault()?.SteamId64
-              ?? throw new InvalidOperationException("No Steam account found in loginusers.vdf.");
+              ?? throw new InvalidOperationException("No Steam account found. Sign in to Steam first.");
 
         var seed = args.ValueKind == JsonValueKind.Object && args.TryGetProperty("seed_share_code", out var sc) ? sc.GetString() : null;
         if (string.IsNullOrWhiteSpace(seed) && string.IsNullOrWhiteSpace(_registry.Ledger.GetLastShareCode(activeSid)))
