@@ -181,6 +181,12 @@ public sealed class DemoAnalyzer
                 SnapshotClutches();
         };
 
+        // Arrives before weapon_fire in the same tick, so OnWeaponFire can use it.
+        parser.GameEvents.FireBullets += e =>
+        {
+            if (e.Extra is { HasInaccuracyMove: true, HasInaccuracyAir: true } x)
+                coach.OnFireBullets(e.Player & 0x3FFF, parser.CurrentDemoTick.Value, x.InaccuracyMove, x.InaccuracyAir);
+        };
         parser.Source1GameEvents.WeaponFire += e =>
         {
             var sid = e.Player?.SteamID ?? 0;
