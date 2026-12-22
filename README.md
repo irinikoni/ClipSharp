@@ -12,6 +12,14 @@
     <img src="https://img.shields.io/badge/tests-360%20passing-38bdf8?style=flat-square&labelColor=0b0e14" alt="Tests" />
     <img src="https://img.shields.io/badge/license-MIT-94a3b8?style=flat-square&labelColor=0b0e14" alt="License" />
   </p>
+  <p>
+    <img src="https://img.shields.io/badge/game-CS2-f59e0b?style=flat-square&labelColor=0b0e14&logo=counterstrike&logoColor=white" alt="game: CS2" />
+    <img src="https://img.shields.io/badge/video-FFmpeg-10b981?style=flat-square&labelColor=0b0e14&logo=ffmpeg&logoColor=white" alt="video: FFmpeg" />
+    <img src="https://img.shields.io/badge/demos-.dem%20%7C%20.gz%20%7C%20.bz2%20%7C%20.zip-f59e0b?style=flat-square&labelColor=0b0e14" alt="demos: .dem | .gz | .bz2 | .zip" />
+    <img src="https://img.shields.io/badge/share-Discord-38bdf8?style=flat-square&labelColor=0b0e14&logo=discord&logoColor=white" alt="share: Discord" />
+    <img src="https://img.shields.io/badge/sign--in-Steam%20QR-38bdf8?style=flat-square&labelColor=0b0e14&logo=steam&logoColor=white" alt="sign-in: Steam QR" />
+    <img src="https://img.shields.io/badge/telemetry-none-94a3b8?style=flat-square&labelColor=0b0e14" alt="telemetry: none" />
+  </p>
 </div>
 
 <p align="center">
@@ -30,6 +38,9 @@
   <br /><br />
   <p><strong>Multi-Build Archive, Hardlink Health &amp; Lossless Demo Vault</strong></p>
   <img src="docs/screenshots/emu-archive.png" alt="ClipSharp Archive view showing NTFS hardlink savings, Archive Health repair, and Lossless Demo Vault" width="100%" />
+  <br /><br />
+  <p><strong>Settings</strong></p>
+  <img src="docs/screenshots/app-settings.png" alt="ClipSharp settings for Steam, video, motion blur, HUD, paths and Discord" width="100%" />
 </details>
 
 ---
