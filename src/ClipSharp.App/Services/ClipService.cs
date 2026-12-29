@@ -86,7 +86,22 @@ internal sealed partial class ClipService
             });
         }
 
-        return new JsonObject { ["output_dir"] = dir, ["clips"] = clipsArr };
+        foreach (var clip in clipsArr.OfType<JsonObject>())
+        {
+            var track = InputTrack.Load(Path.Combine(dir, (string)clip["name"]!));
+            if (track != null)
+                clip["keys"] = JsonSerializer.SerializeToNode(track, ClipSharp.Core.Config.CoreJsonContext.Default.InputTrack)!["changes"]!.DeepClone();
+        }
+
+        return new JsonObject { ["output_dir"] = dir, ["clips"] = clipsArr, ["show_keys"] = _registry.Settings.Current.ShowKeys };
+    }
+
+    internal JsonObject SetShowKeys(JsonElement args)
+    {
+        var next = _registry.Settings.Current.Clone();
+        next.ShowKeys = args.GetProperty("on").GetBoolean();
+        _registry.SaveSettingsLocked(next);
+        return new JsonObject { ["ok"] = true };
     }
 
     internal async Task<JsonObject> CreateDiscordCopyAsync(JsonElement args)
@@ -97,7 +112,8 @@ internal sealed partial class ClipService
             throw new ArgumentOutOfRangeException(nameof(args), "Target size must be between 1 and 1024 MB.");
         var path = Path.Combine(_registry.Settings.Current.OutputDir, Path.GetFileName(name));
         var ff = _registry.Dependencies.FindFfmpeg() ?? throw new InvalidOperationException("FFmpeg not installed.");
-        var outPath = await DiscordCompressor.CreateDiscordCopyAsync(ff, "libx264", path, mb);
+        var source = await InputOverlayShare.SourceAsync(ff, path, _registry.Settings.Current.ShowKeys);
+        var outPath = await DiscordCompressor.CreateDiscordCopyAsync(ff, "libx264", source, mb);
         return new JsonObject { ["name"] = Path.GetFileName(outPath), ["path"] = outPath };
     }
 
@@ -109,6 +125,13 @@ internal sealed partial class ClipService
         var path = Path.Combine(_registry.Settings.Current.OutputDir, Path.GetFileName(name));
         var ff = _registry.Dependencies.FindFfmpeg() ?? throw new InvalidOperationException("FFmpeg not installed.");
         var outPath = await DiscordCompressor.TrimLosslessAsync(ff, path, startS, endS);
+        if (InputTrack.Load(path) is { } keys)
+        {
+            // A lossless cut starts on the keyframe before the chosen point, so measure where it landed.
+            var (length, _) = await DiscordCompressor.ProbeDurationAndFpsAsync(ff, outPath, CancellationToken.None);
+            var from = length is { } l ? Math.Max(0, Math.Min(startS, endS - l)) : startS;
+            keys.Slice(from, endS).Save(outPath);
+        }
         return new JsonObject { ["name"] = Path.GetFileName(outPath), ["path"] = outPath };
     }
 
@@ -127,6 +150,7 @@ internal sealed partial class ClipService
             }
             catch { }
             File.Delete(path);
+            File.Delete(InputTrack.PathFor(path));
         }
         if (!string.IsNullOrEmpty(thumbFile) && File.Exists(thumbFile))
         {
@@ -162,12 +186,13 @@ internal sealed partial class ClipService
     private static string ComputeThumbKey(FileInfo f) =>
         Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(string.Create(CultureInfo.InvariantCulture, $"{f.FullName}|{f.Length}|{f.LastWriteTimeUtc.Ticks}")))).ToLowerInvariant()[..16];
 
-    internal JsonObject CopyToClipboard(JsonElement args)
+    internal async Task<JsonObject> CopyToClipboardAsync(JsonElement args)
     {
         var name = Path.GetFileName(args.GetProperty("name").GetString() ?? "");
         if (string.IsNullOrEmpty(name)) throw new ArgumentException("Missing clip name.");
         var full = Path.Combine(_registry.Settings.Current.OutputDir, name);
         if (!File.Exists(full)) throw new FileNotFoundException("Clip file not found.", full);
+        full = await InputOverlayShare.SourceAsync(_registry.Dependencies.FindFfmpeg(), full, _registry.Settings.Current.ShowKeys);
 
         bool copied = false;
         var hwnd = _getHwnd?.Invoke() ?? IntPtr.Zero;
@@ -188,6 +213,6 @@ internal sealed partial class ClipService
     }
 
     // Strips trailing variant/derived suffixes so the A/B sibling switcher groups files.
-    [GeneratedRegex(@"(_(?:lowflash_xray|xray|slowmo|tight|fragmovie|cinematic|review|copy\d+|discord(?:\d+mb)?|trim\d*))+$", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(_(?:lowflash_xray|xray|slowmo|tight|fragmovie|cinematic|review|copy\d+|discord(?:\d+mb)?|keys|trim\d*))+$", RegexOptions.IgnoreCase)]
     private static partial Regex SiblingSuffixRegex();
 }

@@ -12,6 +12,9 @@ public sealed class SettingsStore
 
     public bool IsFirstRun { get; }
 
+    /// <summary>True when settings.json could not be read. The original is kept as settings.json.bad.</summary>
+    public bool RecoveredFromCorruptFile { get; private set; }
+
     public AppSettings Current
     {
         get { lock (_gate) return _current; }
@@ -46,6 +49,12 @@ public sealed class SettingsStore
                     return loaded;
                 }
             }
+        }
+        catch (JsonException)
+        {
+            // The next save would overwrite the file, so keep a copy the user can repair.
+            RecoveredFromCorruptFile = true;
+            try { File.Copy(_path, _path + ".bad", overwrite: true); } catch { }
         }
         catch { }
         return new AppSettings();
@@ -93,6 +102,7 @@ public sealed class SettingsStore
                 fresh.ExtraArchivedBuilds = cur.ExtraArchivedBuilds.ToList();
                 fresh.ProxyUrl = cur.ProxyUrl;
                 fresh.BlueprintRemoteBaseUrl = cur.BlueprintRemoteBaseUrl;
+                fresh.HighlightNudges = new(cur.HighlightNudges, StringComparer.OrdinalIgnoreCase);
                 fresh.WindowLeft = cur.WindowLeft;
                 fresh.WindowTop = cur.WindowTop;
                 fresh.WindowWidth = cur.WindowWidth;

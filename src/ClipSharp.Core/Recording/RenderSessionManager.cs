@@ -39,6 +39,7 @@ public sealed class RenderSessionManager : IDisposable
     private Process? _proc;
     private VConsoleClient? _vc;
     private SafeConfigGuard? _cfgGuard;
+    private TempCs2Settings? _tempSettings;
     private string? _csgoDir;
     private string? _cs2Exe;
     private string? _cfgDir;
@@ -49,6 +50,7 @@ public sealed class RenderSessionManager : IDisposable
     private string? _movieDir;
     private string? _conlogPath;
     private string? _graphicsPreset;
+    private string? _hlaeExe;
     private int _rw;
     private int _rh;
     private bool _supportsRange;
@@ -93,8 +95,9 @@ public sealed class RenderSessionManager : IDisposable
     private static bool Matches(string? a, string? b) =>
         string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
-    private bool IsCompatibleLocked(string csgoDir, int rw, int rh, string? graphicsPreset, string sourceDemo) =>
-        IsCompatible(_csgoDir, _rw, _rh, _graphicsPreset, _sourceDemo, csgoDir, rw, rh, graphicsPreset, sourceDemo);
+    private bool IsCompatibleLocked(string csgoDir, int rw, int rh, string? graphicsPreset, string sourceDemo, string? hlaeExe) =>
+        IsCompatible(_csgoDir, _rw, _rh, _graphicsPreset, _sourceDemo, csgoDir, rw, rh, graphicsPreset, sourceDemo) &&
+        Matches(_hlaeExe, hlaeExe); // HLAE can only be attached at launch
 
     /// <summary>
     /// A take can reuse the open session only when build dir, resolution, graphics preset AND
@@ -120,8 +123,9 @@ public sealed class RenderSessionManager : IDisposable
         string ffmpeg,
         int rw,
         int rh,
+        string? hlaeExe,
         Action<string>? log,
-        CancellationToken ct)
+        CancellationToken ct, string? reShadeDir = null)
     {
         await _takeGate.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -135,7 +139,7 @@ public sealed class RenderSessionManager : IDisposable
             {
                 ThrowIfDisposed();
                 reuse = _proc is { HasExited: false } && _vc is { IsClosed: false } &&
-                        IsCompatibleLocked(csgoDir, rw, rh, s.GraphicsPreset, sourceDemo);
+                        IsCompatibleLocked(csgoDir, rw, rh, LaunchPreset(s), sourceDemo, hlaeExe);
             }
 
             SessionTakeContext ctx;
@@ -147,7 +151,7 @@ public sealed class RenderSessionManager : IDisposable
             {
                 await CloseAsync("take requires a different build/resolution or no session is open", log).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
-                ctx = await LaunchFreshAsync(h, s, csgoDir, cs2Exe, cfgDir, ffmpeg, rw, rh, log, ct).ConfigureAwait(false);
+                ctx = await LaunchFreshAsync(h, s, csgoDir, cs2Exe, cfgDir, ffmpeg, rw, rh, hlaeExe, log, ct, reShadeDir).ConfigureAwait(false);
             }
 
             lock (_gate)
@@ -165,19 +169,22 @@ public sealed class RenderSessionManager : IDisposable
         }
     }
 
+    private static string LaunchPreset(AppSettings s) => $"{s.GraphicsPreset}|{s.ReShadeLook}";
+
     private async Task<SessionTakeContext> LaunchFreshAsync(
         HighlightItem h, AppSettings s, string csgoDir, string cs2Exe, string cfgDir, string ffmpeg,
-        int rw, int rh, Action<string>? log, CancellationToken ct)
+        int rw, int rh, string? hlaeExe, Action<string>? log, CancellationToken ct, string? reShadeDir)
     {
         var guard = new SafeConfigGuard(cfgDir);
         guard.Backup();
         Process? proc = null;
+        TempCs2Settings? tempSettings = null;
         VConsoleClient? vc = null;
         string? copiedDemo = null;
         string? cfgPath = null;
         try
         {
-            guard.ApplyVideoOverrides(rw, rh, s.GraphicsPreset);
+            tempSettings = TempCs2Settings.Create(cfgDir, rw, rh, s.GraphicsPreset, reShade: reShadeDir != null);
 
             string demoRel;
             var sourceDemo = PathSafety.FullPath(h.DemoPath);
@@ -214,17 +221,13 @@ public sealed class RenderSessionManager : IDisposable
             var cfgText = BuildTakeCfg(h, s, demoRel, rawName, supportsRange, demoQuitafterPlayback: 0, includeQuit: false);
             await File.WriteAllTextAsync(cfgPath, cfgText, ct).ConfigureAwait(false);
 
-            var psi = new ProcessStartInfo(cs2Exe)
-            {
-                WorkingDirectory = Path.GetDirectoryName(cs2Exe)!,
-                UseShellExecute = false,
-            };
-            foreach (var a in new[] { "-steam", "-insecure", "-novid", "-vconsole", "-windowed", "-noborder", "-w", rw.ToString(CultureInfo.InvariantCulture), "-h", rh.ToString(CultureInfo.InvariantCulture), "-condebug", "+exec", "ace_render_tmp.cfg" })
-                psi.ArgumentList.Add(a);
+            var launchArgs = new[] { "-steam", "-insecure", "-novid", "-vconsole", "-windowed", "-noborder", "-w", rw.ToString(CultureInfo.InvariantCulture), "-h", rh.ToString(CultureInfo.InvariantCulture), "-condebug", "+exec", "ace_render_tmp.cfg" };
 
             var modeTag = supportsRange ? "" : ", legacy beta seek";
+            await SteamStarter.EnsureReadyAsync(log, ct).ConfigureAwait(false);
             log?.Invoke($"Launching CS2 ({rw}x{rh} @ {s.Fps} FPS{modeTag}, CS2 stays open, so the next take starts without relaunching)...");
-            proc = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start cs2.exe.");
+            proc = await Cs2Launcher.StartAsync(cs2Exe, launchArgs, hlaeExe, ct, tempSettings.Folder,
+                hlaeExe != null ? ClipRecorderService.PrepareReShade(reShadeDir, s) : null).ConfigureAwait(false);
             vc = new VConsoleClient();
             if (!await vc.ConnectAsync(TimeSpan.FromSeconds(35), ct).ConfigureAwait(false))
                 throw new InvalidOperationException("Could not connect to CS2 VConsole (127.0.0.1:29000).");
@@ -235,6 +238,7 @@ public sealed class RenderSessionManager : IDisposable
                 _proc = proc;
                 _vc = vc;
                 _cfgGuard = guard;
+                _tempSettings = tempSettings;
                 _csgoDir = csgoDir;
                 _cs2Exe = cs2Exe;
                 _cfgDir = cfgDir;
@@ -244,7 +248,8 @@ public sealed class RenderSessionManager : IDisposable
                 _copiedDemo = copiedDemo;
                 _movieDir = movieDir;
                 _conlogPath = conlogPath;
-                _graphicsPreset = s.GraphicsPreset;
+                _graphicsPreset = LaunchPreset(s);
+                _hlaeExe = hlaeExe;
                 _rw = rw;
                 _rh = rh;
                 _supportsRange = supportsRange;
@@ -277,6 +282,7 @@ public sealed class RenderSessionManager : IDisposable
             try { proc?.Dispose(); } catch { }
             try { guard.TryRestore(); } catch { }
             try { guard.Dispose(); } catch { }
+            tempSettings?.Dispose();
             if (cfgPath != null) { try { File.Delete(cfgPath); } catch { } }
             if (copiedDemo != null) { try { File.Delete(copiedDemo); } catch { } }
             throw;
@@ -480,13 +486,13 @@ public sealed class RenderSessionManager : IDisposable
     /// <summary>Gracefully closes the session: endmovie, quit, wait, restore config, cleanup.</summary>
     public Task CloseAsync(string reason, Action<string>? log)
     {
-        Process? proc; VConsoleClient? vc; SafeConfigGuard? guard;
+        Process? proc; VConsoleClient? vc; SafeConfigGuard? guard; TempCs2Settings? tempSettings;
         string? movieDir, conlogPath, copiedDemo, csgoDir;
         List<string> cfgFiles = [];
         lock (_gate)
         {
             if (_proc == null) return Task.CompletedTask;
-            proc = _proc; vc = _vc; guard = _cfgGuard;
+            proc = _proc; vc = _vc; guard = _cfgGuard; tempSettings = _tempSettings;
             movieDir = _movieDir; conlogPath = _conlogPath; copiedDemo = _copiedDemo; csgoDir = _csgoDir;
             if (csgoDir != null)
                 try
@@ -519,6 +525,7 @@ public sealed class RenderSessionManager : IDisposable
         try { if (copiedDemo != null && File.Exists(copiedDemo)) File.Delete(copiedDemo); } catch { }
         try { if (movieDir != null && Directory.Exists(movieDir)) Directory.Delete(movieDir, true); } catch { }
         try { guard?.Dispose(); } catch { }
+        tempSettings?.Dispose();
         return Task.CompletedTask;
     }
 
@@ -537,6 +544,7 @@ public sealed class RenderSessionManager : IDisposable
         _movieDir = null;
         _conlogPath = null;
         _graphicsPreset = null;
+        _hlaeExe = null;
         _rw = 0;
         _rh = 0;
         _takeCounter = 0;

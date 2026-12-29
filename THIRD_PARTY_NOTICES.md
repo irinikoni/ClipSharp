@@ -11,12 +11,12 @@ ClipSharp includes or interacts with the following open-source projects and asse
 - **Microsoft Edge WebView2 Loader** (`WebView2Loader.dll`) - BSD-style / Microsoft WebView2 Runtime SDK license.
 
 ## Embedded Fonts (SIL Open Font License 1.1)
-- **Barlow** & **Barlow Condensed** (`barlow-*.woff2`)
-- **JetBrains Mono** (`jetbrains-mono-var.woff2`)
+- **Albert Sans** (`albert-sans.woff2`)
 
 ## Downloaded Separately On Demand (Not Bundled)
 - **FFmpeg** - LGPL / GPL (user-installed per machine into `%LOCALAPPDATA%\ClipSharp\deps`).
 - **f0e/blur** (`blur-cli`) - GPL-3.0 (optional motion-blur pipeline installed into `%LOCALAPPDATA%\ClipSharp\deps`).
+- **HLAE / advancedfx** - MIT (optional, hides the spectator bar; SHA-256-checked release installed into `%LOCALAPPDATA%\ClipSharp\deps`).
 - **SteamRE/DepotDownloader** (`3.4.0`) - GPL-2.0 (optional SHA-256-pinned delta archiver installed into `%LOCALAPPDATA%\ClipSharp\deps`).
 
 ## Reference Recoil Data

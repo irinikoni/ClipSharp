@@ -1,63 +1,149 @@
-/* ==================== SCANNING & HIGHLIGHTS ==================== */
+/** Every round with a kill can be picked, but for everyone at once only the highlights are listed. */
+function roundsWanted() {
+  return state.playerQuery === "__all__" ? state.minKills : 1;
+}
+
+/* ==================== FINDING MATCHES ==================== */
 async function triggerScan() {
-  const limit = parseInt($("sel-scan-limit").value || "20", 10);
+  state.foundNothing = false;
   $("scan-progress").classList.remove("hidden");
-  $("scan-bar").style.width = "10%";
-  $("scan-msg").textContent = "Scanning demos...";
-  await ipc("scan.start", { limit });
-  startPolling("scanPolling", pollScanStatus, 400);
+  $("scan-bar").style.width = "4%";
+  $("scan-msg").textContent = "Looking for demos...";
+  try {
+    await ipc("scan.start", {});
+    watchScan();
+  } catch (e) {
+    finishScan();
+    toast(`Couldn't look for matches: ${e.message}`, 5000, "err");
+  }
+}
+
+function watchScan() {
+  $("scan-progress").classList.remove("hidden");
+  startPolling("scanPolling", pollScanStatus, 400, finishScan);
+  renderSetup();
+}
+
+function finishScan() {
+  $("scan-progress").classList.add("hidden");
+  state.firstScanPending = false;
+  renderHighlights();
+}
+
+/** The one button for new matches: asks Steam when that is set up, then reads what is on disk. */
+function checkForMatches() {
+  if (state.status?.steam_auth?.has_match_auth_code) startMatchSync();
+  else triggerScan();
 }
 
 async function pollScanStatus() {
-  let data;
-  try {
-    data = await ipc("scan.status", { player: state.playerQuery, min_kills: state.minKills });
-  } catch (e) {
-    stopPolling("scanPolling");
-    $("scan-msg").textContent = `Error: ${e.message}`;
-    toast(`Couldn't check the scan: ${e.message}`, 5000);
-    return;
-  }
+  const data = await ipc("scan.status", { player: state.playerQuery, min_kills: roundsWanted() });
   const sc = data.scan;
   if (sc.running) {
-    const pct = sc.total > 0 ? Math.round((sc.done / sc.total) * 100) : 15;
+    const pct = sc.total > 0 ? Math.round((sc.done / sc.total) * 100) : 4;
     $("scan-bar").style.width = `${pct}%`;
-    $("scan-msg").textContent = `${sc.message} (${sc.done}/${sc.total})`;
-  } else {
-    stopPolling("scanPolling");
-    $("scan-progress").classList.add("hidden");
-    applyScanResponse(data);
+    $("scan-msg").textContent = sc.total > 0 ? `Reading demo ${Math.min(sc.done + 1, sc.total)} of ${sc.total}` : "Looking for demos...";
+    renderSetup();
+    return;
   }
+  stopPolling("scanPolling");
+  $("scan-progress").classList.add("hidden");
+  state.firstScanPending = false;
+  state.foundNothing = !(data.demos || []).length;
+  applyScanResponse(data);
 }
 
 async function refetchHighlightsInstant() {
   try {
-    const data = await ipc("scan.status", { player: state.playerQuery, min_kills: state.minKills });
+    const data = await ipc("scan.status", { player: state.playerQuery, min_kills: roundsWanted() });
     applyScanResponse(data);
   } catch (e) {
-    toast(`Couldn't refresh: ${e.message}`, 4000, "err");
+    toast(`Couldn't refresh the list: ${e.message}`, 4000, "err");
   }
 }
 
 function applyScanResponse(data) {
   state.demosScanned = (data.demos || []).length;
+  state.matches = (data.demos || []).filter((m) => m.match_id).sort((a, b) => b.mtime - a.mtime);
   state.highlights = data.highlights || [];
   state.nudges = data.nudges || {};
+
   const older = Number(data.scan?.hidden_older || 0);
-  const note = $("highlights-note");
-  note.textContent = older > 0
-    ? `Only your ${state.demosScanned} newest demos are listed. ${older} older demo${older === 1 ? " is" : "s are"} hidden.`
-    : "";
-  note.classList.toggle("hidden", older === 0);
+  $("highlights-note").textContent = older > 0 ? `These are your ${state.demosScanned} newest matches. ${plural(older, "older one")} not listed.` : "";
+  $("highlights-note").classList.toggle("hidden", older === 0);
+
+  const failed = Number(data.scan?.failed || 0);
+  $("scan-failed").textContent = failed > 0 ? `${plural(failed, "demo")} couldn't be read. The file may be incomplete: download the match again in CS2.` : "";
+  $("scan-failed").classList.toggle("hidden", failed === 0);
+
   state.highlightIndex.clear();
   for (const h of state.highlights) state.highlightIndex.set(h.id, h);
   for (const hid of Array.from(state.selected.keys())) {
     if (!state.highlightIndex.has(hid)) state.selected.delete(hid);
   }
+  if (data.default_player === "__all__" && !state.playerQuery) state.playerQuery = "__all__"; // nobody signed in to Steam here
   populatePlayerDropdown(data.players || [], data.default_player);
-  renderHighlights();
+  if (state.waitForMatch && state.matches.some((m) => m.match_id === state.waitForMatch)) {
+    const id = state.waitForMatch;
+    state.waitForMatch = null;
+    showMatch(id);
+    return;
+  }
+  redrawKeepingFocus();
 }
 
+/* ==================== FIRST RUN ==================== */
+function setupState() {
+  const st = state.status;
+  const cs2 = Boolean(st?.csgo_dir);
+  const tools = Boolean(st?.deps?.ready_basic);
+  const matches = state.demosScanned > 0;
+  return { cs2, tools, matches, done: cs2 && tools && matches };
+}
+
+/** Shows the three setup steps until each is done. Returns true while they are on screen. */
+function renderSetup() {
+  if (!state.status) return false;
+  const s = setupState();
+  const waiting = s.cs2 && s.tools && state.firstScanPending;
+  const show = !s.done && !waiting && !(state.setupSkipped && s.matches);
+  $("setup").classList.toggle("hidden", !show);
+  $("hl-page").classList.toggle("hidden", show);
+  if (!show) return false;
+
+  if (!s.tools && !state.planAsked) { state.planAsked = true; loadToolSizes(); }
+  const st = state.status;
+  const size = state.plan?.blur?.size_mb ? `${Math.round(state.plan.blur.size_mb)} MB` : "about 170 MB";
+  const scanning = Boolean(state.scanPolling);
+  const mark = (done, n) => `<span class="step-mark" aria-label="${done ? "Done" : `Step ${n}`}">${done ? "✓" : n}</span>`;
+  const step = (n, done, title, text, action, extra = "") => `
+    <div class="step ${done ? "done" : ""}">${mark(done, n)}
+      <div><div class="step-title">${title}</div><div class="step-text">${text}</div></div>
+      <div class="bar-group">${done ? "" : action}</div>${extra}
+    </div>`;
+  const bar = (label, pct) => `<div class="progress"><span>${esc(label)}</span><span class="bar"><i style="width:${pct}%"></i></span></div>`;
+
+  $("setup-steps").innerHTML =
+    step(1, s.cs2, s.cs2 ? "Counter-Strike 2 found" : "Find Counter-Strike 2",
+      s.cs2 ? `<span class="path">${esc(st.csgo_dir)}</span>` : "Steam didn't tell us where it is. Choose the Counter-Strike Global Offensive folder.",
+      `<button class="btn btn-primary" data-action="browse-csgo">Choose folder</button>`) +
+    step(2, s.tools, s.tools ? "Video tools installed" : "Install the video tools",
+      s.tools ? "FFmpeg and motion blur are ready." : `FFmpeg and blur, two free programs that make the video. ${size}, no admin rights needed.`,
+      `<button class="btn ${s.cs2 ? "btn-primary" : ""}" data-action="install-dep" data-mode="blur" ${state.depInstalling ? "disabled" : ""}>Install</button>`,
+      state.depInstalling || state.depError
+        ? (state.depError ? `<div class="step-text bad" style="grid-column:2/-1">${esc(state.depError)}</div>` : bar($("dep-progress-msg").textContent, state.depPct || 2)) : "") +
+    step(3, s.matches, s.matches ? `${plural(state.demosScanned, "match", "matches")} ready` : "Add your matches",
+      s.matches ? "You can add more at any time."
+        : `${state.foundNothing && !scanning ? `<strong class="warn">No replays found on this PC yet.</strong> ` : ""}In CS2, open Watch, then Your Matches, and download a match. Then press Find my matches.<br>ClipSharp moves those replays to <span class="path">${esc(st.archive_root || "its archive folder")}</span> so CS2 can't delete them.`,
+      `<button class="btn ${s.cs2 && s.tools ? "btn-primary" : ""}" data-action="trigger-scan" ${scanning || !s.cs2 ? "disabled" : ""}>Find my matches</button><button class="btn" data-action="add-demos">Add demo files</button>`,
+      scanning && !s.matches ? bar($("scan-msg").textContent, parseInt($("scan-bar").style.width, 10) || 4) : "") +
+    `<p class="meta-text setup-more">${s.matches
+      ? `<button class="link-btn" data-action="skip-setup">Look at my highlights first</button>`
+      : `ClipSharp can also download matches from Steam for you. <button class="link-btn" data-action="open-settings" data-pane="set-matches">Set that up</button>`}</p>`;
+  return true;
+}
+
+/* ==================== HIGHLIGHTS ==================== */
 function clampNudgeDelta(v) {
   const n = Number(v);
   if (!Number.isFinite(n)) return 0;
@@ -79,11 +165,6 @@ function getHighlightNudge(hid) {
   return { pre_delta_s: 0, post_delta_s: 0 };
 }
 
-function formatNudgeDelta(v) {
-  if (!v) return "0s";
-  return `${v > 0 ? "+" : ""}${v}s`;
-}
-
 async function nudgeHighlight(hid, dPre, dPost, reset = false) {
   if (!hid) return;
   const prev = getHighlightNudge(hid);
@@ -98,9 +179,11 @@ async function nudgeHighlight(hid, dPre, dPost, reset = false) {
   const h = state.highlightIndex.get(hid);
   if (h) {
     const diff = (nextPre - prev.pre_delta_s) + (nextPost - prev.post_delta_s);
+    h.start_tick -= Math.round((nextPre - prev.pre_delta_s) * (h.tickrate || 64));
+    h.end_tick += Math.round((nextPost - prev.post_delta_s) * (h.tickrate || 64));
     h.est_duration_s = Math.max(0.1, Math.round((Number(h.est_duration_s || 0) + diff) * 10) / 10);
   }
-  renderHighlights();
+  redrawKeepingFocus();
 
   try {
     const res = await ipc("highlight.set_nudge", { id: hid, pre_delta_s: nextPre, post_delta_s: nextPost });
@@ -121,7 +204,7 @@ function populatePlayerDropdown(players, defaultPlayer) {
   const prev = state.playerQuery;
   state.playerAliasesBySid.clear();
   const validValues = new Set(["", "__all__"]);
-  const opts = [`<option value="">You</option>`, `<option value="__all__">All players</option>`];
+  const opts = [`<option value="">You</option>`, `<option value="__all__">Everyone</option>`];
   for (const p of players) {
     const sid = sidStr(p.steamid64);
     validValues.add(sid);
@@ -131,9 +214,8 @@ function populatePlayerDropdown(players, defaultPlayer) {
     // highlights; index that form too so alias search keeps working.
     const num = Number(sid);
     if (sid && Number.isFinite(num) && String(num) !== sid) state.playerAliasesBySid.set(String(num), aliases);
-    const tag = p.is_primary ? " [You]" : p.is_local ? " [Alt]" : "";
-    const clipTxt = p.clips > 0 ? `, ${p.clips} clip${p.clips === 1 ? "" : "s"}` : "";
-    opts.push(`<option value="${esc(sid)}">${esc(p.name)}${tag} (${p.matches}m${clipTxt})</option>`);
+    const tag = p.is_primary ? " (you)" : p.is_local ? " (your other account)" : "";
+    opts.push(`<option value="${esc(sid)}">${esc(p.name)}${tag}, ${plural(p.matches, "match", "matches")}</option>`);
   }
   sel.innerHTML = opts.join("");
   if (prev && validValues.has(prev)) sel.value = prev;
@@ -142,10 +224,9 @@ function populatePlayerDropdown(players, defaultPlayer) {
 }
 
 function getFilteredHighlights() {
-  let list = [...state.highlights];
+  let list = state.highlights.filter(isStar);
   const f = state.activeFilter;
-  if (f === "ace") list = list.filter((h) => h.kills_count >= 5);
-  else if (f === "4k") list = list.filter((h) => h.kills_count >= 4);
+  if (f === "new") list = list.filter((h) => !(h.exported_variants || []).length && !h.is_rendered);
   else if (f === "clutch") list = list.filter((h) => h.clutch_1vx >= 2);
   else if (f === "special") list = list.filter((h) => h.has_smoke || h.has_wall || h.has_blind || h.has_noscope);
 
@@ -153,7 +234,7 @@ function getFilteredHighlights() {
   if (q) {
     list = list.filter((h) => {
       const aliases = aliasesForSid(h.player_steamid64).join(" ");
-      const hay = `${h.match_id || ""} ${h.map_display} ${h.map} r${h.round} ${h.player_name} ${aliases} ${h.weapons.join(" ")} ${h.tags.join(" ")} ${h.kills.map((k) => killField(k, "victim", "Victim") ?? "").join(" ")}`.toLowerCase();
+      const hay = `${h.match_id || ""} ${h.map_display} ${h.map} r${h.round} ${h.player_name} ${aliases} ${h.weapons.map((w) => `${w} ${csWeaponName(w)}`).join(" ")} ${h.tags.join(" ")} ${h.kills.map((k) => killField(k, "victim", "Victim") ?? "").join(" ")}`.toLowerCase();
       return hay.includes(q);
     });
   }
@@ -165,244 +246,193 @@ function getFilteredHighlights() {
   return list;
 }
 
-function renderProtoBadge(h) {
+/** Can this demo be rendered with the CS2 versions on this PC, in plain words. */
+function demoReadiness(h) {
   const st = h.protocol_status || "unknown";
-  const labelMap = {
-    live_ready: "LIVE",
-    anchor_ready: "ARCHIVE",
-    overlay_ready: "OVERLAY",
-    needs_overlay: "NEEDS OVL",
-    needs_pack_2026: "PACK 26",
-    needs_pack_2025: "PACK 25",
-    needs_pack_2024: "PACK 24",
-    incompatible: `OLD ${h.network_protocol || ""}`,
-    unknown: "?",
-  };
-  const label = st.startsWith("needs_branch_")
-    ? `BETA ${st.slice("needs_branch_".length)}`
-    : (labelMap[st] || st);
-  const cls = st.startsWith("needs_branch_") ? "needs_overlay" : st;
-  return `<span class="proto-badge ${esc(cls)}" title="Protocol ${esc(h.network_protocol || "?")}">${esc(label)}</span>`;
+  if (st === "live_ready") return { ok: true, text: "Ready" };
+  if (st === "anchor_ready" || st === "overlay_ready") return { ok: true, text: "Ready", more: "Plays in an older CS2 version you saved." };
+  const offer = "ClipSharp offers to download it when you render.";
+  if (st.startsWith("needs_branch_")) return { ok: false, text: `Needs CS2 ${st.slice("needs_branch_".length)}`, more: `This match was played on an older CS2 version. ${offer}` };
+  if (st.startsWith("needs_pack_")) return { ok: false, text: `Needs CS2 from ${st.slice("needs_pack_".length)}`, more: `This match was played on an older CS2 version. ${offer}` };
+  if (st === "needs_overlay") return { ok: false, text: "Needs an older CS2", more: `Part of that version is already saved. ${offer}` };
+  if (st === "incompatible") return { ok: false, text: "Too old to play", more: "No CS2 version that plays this demo can be downloaded anymore." };
+  return { ok: false, text: "Version unknown", more: "The demo doesn't say which CS2 version it needs. Rendering may still work." };
 }
 
-function updateFilterIndicators() {
-  $("sel-filter").classList.toggle("is-active", state.activeFilter !== "all");
-  $("inp-search").classList.toggle("is-active", state.searchQuery.trim().length > 0);
-  document.querySelectorAll(".hl-table th.sortable").forEach((th) => {
-    const active = th.dataset.sort === state.sortBy;
-    th.classList.toggle("sort-on", active);
-    const ind = th.querySelector(".sort-ind");
-    if (ind) ind.textContent = active ? "▾" : "";
-  });
+const VERSIONS = [
+  ["live", "Normal", "What the player saw, with your Look settings"],
+  ["xray", "X-ray", "Enemies show through walls"],
+  ["lowflash_xray", "X-ray, dim flashes", "Same, with flashbangs at 30%"],
+  ["fragmovie", "Fragmovie", "Killfeed only, strong colors, more blur"],
+  ["cinematic", "Cinematic", "No HUD and no radar"],
+  ["slowmo", "Slow motion", "Half speed"],
+];
+
+const TAG_WORDS = { SMOKE: "Through smoke", WALL: "Wallbang", BLIND: "While blind", NOSCOPE: "No-scope", AIR: "In the air", HS: "Headshot" };
+function tagText(t) {
+  const up = String(t).toUpperCase();
+  if (up.includes("CLUTCH")) return `${String(t).toLowerCase().replace(" clutch", "")} clutch`;
+  return TAG_WORDS[up] || String(t);
+}
+function tagHtml(t) {
+  return `<span class="tag">${csTagIcon(t)}${esc(tagText(t))}</span>`;
+}
+function weaponHtml(w) {
+  return `<span class="wpn-chip">${csWeaponIcon(w)}<span>${esc(csWeaponName(w))}</span></span>`;
+}
+function dayText(mtimeStr) {
+  const d = new Date(String(mtimeStr || "").replace(" ", "T"));
+  return Number.isNaN(d.getTime()) ? String(mtimeStr || "") : d.toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(d.getFullYear() !== new Date().getFullYear() ? { year: "numeric" } : {}) });
 }
 
 function renderHighlights() {
-  updateFilterIndicators();
-  const list = getFilteredHighlights();
-  $("tab-hl-count").textContent = String(list.length);
-  const empty = $("highlights-empty");
-  const wrap = $("highlights-table-wrap");
-  const tbody = $("highlights-list");
+  // Voice chat only exists in some demos (never Valve matchmaking), so the option hides without one.
+  $("row-player-voices").classList.toggle("hidden", !state.highlights.some((h) => h.has_voice));
+  updateRenderBar();
+  if (renderSetup()) return;
 
-  const selCount = state.selected.size;
-  $("btn-clear-sel").textContent = selCount > 0 ? `Clear (${selCount})` : "Clear";
-  $("btn-clear-sel").disabled = selCount === 0;
-
-  if (state.demosScanned === 0) {
-    wrap.classList.add("hidden");
-    empty.classList.remove("hidden");
-    $("empty-text").textContent = "Get started with ClipSharp";
-    $("empty-actions").innerHTML = `
-      <div class="onboard-steps">
-        <div class="onboard-step"><span class="onboard-num">1</span><span>Install <strong>FFmpeg / Blur</strong> in Setup</span></div>
-        <div class="onboard-step"><span class="onboard-num">2</span><span><strong>Scan</strong> local demos, drag &amp; drop <code>.dem</code>, or <strong>Sync</strong> from Steam</span></div>
-        <div class="onboard-step"><span class="onboard-num">3</span><span>Pick highlights to <strong>Render</strong> or review stats in <strong>Coach</strong></span></div>
-      </div>
-      <div class="bar-group" style="margin-top:8px;">
-        <button class="btn btn-primary" data-action="trigger-scan">Scan Demos</button>
-        <button class="btn" id="btn-onboard-setup" type="button">Setup Tools</button>
-      </div>`;
-    $("btn-onboard-setup")?.addEventListener("click", openSetupModal);
-    updateRenderBar();
-    return;
+  if (!openMatch() && state.matches.length) {
+    // Open the newest match that has something to show.
+    const first = state.matches.find((m) => starsOf(m.match_id).length) || state.matches[0];
+    state.matchId = first.match_id;
+    state.round = starsOf(first.match_id).sort((a, b) => b.score - a.score)[0]?.round ?? first.rounds.find((r) => highlightOf(first.match_id, r.n))?.n ?? null;
   }
+  $("match-page").classList.toggle("hidden", state.showBest);
+  $("best-page").classList.toggle("hidden", !state.showBest);
+  if (activeTabName() === "highlights") setLookMap(state.showBest ? "" : openMatch()?.map);
+  renderRail();
+  if (state.showBest) renderBestRounds(); else renderMatchPage();
+}
+
+/** Every highlight of every match in one list, to tick many at once. */
+function renderBestRounds() {
+  const list = getFilteredHighlights();
+  const loading = state.demosScanned === 0;
+  $("hl-summary").textContent = loading ? "" : `${plural(list.length, "round")} from ${plural(state.demosScanned, "match", "matches")}. Tick the ones you want as clips.`;
+  $("btn-clear-sel").disabled = state.selected.size === 0;
+  $("highlights-table-wrap").classList.toggle("hidden", !list.length);
+  $("highlights-empty").classList.toggle("hidden", loading || list.length > 0);
 
   if (!list.length) {
-    wrap.classList.add("hidden");
-    empty.classList.remove("hidden");
-    const who = $("sel-player").selectedOptions[0]?.textContent || "this player";
-    $("empty-text").textContent = `No ${state.minKills}K+ rounds for ${who}`;
-    const btns = [];
-    if (state.minKills > 2) btns.push(`<button class="btn btn-sm" data-action="set-min-kills" data-kills="2">Show 2K+</button>`);
-    if (state.minKills > 1) btns.push(`<button class="btn btn-sm" data-action="set-min-kills" data-kills="1">Show 1K+</button>`);
-    if (state.activeFilter !== "all" || state.searchQuery) btns.push(`<button class="btn btn-sm" data-action="reset-filters">Clear filters</button>`);
-    $("empty-actions").innerHTML = btns.join("");
-    updateRenderBar();
+    state.current = null;
+    const who = state.playerQuery && state.playerQuery !== "__all__" ? "this player" : state.playerQuery ? "anyone" : "you";
+    const filtered = state.activeFilter !== "all" || state.searchQuery.trim();
+    $("empty-text").textContent = filtered ? "Nothing matches these filters" : `No rounds with ${state.minKills} or more kills for ${who}`;
+    $("empty-actions").innerHTML =
+      (filtered ? `<button class="btn" data-action="reset-filters">Clear filters</button>` : "") +
+      (!filtered && state.minKills > 2 ? `<button class="btn" data-action="set-min-kills" data-kills="2">Show rounds with 2 kills</button>` : "") +
+      (!filtered && state.minKills <= 2 && state.minKills > 1 ? `<button class="btn" data-action="set-min-kills" data-kills="1">Show every kill</button>` : "");
     return;
   }
 
-  empty.classList.add("hidden");
-  wrap.classList.remove("hidden");
+  if (!list.some((h) => h.id === state.current)) state.current = list[0].id;
+  $("hl-table").classList.toggle("hide-player-col", !state.playerQuery);
+  $("chk-all").checked = list.every((h) => state.selected.has(h.id));
+  $("chk-all").indeterminate = !$("chk-all").checked && list.some((h) => state.selected.has(h.id));
 
-  const hidePlayer = !state.playerQuery;
-  const tbl = wrap.querySelector("table");
-  if (tbl) tbl.classList.toggle("hide-player-col", hidePlayer);
+  const hadFocus = Boolean(document.activeElement?.closest(".hl-row"));
+  $("highlights-list").innerHTML = list.map((h) => {
+    const ready = demoReadiness(h);
+    const made = (h.exported_variants || []).length > 0 || h.is_rendered;
+    const chosen = state.selected.get(h.id);
+    const status = chosen ? `<span class="chosen">In your list</span>`
+      : !ready.ok ? `<span class="warn">${esc(ready.text)}</span>` : made ? `<span class="good">Clip made</span>` : `<span class="meta-text">Ready</span>`;
+    return `
+      <tr class="hl-row is-link" data-row-id="${esc(h.id)}" tabindex="${h.id === state.current ? 0 : -1}" aria-label="Open ${esc(h.map_display)}, round ${h.round}">
+        <td class="col-chk"><input type="checkbox" tabindex="-1" data-check="${esc(h.id)}" aria-label="Make a clip of ${esc(h.map_display)}, round ${h.round}" ${chosen ? "checked" : ""} /></td>
+        <td><span class="main-line">${esc(h.map_display)}, round ${h.round}</span><span class="sub-line">${esc(dayText(h.mtime_str))}</span></td>
+        <td><span class="kills">${h.kills_count >= 5 ? "Ace" : plural(h.kills_count, "kill")}</span></td>
+        <td class="col-player">${esc(h.player_name)}</td>
+        <td><span class="how">${h.weapons.map(weaponHtml).join("")}${h.tags.map(tagHtml).join("")}</span></td>
+        <td class="num">${Math.round(h.est_duration_s)} s</td>
+        <td>${status}</td>
+      </tr>`;
+  }).join("");
+  if (hadFocus) focusCurrentRow();
+}
 
-  const varShort = [
-    ["live", "Live", "Live POV"],
-    ["xray", "X-Ray", "X-Ray"],
-    ["lowflash_xray", "LowFlash", "Low-flash + X-Ray"],
-    ["fragmovie", "Frag", "Fragmovie"],
-    ["cinematic", "Cine", "Cinematic"],
-    ["slowmo", "0.5x", "Slow motion"],
-  ];
-  const varLabelMap = Object.fromEntries(varShort.map(([id, lbl]) => [id, lbl]));
-  const rows = [];
-  for (const h of list) {
-    const isSel = state.selected.has(h.id);
-    const chosen = state.selected.get(h.id) || new Set(["live"]);
-    const isExp = state.expanded.has(h.id);
-    const kCls = h.kills_count >= 5 ? "ace" : h.kills_count === 4 ? "k4" : "";
-    const tagsHtml = h.tags.map((t) => {
-      const cls = t.includes("CLUTCH") ? "clutch" : (t.includes("SMOKE") || t.includes("WALL") || t.includes("BLIND") || t.includes("NOSCOPE") || t.includes("AIR")) ? "special" : "";
-      const ico = typeof csTagIcon === "function" ? csTagIcon(t) : "";
-      return `<span class="note-tag ${cls}">${ico}${esc(t)}</span>`;
-    }).join("");
-    const hsIco = typeof csTagIcon === "function" ? csTagIcon("HS") : "";
-    const hsTag = h.hs_count === h.kills_count && h.kills_count >= 3
-      ? `<span class="note-tag hs">${hsIco}${h.hs_count}/${h.kills_count} HS</span>`
-      : `<span class="meta-text">(${h.hs_count}/${h.kills_count} HS)</span>`;
-    const weaponsHtml = `<span class="wpn-list">${h.weapons.map((w) => {
-      const ico = typeof csWeaponIcon === "function" ? csWeaponIcon(w) : "";
-      const lbl = typeof csWeaponName === "function" ? csWeaponName(w) : w;
-      return `<span class="wpn-chip">${ico}<span>${esc(lbl)}</span></span>`;
-    }).join("")}</span>`;
-    const activeLabels = isSel
-      ? varShort.filter(([vid]) => chosen.has(vid)).map(([, lbl]) => lbl)
-      : [];
-    const recLabels = (h.suggested_variants || []).filter((v) => v !== "live").map((v) => varLabelMap[v] || v);
-    const expCount = (h.exported_variants || []).length;
-    const summaryHtml = activeLabels.length
-      ? `<span class="var-pill-active">${esc(activeLabels.join(" · "))}</span>`
-      : `<span class="var-pill-idle">Live</span>${recLabels.length ? `<span class="var-pill-rec" title="Suggested: ${esc(recLabels.join(", "))}">+${recLabels.length} suggested</span>` : ""}${expCount ? `<span class="var-pill-exp" title="${expCount} already in Exports">✓${expCount}</span>` : ""}`;
-    const varHtml = varShort.map(([vid, lbl, desc]) => {
-      const on = isSel && chosen.has(vid);
-      const rec = (h.suggested_variants || []).includes(vid) && vid !== "live";
-      const done = (h.exported_variants || []).includes(vid);
-      const title = `${desc}${rec ? " (suggested)" : ""}${done ? " (already in Exports)" : ""}`;
-      return `<button class="var-btn ${on ? "on" : ""} ${rec ? "rec" : ""} ${done ? "exported" : ""}" data-hid="${esc(h.id)}" data-vid="${esc(vid)}" title="${esc(title)}">${esc(lbl)}${done ? `<span class="var-tick" aria-label="already in Exports">✓</span>` : ""}</button>`;
-    }).join("");
+function focusCurrentRow() {
+  document.querySelector('.hl-row[tabindex="0"]')?.focus();
+}
 
-    const renderedHtml = h.is_rendered ? `<span class="rendered-tag" title="Already rendered">✓</span>` : "";
-    const cutHtml = h.has_dead_time_cut ? `<span class="cut-tag" title="Cuts the long quiet gap between kills">TIGHT</span>` : "";
-    const nudge = getHighlightNudge(h.id);
-    const hasNudge = nudge.pre_delta_s !== 0 || nudge.post_delta_s !== 0;
-    const nudgeBadge = hasNudge
-      ? `<span class="nudge-tag" title="You changed the start or end">${esc(`Pre ${formatNudgeDelta(nudge.pre_delta_s)} · Post ${formatNudgeDelta(nudge.post_delta_s)}`)}</span>`
-      : "";
-    const nudgeInline = `<div class="nudge-inline">`
-      + `<button class="nudge-btn" type="button" data-nudge-id="${esc(h.id)}" data-dpre="-2" title="Trim 2s off start">Pre -2s</button>`
-      + `<button class="nudge-btn" type="button" data-nudge-id="${esc(h.id)}" data-dpre="2" title="Add 2s before start">+2s</button>`
-      + `<button class="nudge-btn" type="button" data-nudge-id="${esc(h.id)}" data-dpost="-2" title="Trim 2s off end">Post -2s</button>`
-      + `<button class="nudge-btn" type="button" data-nudge-id="${esc(h.id)}" data-dpost="2" title="Add 2s after end">+2s</button>`
-      + `</div>`;
-    const coachBtn = h.match_id
-      ? `<button class="btn btn-sm btn-row-coach" type="button" data-open-coach="${esc(h.match_id)}" title="Open this match in CoachSharp">Coach</button>`
-      : "";
-    const vaultBtn = h.match_id && h.demo_path
-      ? `<button class="btn btn-sm btn-row-vault" type="button" data-vault-match="${esc(h.match_id)}" data-vault-path="${esc(h.demo_path)}" data-vault-proto="${esc(h.network_protocol ?? 0)}" title="Compress this demo into the vault">Vault</button>`
-      : "";
-    rows.push(`
-      <tr class="hl-row ${isSel ? "selected" : ""} ${hasNudge ? "has-nudge" : ""}" data-row-id="${esc(h.id)}">
-        <td class="col-chk"><input type="checkbox" data-check="${esc(h.id)}" ${isSel ? "checked" : ""} /></td>
-        <td class="col-match">
-          <div class="match-top"><span class="match-name">${esc(h.map_display)} <span class="match-sep">·</span> R${h.round}</span><span class="match-date">${esc(h.mtime_str.slice(5))}</span></div>
-          <div class="match-badges">${renderProtoBadge(h)}${cutHtml}${renderedHtml}</div>
-        </td>
-        <td class="col-kills"><span class="k-tag ${kCls}">${esc(h.label)}</span></td>
-        <td class="col-player" title="${esc(h.player_name)}">${esc(h.player_name)}</td>
-        <td class="col-info"><div class="info-main">${weaponsHtml}${hsTag}${tagsHtml}</div></td>
-        <td class="col-span num" title="Time between kills / clip length"><div class="span-main"><span>${h.span_s}s / ~${h.est_duration_s}s</span>${nudgeBadge}</div>${nudgeInline}</td>
-        <td class="col-vars"><div class="var-cell"><div class="var-summary">${summaryHtml}</div><div class="var-toggles">${varHtml}</div></div></td>
-        <td class="col-act">${coachBtn}${vaultBtn}<button class="btn btn-sm" data-tl="${esc(h.id)}">${isExp ? "Hide" : "Kills"}</button></td>
-      </tr>`);
+/** Redraws the page and puts the keyboard back on the control that was just used. */
+function redrawKeepingFocus() {
+  const key = document.activeElement?.closest("#hl-page") ? document.activeElement.dataset.key : null;
+  renderHighlights();
+  if (key) document.querySelector(`#hl-page [data-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
+}
 
-    if (isExp) {
-      const tlLines = h.kills.map((k, idx) => {
-        const gapS = killField(k, "gap_s", "GapS");
-        const g = idx === 0 ? "start" : `+${(typeof gapS === "number" ? gapS : 0).toFixed(1)}s`;
-        const kTags = killField(k, "tags", "Tags") || [];
-        const tagHtml = kTags.map((t) => {
-          const cls = t === "HS" ? "hs" : "special";
-          const ico = typeof csTagIcon === "function" ? csTagIcon(t) : "";
-          return `<span class="note-tag ${cls}">${ico}${esc(t)}</span>`;
-        }).join("");
-        const weapon = killField(k, "weapon", "Weapon") || "";
-        const wIco = typeof csWeaponIcon === "function" ? csWeaponIcon(weapon) : "";
-        const wName = typeof csWeaponName === "function" ? csWeaponName(weapon) : weapon;
-        const victim = killField(k, "victim", "Victim") || "";
-        return `<div class="tl-line"><span class="tl-gap">${esc(g)}</span><span class="tl-wpn">${wIco}<span>${esc(wName)}</span></span><span class="tl-arr">→</span><span>${esc(victim)}</span><span class="tl-tags">${tagHtml}</span></div>`;
-      }).join("");
-      const nudgeBar = `<div class="nudge-bar">`
-        + `<span class="meta-text">Bounds: Pre ${esc(formatNudgeDelta(nudge.pre_delta_s))} · Post ${esc(formatNudgeDelta(nudge.post_delta_s))} · ~${esc(h.est_duration_s)}s</span>`
-        + `<button class="btn btn-sm" type="button" data-nudge-id="${esc(h.id)}" data-dpre="-2">Pre -2s</button>`
-        + `<button class="btn btn-sm" type="button" data-nudge-id="${esc(h.id)}" data-dpre="2">Pre +2s</button>`
-        + `<button class="btn btn-sm" type="button" data-nudge-id="${esc(h.id)}" data-dpost="-2">Post -2s</button>`
-        + `<button class="btn btn-sm" type="button" data-nudge-id="${esc(h.id)}" data-dpost="2">Post +2s</button>`
-        + `${hasNudge ? `<button class="btn btn-sm" type="button" data-nudge-id="${esc(h.id)}" data-nudge-reset="1">Reset</button>` : ""}`
-        + `<span class="meta-text nudge-hint">A death clip takes about 10s, or 25s the first time</span>`
-        + `</div>`;
-      rows.push(`<tr class="tl-row-wrap"><td colspan="${hidePlayer ? 7 : 8}">${nudgeBar}<div class="tl-grid">${tlLines}</div></td></tr>`);
-    }
+/** From the list to that round in its match. */
+function openRow(hid) {
+  const h = state.highlightIndex.get(hid);
+  state.current = hid;
+  if (h) showMatch(h.match_id, h.round);
+}
+
+function setCurrent(hid) {
+  state.current = hid;
+  document.querySelectorAll(".hl-row").forEach((tr) => { tr.tabIndex = tr.dataset.rowId === hid ? 0 : -1; });
+  focusCurrentRow();
+}
+
+function onListKey(e) {
+  if (!e.target.matches(".hl-row")) return;
+  const rows = Array.from(document.querySelectorAll(".hl-row"));
+  const i = rows.findIndex((r) => r.dataset.rowId === state.current);
+  const go = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: rows.length - 1 }[e.key];
+  if (go !== undefined) {
+    e.preventDefault();
+    const row = rows[Math.max(0, Math.min(rows.length - 1, go))];
+    if (row) { setCurrent(row.dataset.rowId); row.scrollIntoView({ block: "nearest" }); }
+  } else if (e.key === "Enter") {
+    e.preventDefault();
+    openRow(state.current);
+  } else if (e.key === " ") {
+    e.preventDefault();
+    toggleHighlight(state.current);
   }
-  tbody.innerHTML = rows.join("");
-  $("chk-all").checked = list.length > 0 && list.every((h) => state.selected.has(h.id));
-  updateRenderBar();
 }
 
 window.triggerScan = triggerScan;
-window.setMinKills = (n) => { state.minKills = n; $("sel-min-kills").value = String(n); refetchHighlightsInstant(); };
+window.setMinKills = (n) => { state.minKills = n; $("sel-min-kills").value = String(n); refetchHighlightsInstant(); saveSettings({ min_kills: n }, true); };
 window.resetFilters = () => { state.activeFilter = "all"; state.searchQuery = ""; $("sel-filter").value = "all"; $("inp-search").value = ""; renderHighlights(); };
 
 function toggleHighlight(hid, force = null) {
   const next = force === null ? !state.selected.has(hid) : force;
-  if (next) { if (!state.selected.has(hid)) state.selected.set(hid, new Set(["live"])); }
+  if (next) { if (!state.selected.has(hid)) state.selected.set(hid, new Set(versionsOf(hid).size ? versionsOf(hid) : ["live"])); }
   else state.selected.delete(hid);
-  renderHighlights();
+  state.current = hid;
+  redrawKeepingFocus();
 }
 
+/** Ticks or unticks one version. Without any version left, the round leaves the list. */
 function toggleVariant(hid, vid) {
-  if (!state.selected.has(hid)) state.selected.set(hid, new Set(["live", vid]));
-  else {
-    const s = state.selected.get(hid);
-    if (s.has(vid)) { s.delete(vid); if (s.size === 0) state.selected.delete(hid); }
-    else s.add(vid);
-  }
-  renderHighlights();
+  const next = new Set(versionsOf(hid));
+  if (next.has(vid)) next.delete(vid); else next.add(vid);
+  state.draft.set(hid, next);
+  if (state.selected.has(hid)) { if (next.size) state.selected.set(hid, next); else state.selected.delete(hid); }
+  redrawKeepingFocus();
 }
 
 function updateRenderBar() {
   const bar = $("render-bar"), idle = $("render-bar-idle"), active = $("render-bar-active");
   if (!active.classList.contains("hidden")) { bar.classList.remove("hidden"); return; }
-  let hlCount = 0, clipCount = 0, estSec = 0;
+  let rounds = 0, clips = 0, sec = 0;
   for (const [hid, vars] of state.selected.entries()) {
     const h = state.highlightIndex.get(hid);
     if (!h) continue;
-    hlCount++; clipCount += vars.size;
-    for (const v of vars) estSec += v === "cinematic" || v === "slowmo" ? Math.round(h.est_duration_s * 0.7 + 10) : v === "xray" || v === "lowflash_xray" ? Math.round(h.est_duration_s * 2.6 + 25) : Math.round(h.est_duration_s * 4.2 + 30);
+    rounds++; clips += vars.size;
+    for (const v of vars) sec += v === "cinematic" || v === "slowmo" ? h.est_duration_s * 0.7 + 10 : v === "xray" || v === "lowflash_xray" ? h.est_duration_s * 2.6 + 25 : h.est_duration_s * 4.2 + 30;
   }
-  if (hlCount === 0) {
-    $("btn-render-start").textContent = "Render";
-    $("btn-render-start").disabled = true;
-    // Keep the bar visible while a CS2 session is kept open (the session note lives here).
-    if ($("session-note") && $("session-note").textContent) { bar.classList.remove("hidden"); idle.classList.remove("hidden"); return; }
-    bar.classList.add("hidden"); return;
-  }
-  bar.classList.remove("hidden"); idle.classList.remove("hidden");
-  $("sel-summary-title").textContent = `${hlCount} selected (${clipCount} clip${clipCount === 1 ? "" : "s"})`;
-  $("sel-summary-sub").textContent = `~${Math.max(1, Math.round(estSec / 60))} min → ${state.status?.settings?.output_dir || ""}`;
-  $("btn-render-start").textContent = `Render (${clipCount})`;
-  $("btn-render-start").disabled = false;
+  // The bar also stays while CS2 is kept open, because that is where you close it.
+  const sessionOpen = Boolean($("session-note").textContent);
+  bar.classList.toggle("hidden", rounds === 0 && !sessionOpen);
+  idle.classList.remove("hidden");
+  $("btn-render-start").classList.toggle("hidden", rounds === 0);
+  $("btn-list-clear").classList.toggle("hidden", rounds === 0);
+  $("sel-summary-title").textContent = rounds ? `${plural(rounds, "round")} in your list` : "";
+  $("sel-summary-sub").textContent = rounds ? `Takes about ${plural(Math.max(1, Math.round(sec / 60)), "minute")}` : "";
+  $("btn-render-start").textContent = `Make ${plural(clips, "clip")}`;
 }
 
 /* ==================== RENDERING ==================== */
@@ -450,7 +480,7 @@ async function startRender(allowCloseCs2 = false, isResume = false, explicitItem
       if (res.acquisition_required) {
         if (res.already_attempted) {
           clearRenderAcquisition();
-          toast(res.message || "That version was saved but can't be used. Check the archive and scan again.", 7000);
+          toast(res.message || "That CS2 version was saved but can't be used. Check Storage, CS2 versions.", 7000, "err");
           return;
         }
         const acquisition = state.renderAcquisition || (state.renderAcquisition = {
@@ -463,18 +493,19 @@ async function startRender(allowCloseCs2 = false, isResume = false, explicitItem
         const key = `${res.protocol || 0}:${res.branch_name || ""}`;
         if (acquisition.attempted.has(key)) {
           clearRenderAcquisition();
-          toast(`Saved ${res.branch_name} but couldn't find it. Scan again.`, 7000, "err");
+          toast(`CS2 ${res.branch_name} was saved but can't be found. Check for new matches and try again.`, 7000, "err");
           return;
         }
         acquisition.attempted.add(key);
         activateTab("packs");
+        activatePane("st-versions");
         $("archive-bar").style.width = "3%";
         $("archive-progress-msg").textContent = res.message;
         startArchivePolling(async (p) => {
           if (state.renderAcquisition !== acquisition) return;
           if (p.error || p.phase === "cancelled") {
             clearRenderAcquisition();
-            toast(`Render not started: ${p.error || p.message || "the download was cancelled."}`, 6000);
+            toast(`Render not started: ${p.error || p.message || "the download was cancelled."}`, 6000, "err");
             return;
           }
           await startRender(allowCloseCs2, true);
@@ -509,7 +540,7 @@ async function startRender(allowCloseCs2 = false, isResume = false, explicitItem
         return;
       }
       clearRenderAcquisition();
-      toast(e.message, 5000);
+      toast(`Couldn't start rendering: ${e.message}`, 6000, "err");
     }
   } finally {
     state.renderRequestInFlight = false;
@@ -534,8 +565,25 @@ async function retryFailedRenders(allowCloseCs2) {
   }
 }
 
+function renderResultText(jobs) {
+  const n = (status) => jobs.filter((j) => j.status === status).length;
+  const parts = [];
+  if (n("done")) parts.push(`${plural(n("done"), "clip")} ready`);
+  if (n("failed")) parts.push(`${n("failed")} failed`);
+  if (n("cancelled")) parts.push(`${n("cancelled")} cancelled`);
+  return parts.join(", ") || "Nothing was rendered";
+}
+function toastRenderResult(jobs) {
+  toast(`${renderResultText(jobs)}.`, 5000, jobs.some((j) => j.status === "failed") ? "err" : "ok");
+}
+function showRenderDetails(on) {
+  $("render-details").classList.toggle("hidden", !on);
+  $("btn-toggle-logs").textContent = on ? "Hide details" : "Show details";
+  $("btn-toggle-logs").setAttribute("aria-expanded", String(on));
+}
+
 function startRenderPolling() {
-  startPolling("renderPolling", pollRenderOnce, 1000);
+  startPolling("renderPolling", pollRenderOnce, 1000, () => { state.wasRendering = false; });
 }
 
 async function pollRenderOnce() {
@@ -544,14 +592,15 @@ async function pollRenderOnce() {
   const noteEl = $("session-note"), closeSessionBtn = $("btn-close-session");
   if (noteEl) {
     noteEl.textContent = st.session_open
-      ? `CS2 open (PID ${st.session_pid ?? "?"}${st.session_demo ? ` · ${st.session_demo}` : ""})`
+      ? "CS2 is still open, so the next clip starts faster"
       : "";
   }
   if (closeSessionBtn) closeSessionBtn.classList.toggle("hidden", !st.session_open);
   // While a batch runs, show the active bar. When a session is kept open between batches,
   // show the IDLE bar instead so "Render Selected" stays one click away (the re-take flow)
   // and the session is only closed via the explicit "Close CS2" button.
-  const hasFailed = !st.running && (st.jobs || []).some((j) => j.status === "failed");
+  const failedCount = (st.jobs || []).filter((j) => j.status === "failed").length;
+  const hasFailed = !st.running && failedCount > 0;
   const showActive = st.running || ((st.jobs && st.jobs.length > 0 && state.wasRendering) && (!st.session_open || hasFailed));
   if (st.running || st.session_open || (st.jobs && st.jobs.length > 0 && state.wasRendering)) {
     bar.classList.remove("hidden");
@@ -565,24 +614,27 @@ async function pollRenderOnce() {
           renderHighlights();
         }
         refreshClips();
-        toast("Render done. CS2 is still open.", 3000, "ok");
+        refetchHighlightsInstant();
+        toastRenderResult(st.jobs || []);
       }
       return;
     }
     const doneCount = st.jobs.filter((j) => ["done", "failed", "cancelled"].includes(j.status)).length;
     const pct = st.total_jobs > 0 ? Math.round(((doneCount + (st.running ? 0.35 : 0)) / st.total_jobs) * 100) : 0;
     $("render-progress-bar").style.width = `${Math.min(100, pct)}%`;
-    $("render-cur-label").textContent = st.running ? `[${st.current_index}/${st.total_jobs}] ${st.current_label}` : st.error || st.status_line;
-    $("render-status-line").textContent = st.status_line;
+    $("render-cur-label").textContent = st.running ? `Clip ${st.current_index} of ${st.total_jobs}: ${st.current_label}` : renderResultText(st.jobs);
+    $("render-status-line").textContent = st.running ? st.status_line : st.error || "";
     $("btn-render-retry").classList.toggle("hidden", !hasFailed);
     $("btn-render-cancel").textContent = st.running ? "Cancel" : "Close";
+    const words = { done: ["Done", "good"], running: ["Working", ""], failed: ["Failed", "bad"], cancelled: ["Cancelled", "meta-text"] };
     $("render-job-pills").innerHTML = st.jobs.map((j) => {
-      const s = j.status === "done" ? "OK" : j.status === "running" ? "..." : j.status === "failed" ? "ERR" : "-";
-      return `<span class="job-item ${esc(j.status)}" title="${esc(j.error || j.filename)}">[${s}] ${esc(j.label)}${j.elapsed_s ? ` ${j.elapsed_s}s` : ""}</span>`;
+      const [word, cls] = words[j.status] || ["Waiting", "meta-text"];
+      return `<li><span class="${cls}">${word}</span><span>${esc(j.label)}${j.error ? `<br><span class="bad">${esc(j.error)}</span>` : ""}</span><span class="meta-text num">${j.elapsed_s ? `${j.elapsed_s}s` : ""}</span></li>`;
     }).join("");
+    if (hasFailed) showRenderDetails(true);
     const logsEl = $("render-logs");
     logsEl.textContent = (st.logs || []).join("\n");
-    logsEl.scrollTop = logsEl.scrollHeight;
+    if (!logsEl.matches(":hover")) logsEl.scrollTop = logsEl.scrollHeight;
     if (!st.running && !st.session_open && state.wasRendering) {
       stopPolling("renderPolling");
       state.wasRendering = false;
@@ -591,8 +643,8 @@ async function pollRenderOnce() {
         renderHighlights();
       }
       refreshClips();
-      refetchHighlightsInstant(); // update the "already in Exports" ticks
-      toast("Render finished.");
+      refetchHighlightsInstant(); // which versions are already made
+      toastRenderResult(st.jobs);
     }
   } else if (!st.running && !st.session_open) {
     stopPolling("renderPolling");

@@ -78,6 +78,12 @@ public sealed record MapHeatPoint(
     [property: JsonPropertyName("z")] int? Z = null,
     [property: JsonPropertyName("tk")] int? Tick = null);
 
+/// <summary>How one round ended for the player. Side is 2 (T) or 3 (CT).</summary>
+public sealed record RoundResult(
+    [property: JsonPropertyName("r")] int Round,
+    [property: JsonPropertyName("w")] bool Won,
+    [property: JsonPropertyName("s")] int Side);
+
 /// <summary>One bullet aimed at an enemy. The aim point is where the crosshair line crossed the enemy, before random spread.</summary>
 public sealed record AimShot(
     [property: JsonPropertyName("i")] int Bullet,
@@ -155,6 +161,8 @@ public sealed class PlayerMatchStats
     [JsonPropertyName("rounds_played")] public int RoundsPlayed { get; set; }
     [JsonPropertyName("rounds_won")] public int RoundsWon { get; set; }
     [JsonPropertyName("won_match")] public bool WonMatch { get; set; }
+    /// <summary>Round by round. Empty for matches saved before this was recorded.</summary>
+    [JsonPropertyName("round_log")] public List<RoundResult> RoundLog { get; set; } = [];
 
     // Tier 1: core impact & economy/utility
     [JsonPropertyName("kills")] public int Kills { get; set; }

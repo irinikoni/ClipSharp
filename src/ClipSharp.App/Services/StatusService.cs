@@ -91,6 +91,8 @@ internal sealed class StatusService
             {
                 ["blur"] = new JsonObject { ["installed"] = deps.Blur.Installed, ["path"] = deps.Blur.Path, ["install_dir"] = deps.Blur.InstallDir },
                 ["ffmpeg"] = new JsonObject { ["installed"] = deps.Ffmpeg.Installed, ["path"] = deps.Ffmpeg.Path, ["install_dir"] = deps.Ffmpeg.InstallDir },
+                ["reshade"] = new JsonObject { ["installed"] = deps.ReShade.Installed, ["path"] = deps.ReShade.Path, ["install_dir"] = deps.ReShade.InstallDir },
+                ["hlae"] = new JsonObject { ["installed"] = deps.Hlae.Installed, ["path"] = deps.Hlae.Path, ["install_dir"] = deps.Hlae.InstallDir },
                 ["ready_basic"] = deps.ReadyBasic,
                 ["ready_full"] = deps.ReadyFull,
             },

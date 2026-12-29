@@ -99,7 +99,8 @@ public sealed record ParsedMatch(
     string MtimeStr,
     List<PlayerInfo> Players,
     List<ParsedRound> Rounds,
-    List<PlayerMatchStats>? PlayerStats = null);
+    List<PlayerMatchStats>? PlayerStats = null,
+    bool HasVoice = false);
 
 public sealed class HighlightItem
 {
@@ -145,6 +146,8 @@ public sealed class HighlightItem
     [JsonPropertyName("score")] public int Score { get; set; }
     [JsonPropertyName("kills")] public List<KillInfo> Kills { get; set; } = [];
     [JsonPropertyName("segments")] public List<ClipSegment> Segments { get; set; } = [];
+    /// <summary>The demo holds voice chat. Valve matchmaking demos never do.</summary>
+    [JsonPropertyName("has_voice")] public bool HasVoice { get; set; }
     [JsonPropertyName("has_dead_time_cut")] public bool HasDeadTimeCut { get; set; }
     [JsonPropertyName("is_rendered")] public bool IsRendered { get; set; }
     /// <summary>Variant ids that already have a clip for this highlight in the Exports folder.</summary>

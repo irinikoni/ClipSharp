@@ -1,3 +1,5 @@
+> Outdated. The design language of both apps is `DESIGN.md` in the suite root.
+
 # ClipSharp — Design System (`MASTER.md`)
 
 **Aesthetic Stance:** Industrial Utilitarian / Tactical HUD (Zero-dependency WebView2 Desktop App).  

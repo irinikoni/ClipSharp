@@ -4,7 +4,7 @@ const SETTING_KEYS = [
   "blur", "blur_amount", "blur_interp_fps", "blur_block_size", "blur_weighting", "blur_interpolate",
   "lead_sec", "tail_sec", "radar", "hud", "overhead_mode", "flash_opacity",
   "trueview", "show_trueview_badge", "xray", "win_panel", "real_names",
-  "real_avatars", "match_crosshair", "show_loadout", "show_chat", "show_build_info", "team_hud_color", "mute_music",
+  "real_avatars", "match_crosshair", "show_loadout", "hide_spec_panel", "show_chat", "show_build_info", "team_hud_color", "mute_music", "player_voices", "reshade_look",
   "output_dir", "csgo_dir_override", "archive_root", "proxy_url",
   "keep_min_kills", "keep_clutch_1vx", "keep_min_score", "delete_demo_after_render", "vault_instead_of_delete", "include_warmup",
   "loudnorm", "smart_trim", "auto_cut_dead_time", "auto_snapshot_live",
@@ -12,435 +12,287 @@ const SETTING_KEYS = [
   "auto_sync_enabled", "auto_sync_interval_minutes", "launch_on_boot",
   "gsi_enabled", "gsi_port", "discord_webhook_max_mb", "discord_webhook_auto_post",
 ];
+const TEXT_KEYS = new Set(["graphics_preset", "render_res", "stretch", "blur_weighting", "radar", "hud", "reshade_look", "output_dir", "csgo_dir_override", "archive_root", "proxy_url"]);
+/** Changing one of these changes the highlight list itself. */
+const LIST_KEYS = new Set(["lead_sec", "tail_sec", "include_warmup", "smart_trim", "auto_cut_dead_time"]);
 
 function renderGsiStatus(gsi) {
   const el = $("gsi-status-label");
-  if (!el) return;
-  if (!gsi || !gsi.running) {
-    el.textContent = gsi?.error ? `Error: ${gsi.error}` : "Off";
-    return;
-  }
-  if (gsi.error) {
-    el.textContent = `:${gsi.port} (${gsi.error})`;
-    return;
-  }
-  if (gsi.last_heartbeat_utc) {
-    const map = gsi.current_map || "menu";
-    const phase = gsi.current_phase ? ` (${gsi.current_phase})` : "";
-    el.textContent = `Live · ${map}${phase}`;
-  } else {
-    el.textContent = gsi.config_installed ? `Listening on 127.0.0.1:${gsi.port}` : `:${gsi.port} (config not installed)`;
-  }
+  if (gsi?.error) { el.textContent = `Not working: ${gsi.error}`; el.className = "bad"; return; }
+  el.className = "good";
+  el.textContent = !gsi?.running ? "" : gsi.last_heartbeat_utc ? "Connected to CS2." : "Waiting for CS2. Restart CS2 once if it's open.";
 }
 
 async function refreshGsiStatus() {
-  try {
-    const gsi = await ipc("gsi.status");
-    renderGsiStatus(gsi);
-  } catch { }
+  try { renderGsiStatus(await ipc("gsi.status")); } catch { }
+}
+
+function setRowEnabled(rowId, on) {
+  const row = $(rowId);
+  row.classList.toggle("is-disabled", !on);
+  row.querySelectorAll("input, select").forEach((el) => { el.disabled = !on; });
 }
 
 function syncDependentSettings() {
-  const blurOn = $("cfg-blur").checked;
-  $("blur-dependent-group").classList.toggle("is-disabled", !blurOn);
-  $("blur-dependent-group").querySelectorAll("input, select").forEach((el) => { el.disabled = !blurOn; });
-
-  const keepOpen = $("cfg-keep_cs2_open").checked;
-  $("row-idle-minutes").classList.toggle("is-disabled", !keepOpen);
-  $("cfg-session_idle_minutes").disabled = !keepOpen;
-
-  const autoSyncOn = $("cfg-auto_sync_enabled").checked;
-  $("row-sync-interval").classList.toggle("is-disabled", !autoSyncOn);
-  $("cfg-auto_sync_interval_minutes").disabled = !autoSyncOn;
-
-  const gsiOn = $("cfg-gsi_enabled").checked;
-  $("row-gsi-port").classList.toggle("is-disabled", !gsiOn);
-  $("cfg-gsi_port").disabled = !gsiOn;
+  setRowEnabled("blur-dependent-group", $("cfg-blur").checked);
+  setRowEnabled("row-idle-minutes", $("cfg-keep_cs2_open").checked);
+  setRowEnabled("row-sync-interval", $("cfg-auto_sync_enabled").checked);
+  setRowEnabled("row-gsi-port", $("cfg-gsi_enabled").checked);
+  setRowEnabled("row-vault-instead", $("cfg-delete_demo_after_render").checked);
 }
 
-function updateSettingsDirty() {
-  if (!state.settingsSnapshot) return;
-  const dirty = JSON.stringify(collectSettingsForm()) !== state.settingsSnapshot;
-  $("settings-dirty-pill").classList.toggle("hidden", !dirty);
+function showRangeValues() {
+  $("val-quality").textContent = $("cfg-quality").value;
+  $("val-blur_amount").textContent = `${Math.round(Number($("cfg-blur_amount").value) * 100)}%`;
+  $("val-flash_opacity").textContent = `${Math.round(Number($("cfg-flash_opacity").value) * 100)}%`;
 }
 
 function populateSettingsForm(s) {
   if (!s) return;
   for (const k of SETTING_KEYS) {
     const el = $(`cfg-${k}`);
-    if (!el) continue;
     if (el.type === "checkbox") el.checked = Boolean(s[k]);
     else el.value = String(s[k] ?? "");
   }
-  $("val-quality").textContent = String(s.quality);
-  $("val-blur_amount").textContent = Number(s.blur_amount).toFixed(2);
-  $("val-flash_opacity").textContent = Number(s.flash_opacity).toFixed(2);
+  showRangeValues();
   syncDependentSettings();
-  state.settingsSnapshot = JSON.stringify(collectSettingsForm());
-  $("settings-dirty-pill").classList.add("hidden");
 }
 
-function collectSettingsForm() {
-  const out = {};
-  const saved = state.status?.settings || {};
-  for (const k of SETTING_KEYS) {
-    const el = $(`cfg-${k}`);
-    if (!el) continue;
-    if (el.type === "checkbox") out[k] = el.checked;
-    else if (["fps", "blur_output_fps", "quality", "discord_mb", "blur_interp_fps", "blur_block_size", "overhead_mode", "keep_min_kills", "keep_clutch_1vx", "keep_min_score", "session_idle_minutes", "auto_sync_interval_minutes", "gsi_port", "discord_webhook_max_mb"].includes(k)) {
-      const n = parseInt(el.value, 10);
-      out[k] = Number.isFinite(n) ? n : (saved[k] ?? 0);
+function readSetting(key) {
+  const el = $(`cfg-${key}`);
+  if (el.type === "checkbox") return el.checked;
+  if (TEXT_KEYS.has(key)) return el.value.trim();
+  const n = parseFloat(el.value);
+  return Number.isFinite(n) ? n : state.status?.settings?.[key] ?? 0;
+}
+
+function showSaveState(text, bad = false) {
+  $("save-state").textContent = text;
+  $("save-state").classList.toggle("bad", bad);
+}
+
+let saveQueue = Promise.resolve();
+/** Saves right away, one change after the other. Resolves to false (and puts the old value back) if it was refused. */
+function saveSettings(patch, quiet = false) {
+  saveQueue = saveQueue.then(async () => {
+    const before = state.status?.settings || {};
+    try {
+      const res = await ipc("settings.save", patch);
+      if (state.status) state.status.settings = res.settings;
+      populateSettingsForm(res.settings);
+      showSaveState("Saved.");
+      if ("output_dir" in patch) refreshClips();
+      if ("csgo_dir_override" in patch || "archive_root" in patch) await refreshStatus(false);
+      if ("gsi_enabled" in patch || "gsi_port" in patch) setTimeout(refreshGsiStatus, 400);
+      if (state.demosScanned > 0 && Object.keys(patch).some((k) => LIST_KEYS.has(k))) refetchHighlightsInstant();
+      return true;
+    } catch (e) {
+      populateSettingsForm(before);
+      showSaveState("Not saved.", true);
+      if (!quiet) toast(`Couldn't save that: ${e.message}`, 5000, "err");
+      return false;
     }
-    else if (["blur_amount", "flash_opacity", "lead_sec", "tail_sec"].includes(k)) {
-      const f = parseFloat(el.value);
-      out[k] = Number.isFinite(f) ? f : (saved[k] ?? 0);
-    }
-    else out[k] = el.value;
+  });
+  return saveQueue;
+}
+
+async function saveSecret(inputId, method, field, savedText) {
+  const el = $(inputId);
+  const value = el.value.trim();
+  if (!value) return;
+  try {
+    await ipc(method, { [field]: value });
+    el.value = "";
+    await refreshStatus(false);
+    showSaveState("Saved.");
+    toast(savedText, 3500, "ok");
+  } catch (e) { toast(`Couldn't save that: ${e.message}`, 5000, "err"); }
+}
+
+async function browseInto(key, mode) {
+  try {
+    const res = await ipc("dialog.browse", { mode, initial_dir: $(`cfg-${key}`).value });
+    if (!res.result) return;
+    $(`cfg-${key}`).value = res.result;
+    if (await saveSettings({ [key]: res.result })) renderHighlights();
+  } catch (e) { toast(`Couldn't open the folder picker: ${e.message}`, 4000, "err"); }
+}
+
+async function addDemos() {
+  try {
+    const res = await ipc("dialog.browse", { mode: "demo" });
+    const added = res.result?.length || 0;
+    if (added) watchScan();
+    if (added || res.skipped > 0) toast(addedDemosText(added, res.skipped), 4500, added ? "ok" : "err");
+  } catch (e) { toast(`Couldn't add the demo: ${e.message}`, 4000, "err"); }
+}
+
+async function checkForUpdates() {
+  const out = $("update-status");
+  out.textContent = "Checking...";
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 8000);
+    const resp = await fetch("https://api.github.com/repos/irinikoni/ClipSharp/releases/latest", { signal: ctrl.signal });
+    clearTimeout(timer);
+    if (!resp.ok) { out.textContent = resp.status === 404 ? "There are no releases yet." : "GitHub didn't answer. Try again later."; return; }
+    const data = await resp.json();
+    const tag = String(data.tag_name || "").replace(/^v/i, "");
+    const url = String(data.html_url || "https://github.com/irinikoni/ClipSharp/releases");
+    out.innerHTML = tag ? `Newest release: <a href="#" data-open-url="${esc(url)}">version ${esc(tag)}</a>` : "There are no releases yet.";
+  } catch {
+    out.textContent = "Couldn't reach GitHub. Are you online?";
   }
-  return out;
+}
+
+/* ==================== GETTING AROUND ==================== */
+/** Settings and Archive are one page each; this jumps to a part of it. */
+function activatePane(id) {
+  $(id)?.scrollIntoView({ block: "start" });
+}
+
+function openSettings(pane, focusId = null) {
+  activateTab("settings");
+  activatePane(pane);
+  if (focusId) $(focusId)?.focus();
+}
+
+const openTabs = { clips: () => refreshClips(), packs: () => { refreshPacks(); refreshVault(); refreshLedger(); }, settings: () => { refreshGsiStatus(); loadToolSizes(); showSaveState("Changes save by themselves."); } };
+
+function showTab(btn) {
+  document.querySelectorAll(".tab").forEach((b) => {
+    b.classList.toggle("active", b === btn);
+    b.setAttribute("aria-selected", String(b === btn));
+  });
+  document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${btn.dataset.tab}`));
+  $("main-scroll").scrollTop = 0;
+  setLookMap(btn.dataset.tab === "highlights" && !state.showBest ? openMatch()?.map : "");
+  if (btn.dataset.tab !== "clips") unloadClipVideo();
+  openTabs[btn.dataset.tab]?.();
 }
 
 function bindEvents() {
-  // Top-edge & top-corner frameless resize handles
-  $("resize-top").addEventListener("mousedown", (e) => { if (e.button === 0) ipc("window.dragTop"); });
-  $("resize-tl").addEventListener("mousedown", (e) => { if (e.button === 0) ipc("window.dragTopLeft"); });
-  $("resize-tr").addEventListener("mousedown", (e) => { if (e.button === 0) ipc("window.dragTopRight"); });
+  const on = (id, type, fn) => $(id).addEventListener(type, fn);
+  const quietIpc = (method, params) => ipc(method, params).catch((e) => toast(e.message, 4000, "err"));
 
-  // Open external https:// and steam:// links via system default browser / Steam client
+  // Window frame
+  for (const [id, method] of [["resize-top", "window.dragTop"], ["resize-tl", "window.dragTopLeft"], ["resize-tr", "window.dragTopRight"]])
+    on(id, "mousedown", (e) => { if (e.button === 0) ipc(method); });
+  const overControl = (t) => t?.closest?.("button, input, select, a");
+  on("titlebar", "mousedown", (e) => { if (e.button === 0 && e.detail === 1 && !overControl(e.target)) ipc("window.drag"); });
+  on("titlebar", "dblclick", (e) => { if (!overControl(e.target)) ipc("window.toggleMaximize"); });
+  on("btn-win-tray", "click", () => ipc("window.minimizeToTray"));
+  on("btn-win-min", "click", () => ipc("window.minimize"));
+  on("btn-win-max", "click", () => ipc("window.toggleMaximize"));
+  on("btn-win-close", "click", () => ipc("window.close"));
+
+  // One handler for buttons that are drawn later. Paths and names travel in data-* attributes,
+  // never inside JS source, so quotes in them can't break anything.
   document.addEventListener("click", (e) => {
-    const link = e.target && e.target.closest ? e.target.closest("[data-open-url]") : null;
-    if (!link) return;
-    e.preventDefault();
-    ipc("shell.openUrl", { url: link.dataset.openUrl }).catch((err) => toast(err.message, 4000, "err"));
-  });
-
-  // Custom frameless titlebar: drag, double-click maximize, window controls
-  const titlebar = $("titlebar");
-  const isInteractiveTopbar = (target) => target && target.closest && target.closest("button, input, select, a, .win-controls, .env-pill");
-  titlebar.addEventListener("mousedown", (e) => {
-    if (e.button !== 0 || e.detail !== 1 || isInteractiveTopbar(e.target)) return;
-    ipc("window.drag");
-  });
-  if (typeof ResizeObserver !== "undefined") {
-    new ResizeObserver(() => {
-      const bar = $("render-bar");
-      const scroller = $("main-scroll");
-      if (!bar || !scroller) return;
-      scroller.style.paddingBottom = bar.classList.contains("hidden")
-        ? "24px"
-        : `${Math.max(86, bar.offsetHeight + 24)}px`;
-    }).observe($("render-bar"));
-  }
-  titlebar.addEventListener("dblclick", (e) => {
-    if (isInteractiveTopbar(e.target)) return;
-    ipc("window.toggleMaximize");
-  });
-  $("btn-win-tray").addEventListener("click", () => ipc("window.minimizeToTray"));
-  $("btn-win-min").addEventListener("click", () => ipc("window.minimize"));
-  $("btn-win-max").addEventListener("click", () => ipc("window.toggleMaximize"));
-  $("btn-win-close").addEventListener("click", () => ipc("window.close"));
-
-  // Single delegated handler for every dynamically rendered action button.
-  // Untrusted values (paths, branch names) travel via data-* attributes, never
-  // interpolated into JS source, so quotes/backslashes cannot break or inject.
-  document.addEventListener("click", (e) => {
-    const el = e.target && e.target.closest ? e.target.closest("[data-action]") : null;
+    const link = e.target.closest?.("[data-open-url]");
+    if (link) { e.preventDefault(); quietIpc("shell.openUrl", { url: link.dataset.openUrl }); return; }
+    const el = e.target.closest?.("[data-action]");
     if (!el) return;
     const d = el.dataset;
+    const protocol = parseInt(d.protocol, 10) || 0;
     switch (d.action) {
       case "open-cs2-steam": window.openCs2InSteam(); break;
       case "browse-csgo": window.browseCsgoDir(); break;
       case "install-dep": window.installDep(d.mode); break;
       case "delete-build": window.deleteArchivedBuild(d.csgoDir); break;
-      case "remove-extra": window.removeExtraBuild(d.csgoDir, d.deleteFiles === "true"); break;
-      case "auto-branch": {
-        const proto = parseInt(d.protocol, 10);
-        window.startAutomaticBranch(d.branchName, Number.isFinite(proto) ? proto : 0);
-        break;
-      }
-      case "guided-branch": {
-        const proto = parseInt(d.protocol, 10);
-        window.startGuidedBranch(d.branchName, Number.isFinite(proto) ? proto : 0);
-        break;
-      }
-      case "trigger-scan": window.triggerScan(); break;
-      case "set-min-kills": {
-        const n = parseInt(d.kills, 10);
-        if (Number.isFinite(n)) window.setMinKills(n);
-        break;
-      }
+      case "remove-extra": window.removeExtraBuild(d.csgoDir); break;
+      case "auto-branch": window.startAutomaticBranch(d.branchName, protocol); break;
+      case "guided-branch": window.startGuidedBranch(d.branchName, protocol); break;
+      case "trigger-scan": triggerScan(); break;
+      case "add-demos": addDemos(); break;
+      case "skip-setup": state.setupSkipped = true; renderHighlights(); break;
+      case "open-settings": openSettings(d.pane); break;
+      case "open-highlights": activateTab("highlights"); break;
+      case "set-min-kills": window.setMinKills(parseInt(d.kills, 10) || 1); break;
       case "reset-filters": window.resetFilters(); break;
       case "vault-restore": window.restoreVaultDemo(d.matchId); break;
-      case "vault-ledger": {
-        const proto = parseInt(d.protocol, 10);
-        window.vaultMatchDemo(d.matchId, d.demoPath, Number.isFinite(proto) ? proto : 0, el);
-        break;
-      }
+      case "vault-ledger": window.vaultMatchDemo(d.matchId, d.demoPath, protocol, el); break;
     }
   });
 
-  document.querySelectorAll(".tab").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll(".tab").forEach((b) => { b.classList.remove("active"); b.setAttribute("aria-selected", "false"); });
-      document.querySelectorAll(".view").forEach((v) => v.classList.remove("active"));
-      btn.classList.add("active");
-      btn.setAttribute("aria-selected", "true");
-      $(`view-${btn.dataset.tab}`).classList.add("active");
-      if (btn.dataset.tab === "clips") refreshClips();
-      else unloadClipVideo();
-      if (btn.dataset.tab === "packs") { refreshPacks(); refreshVault(); refreshLedger(); }
-      if (btn.dataset.tab === "settings") refreshGsiStatus();
+  // Pages
+  const tabs = Array.from(document.querySelectorAll(".tab"));
+  tabs.forEach((btn, i) => {
+    btn.addEventListener("click", () => showTab(btn));
+    btn.addEventListener("keydown", (e) => {
+      const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+      if (!step) return;
+      const next = tabs[(i + step + tabs.length) % tabs.length];
+      next.focus();
+      next.click();
     });
   });
+  document.querySelectorAll(".side-btn").forEach((b) => b.addEventListener("click", () => activatePane(b.dataset.pane)));
+  on("btn-notice-hide", "click", () => { state.hiddenNotice = $("app-notice-text").textContent; $("app-notice").classList.add("hidden"); });
+  on("toast", "click", () => $("toast").classList.add("hidden"));
 
-  $("toast").addEventListener("click", () => $("toast").classList.add("hidden"));
+  // Windows on top
+  document.querySelectorAll("[data-close-modal]").forEach((bd) => bd.addEventListener("click", () => dismissModal(bd.dataset.closeModal)));
+  on("btn-close-qr", "click", () => dismissModal("modal-qr"));
+  on("btn-cs2-cancel", "click", () => dismissModal("modal-cs2"));
+  on("btn-cs2-close-and-go", "click", () => { if (state.retryAwaitingCs2) retryFailedRenders(true); else startRender(true, true); });
+  on("btn-confirm-no", "click", () => answerConfirm(false));
+  on("btn-confirm-yes", "click", () => answerConfirm(true));
 
-  document.querySelectorAll("[data-close-modal]").forEach((bd) => {
-    bd.addEventListener("click", () => {
-      const id = bd.dataset.closeModal;
-      if (id === "modal-qr") {
-        stopPolling("qrPolling");
-        if (state.qrCloseTimer) { clearTimeout(state.qrCloseTimer); state.qrCloseTimer = null; }
-      }
-      if (id === "modal-cs2") clearRenderAcquisition();
-      closeModalEl(id);
-    });
-  });
-
-  document.querySelectorAll(".hl-table th.sortable").forEach((th) => {
-    th.addEventListener("click", () => {
-      const sort = th.dataset.sort;
-      if (!sort) return;
-      state.sortBy = sort;
-      $("sel-sort").value = sort;
-      renderHighlights();
-    });
-  });
-
-  $("btn-open-setup").addEventListener("click", openSetupModal);
-  $("btn-warnings-pill").addEventListener("click", (e) => {
-    e.stopPropagation();
-    $("warnings-popover").classList.toggle("hidden");
-  });
-  document.addEventListener("click", (e) => {
-    if (!e.target.closest("#warn-pill-wrap")) $("warnings-popover").classList.add("hidden");
-  });
-  $("btn-close-setup").addEventListener("click", () => closeModalEl("modal-setup"));
-  $("btn-recheck-deps").addEventListener("click", async () => {
-    try { await refreshStatus(false); renderDepsModal(); toast("Re-checked."); }
-    catch (e) { toast(`Check failed: ${e.message}`, 4000, "err"); }
-  });
-  $("btn-check-updates")?.addEventListener("click", async () => {
-    const out = $("update-status");
-    if (!out) return;
-    out.textContent = "Checking GitHub Releases...";
-    try {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 8000);
-      const resp = await fetch("https://api.github.com/repos/irinikoni/ClipSharp/releases/latest", { signal: ctrl.signal });
-      clearTimeout(timer);
-      if (!resp.ok) { out.textContent = resp.status === 404 ? "No releases published yet." : `Check failed (${resp.status}).`; return; }
-      const data = await resp.json();
-      const tag = String(data.tag_name || "").replace(/^v/i, "");
-      if (!tag) { out.textContent = "No release tag found."; return; }
-      const url = String(data.html_url || "https://github.com/irinikoni/ClipSharp/releases");
-      out.innerHTML = `Latest: <a class="ext-link" href="#" data-open-url="${esc(url)}">v${esc(tag)} ↗</a>`;
-    } catch {
-      out.textContent = "Offline or GitHub unreachable.";
+  // Highlights
+  on("btn-scan", "click", checkForMatches);
+  on("btn-add-demo", "click", addDemos);
+  on("btn-sync-cancel", "click", () => quietIpc("sync.cancel"));
+  on("sel-player", "change", (e) => { state.playerQuery = e.target.value; refetchHighlightsInstant(); });
+  on("sel-min-kills", "change", (e) => window.setMinKills(parseInt(e.target.value, 10)));
+  on("sel-filter", "change", (e) => { state.activeFilter = e.target.value; renderHighlights(); });
+  on("sel-sort", "change", (e) => { state.sortBy = e.target.value; renderHighlights(); });
+  on("inp-search", "input", (e) => { state.searchQuery = e.target.value; renderHighlights(); });
+  on("chk-all", "change", (e) => {
+    for (const h of getFilteredHighlights()) {
+      if (!e.target.checked) state.selected.delete(h.id);
+      else if (!state.selected.has(h.id)) state.selected.set(h.id, new Set(["live"]));
     }
-  });
-  $("sel-export-preset")?.addEventListener("change", async (e) => {
-    const mb = parseInt(e.target.value || "0", 10);
-    try {
-      const saved = await ipc("settings.save", { discord_mb: Number.isFinite(mb) ? mb : 0 });
-      if (saved?.settings && state.status) state.status.settings = saved.settings;
-      if ($("cfg-discord_mb")) $("cfg-discord_mb").value = String(mb);
-      toast(mb > 0 ? `Auto-compress copy: ${mb} MB` : "Keeping the full file only", 2200, "ok");
-    } catch (err) { toast(`Couldn't save: ${err.message}`, 4000, "err"); }
-  });
-  $("btn-steam-qr").addEventListener("click", openQrModal);
-  $("btn-close-qr").addEventListener("click", () => {
-    stopPolling("qrPolling");
-    if (state.qrCloseTimer) { clearTimeout(state.qrCloseTimer); state.qrCloseTimer = null; }
-    closeModalEl("modal-qr");
-  });
-  $("btn-steam-logout").addEventListener("click", async () => {
-    try { await ipc("steam.logout"); await refreshStatus(false); toast("Signed out."); }
-    catch (e) { toast(`Couldn't sign out: ${e.message}`, 4000, "err"); }
-  });
-  $("btn-save-auth").addEventListener("click", async () => {
-    const pErr = proxyUrlError();
-    if (pErr) { toast(pErr, 5000, "err"); $("cfg-proxy_url").focus(); return; }
-    try {
-      const proxyVal = $("cfg-proxy_url").value.trim();
-      await ipc("steam.auth.save", {
-        match_auth_code: $("sec-match_auth_code").value,
-        steam_web_api_key: $("sec-steam_web_api_key").value,
-        proxy_url: proxyVal,
-      });
-      $("sec-match_auth_code").value = "";
-      $("sec-steam_web_api_key").value = "";
-      if (state.status?.settings) state.status.settings.proxy_url = proxyVal;
-      await refreshStatus(false);
-      toast("Sign-in saved.", 2500, "ok");
-    } catch (e) { toast(`Couldn't save sign-in: ${e.message}`, 5000, "err"); }
-  });
-
-  $("btn-sync-now").addEventListener("click", startMatchSync);
-  $("btn-sync-cancel").addEventListener("click", () => ipc("sync.cancel").catch((e) => toast(e.message, 4000, "err")));
-  $("btn-refresh-packs").addEventListener("click", () => refreshPacks().catch((e) => toast(e.message, 4000, "err")));
-  $("btn-refresh-vault").addEventListener("click", () => refreshVault().catch((e) => toast(e.message, 4000, "err")));
-  $("btn-vault-bulk").addEventListener("click", () => openVaultBulkModal());
-  $("btn-vault-bulk-cancel").addEventListener("click", () => closeModalEl("modal-vault-bulk"));
-  $("btn-vault-bulk-confirm").addEventListener("click", () => confirmVaultBulk());
-  $("btn-refresh-ledger").addEventListener("click", () => refreshLedger().catch((e) => toast(e.message, 4000, "err")));
-  $("btn-snapshot-live").addEventListener("click", async () => {
-    try {
-      const r = await ipc("archive.snapshot.live");
-      toast(r.message, 4500);
-      refreshPacks().catch(() => {});
-    } catch (e) { toast(`Couldn't save that version: ${e.message}`, 5000, "err"); }
-  });
-  $("btn-add-extra-build").addEventListener("click", async () => {
-    try {
-      const r = await ipc("archive.extra.add");
-      if (r.added) { toast(`Added version: ${r.csgo_dir}`, 3500, "ok"); refreshPacks().catch(() => {}); }
-    } catch (e) { toast(`Couldn't add the folder: ${e.message}`, 5000, "err"); }
-  });
-  $("btn-open-steam-cs2").addEventListener("click", () => ipc("steam.openCs2").catch((e) => toast(e.message, 4000, "err")));
-  $("btn-archive-skip").addEventListener("click", () => ipc("archive.guided.skip").catch((e) => toast(e.message, 4000, "err")));
-  $("btn-archive-cancel").addEventListener("click", () => ipc("archive.guided.cancel").catch((e) => toast(e.message, 4000, "err")));
-  $("btn-archive-auto-confirm").addEventListener("click", async () => {
-    const btn = $("btn-archive-auto-confirm");
-    btn.disabled = true;
-    try {
-      await ipc("archive.automatic.confirm");
-      btn.classList.add("hidden");
-    } catch (e) {
-      toast(e.message, 5000, "err");
-      btn.disabled = false;
-    }
-  });
-  $("btn-archive-auto-guided").addEventListener("click", () => {
-    const row = $("archive-auto-row");
-    const protocol = parseInt(row.dataset.protocol || "0", 10);
-    clearRenderAcquisition();
-    window.startGuidedBranch(row.dataset.branchName || "", Number.isFinite(protocol) ? protocol : 0);
-    toast("Waiting for Steam to download that version.");
-  });
-  $("btn-archive-gc").addEventListener("click", async () => {
-    try {
-      const r = await ipc("archive.gc");
-      toast(`Cleaned ${r.deleted_files} file(s) (${(r.reclaimed_bytes / 1e9).toFixed(2)} GB).`, 3000, "ok");
-      refreshPacks().catch(() => {});
-    } catch (e) { toast(`Couldn't clean up: ${e.message}`, 4000, "err"); }
-  });
-  $("btn-health-scan")?.addEventListener("click", () => window.scanArchiveHealth());
-  $("btn-health-repair")?.addEventListener("click", () => window.repairArchiveHardlinks());
-  $("btn-archive-move")?.addEventListener("click", () => window.moveArchiveSameVolume());
-  $("btn-archive-move-browse")?.addEventListener("click", async () => {
-    try {
-      const res = await ipc("dialog.browse", { mode: "archive", initial_dir: $("inp-archive-move-dst").value });
-      if (res.result) $("inp-archive-move-dst").value = res.result;
-    } catch (e) { toast(`Couldn't open the folder picker: ${e.message}`, 4000, "err"); }
-  });
-  $("btn-archive-move-copy")?.addEventListener("click", async () => {
-    const cmd = $("archive-move-cmd")?.textContent || "";
-    if (!cmd) return;
-    try {
-      await navigator.clipboard.writeText(cmd);
-      toast("Command copied.", 2200, "ok");
-    } catch { toast("Select and copy the command manually.", 3000, "err"); }
-  });
-
-  $("btn-scan").addEventListener("click", () => triggerScan().catch((e) => toast(e.message, 4000, "err")));
-  $("btn-add-demo").addEventListener("click", async () => {
-    try {
-      const res = await ipc("dialog.browse", { mode: "demo" });
-      if (res.result && res.result.length) {
-        const skipNote = res.skipped > 0 ? ` (${res.skipped} skipped)` : "";
-        toast(`Added ${res.result.length} demo(s)${skipNote}.`, 3500, res.skipped > 0 ? "info" : "ok");
-        startPolling("scanPolling", pollScanStatus, 400);
-      } else if (res.skipped > 0) {
-        toast(`Skipped ${res.skipped} unreadable demo file(s).`, 5000, "err");
-      }
-    } catch (e) { toast(`Couldn't add the demo: ${e.message}`, 4000, "err"); }
-  });
-
-  $("sel-player").addEventListener("change", (e) => { state.playerQuery = e.target.value; refetchHighlightsInstant(); });
-  $("sel-min-kills").addEventListener("change", (e) => { state.minKills = parseInt(e.target.value, 10); refetchHighlightsInstant(); });
-  $("sel-filter").addEventListener("change", (e) => { state.activeFilter = e.target.value; renderHighlights(); });
-  $("sel-sort").addEventListener("change", (e) => { state.sortBy = e.target.value; renderHighlights(); });
-  $("inp-search").addEventListener("input", (e) => { state.searchQuery = e.target.value; renderHighlights(); });
-  $("chk-all").addEventListener("change", (e) => {
-    for (const h of getFilteredHighlights()) { if (e.target.checked) { if (!state.selected.has(h.id)) state.selected.set(h.id, new Set(["live"])); } else state.selected.delete(h.id); }
     renderHighlights();
   });
-  $("btn-select-top5").addEventListener("click", () => { state.selected.clear(); for (const h of getFilteredHighlights().slice(0, 5)) state.selected.set(h.id, new Set(["live"])); renderHighlights(); });
-  $("btn-select-top5-vars").addEventListener("click", () => { state.selected.clear(); for (const h of getFilteredHighlights().slice(0, 5)) state.selected.set(h.id, new Set(h.suggested_variants || ["live"])); renderHighlights(); });
-  $("btn-clear-sel").addEventListener("click", () => { state.selected.clear(); renderHighlights(); });
-
-  $("highlights-list").addEventListener("click", (e) => {
-    const coachBtn = e.target.closest("[data-open-coach]");
-    if (coachBtn) {
-      e.preventDefault();
-      e.stopPropagation();
-      const mid = coachBtn.dataset.openCoach || "";
-      ipc("suite.open_coach", { match_id: mid }).then((res) => {
-        if (res?.action === "github") toast("CoachSharp isn't installed, so its GitHub page is open.", 3200);
-        else toast("Opened match in CoachSharp.", 2500, "ok");
-      }).catch((err) => toast(`CoachSharp error: ${err.message}`, 4000, "err"));
-      return;
-    }
-    const vaultBtn = e.target.closest("[data-vault-match]");
-    if (vaultBtn) {
-      e.preventDefault();
-      e.stopPropagation();
-      const proto = parseInt(vaultBtn.dataset.vaultProto || "0", 10);
-      window.vaultMatchDemo(vaultBtn.dataset.vaultMatch || "", vaultBtn.dataset.vaultPath || "", Number.isFinite(proto) ? proto : 0, vaultBtn);
-      return;
-    }
-    const nudgeBtn = e.target.closest("[data-nudge-id]");
-    if (nudgeBtn) {
-      e.preventDefault();
-      e.stopPropagation();
-      nudgeHighlight(
-        nudgeBtn.dataset.nudgeId || "",
-        Number(nudgeBtn.dataset.dpre || 0),
-        Number(nudgeBtn.dataset.dpost || 0),
-        nudgeBtn.dataset.nudgeReset === "1"
-      );
-      return;
-    }
+  on("btn-select-top5", "click", () => {
+    state.selected.clear();
+    const best = getFilteredHighlights().sort((a, b) => b.score - a.score).slice(0, 5);
+    for (const h of best) state.selected.set(h.id, new Set(["live"]));
+    renderHighlights();
+  });
+  on("btn-clear-sel", "click", () => { state.selected.clear(); renderHighlights(); });
+  on("highlights-list", "click", (e) => {
+    const row = e.target.closest("tr");
+    if (!row) return;
     const chk = e.target.closest("[data-check]");
     if (chk) { toggleHighlight(chk.dataset.check, chk.checked); return; }
-    const vb = e.target.closest(".var-btn");
-    if (vb) { toggleVariant(vb.dataset.hid, vb.dataset.vid); return; }
-    const tl = e.target.closest("[data-tl]");
-    if (tl) { const id = tl.dataset.tl; if (state.expanded.has(id)) state.expanded.delete(id); else state.expanded.add(id); renderHighlights(); return; }
-    const row = e.target.closest("tr.hl-row");
-    if (row && row.dataset.rowId) toggleHighlight(row.dataset.rowId);
+    if (row.matches(".hl-row")) openRow(row.dataset.rowId);
+  });
+  on("highlights-list", "keydown", onListKey);
+  bindMatchPage();
+  on("btn-list-clear", "click", () => { state.selected.clear(); renderHighlights(); });
+  on("btn-companion-action", "click", () => openCoach());
+  on("btn-dismiss-companion", "click", () => {
+    $("companion-promo-banner").classList.add("hidden");
+    try { localStorage.setItem("dismissCoachSharpPromo", "1"); } catch { }
   });
 
-  $("btn-render-start").addEventListener("click", () => startRender(false));
-  $("btn-cs2-cancel").addEventListener("click", () => {
-    clearRenderAcquisition();
-    closeModalEl("modal-cs2");
-  });
-  $("btn-cs2-close-and-go").addEventListener("click", () => {
-    if (state.retryAwaitingCs2) retryFailedRenders(true);
-    else startRender(true, true);
-  });
-  $("btn-toggle-logs").addEventListener("click", () => $("render-logs").classList.toggle("hidden"));
-  $("btn-render-retry").addEventListener("click", () => retryFailedRenders(false));
-  $("btn-render-cancel").addEventListener("click", async () => {
+  // Render bar
+  on("btn-render-start", "click", () => startRender(false));
+  on("btn-toggle-logs", "click", () => showRenderDetails($("render-details").classList.contains("hidden")));
+  on("btn-render-retry", "click", () => retryFailedRenders(false));
+  on("btn-render-cancel", "click", async () => {
     try {
       const st = await ipc("render.status");
-      if (st.running) { await ipc("render.cancel"); toast("Cancelling..."); }
-      else { state.wasRendering = false; $("render-bar-active").classList.add("hidden"); updateRenderBar(); }
+      if (st.running) { await ipc("render.cancel"); toast("Cancelling..."); return; }
+      state.wasRendering = false;
+      showRenderDetails(false);
+      $("render-bar-active").classList.add("hidden");
+      updateRenderBar();
     } catch (e) { toast(`Couldn't cancel: ${e.message}`, 4000, "err"); }
   });
-  $("btn-close-session").addEventListener("click", async () => {
+  on("btn-close-session", "click", async () => {
     try {
       const r = await ipc("render.cancel");
       $("session-note").textContent = "";
@@ -451,229 +303,182 @@ function bindEvents() {
     } catch (e) { toast(`Couldn't close CS2: ${e.message}`, 4000, "err"); }
   });
 
-  $("inp-clip-search").addEventListener("input", (e) => { state.clipSearch = e.target.value; renderClipsList(); });
-  $("btn-refresh-clips").addEventListener("click", refreshClips);
-  $("btn-open-output-folder").addEventListener("click", () => ipc("clips.openFolder", {}).catch((e) => toast(e.message, 4000, "err")));
-  $("btn-reveal-clip").addEventListener("click", () => { if (state.selectedClip) ipc("clips.openFolder", { name: state.selectedClip.name }).catch((e) => toast(e.message, 4000, "err")); });
-  $("btn-copy-clip").addEventListener("click", async () => {
+  // Clips
+  on("inp-clip-search", "input", (e) => { state.clipSearch = e.target.value; renderClipsList(); });
+  on("clips-list", "click", (e) => { const row = e.target.closest("[data-clip]"); if (row) selectClipByName(row.dataset.clip); });
+  on("sibling-bar", "click", (e) => { const b = e.target.closest("[data-sib]"); if (b) selectClipByName(b.dataset.sib); });
+  on("btn-open-output-folder", "click", () => quietIpc("clips.openFolder", {}));
+  on("btn-reveal-clip", "click", () => { if (state.selectedClip) quietIpc("clips.openFolder", { name: state.selectedClip.name }); });
+  on("btn-copy-clip", "click", async () => {
     if (!state.selectedClip) return;
     try {
       await ipc("clips.copy", { name: state.selectedClip.name });
-      toast("Copied clip to clipboard.", 2500, "ok");
+      toast("Copied. Paste it into Discord or a folder.", 3000, "ok");
     } catch (err) { toast(`Couldn't copy: ${err.message}`, 4000, "err"); }
   });
-  $("btn-discord-20").addEventListener("click", () => makeDiscordCopy(20));
-  $("btn-discord-50").addEventListener("click", () => makeDiscordCopy(50));
-  $("btn-discord-send").addEventListener("click", async () => {
-    if (!state.selectedClip) return;
-    const targetName = state.selectedClip.name;
-    const note = $("discord-status");
-    const actionIds = ["btn-copy-clip", "btn-discord-send", "btn-discord-20", "btn-discord-50", "btn-trim-apply", "btn-delete-clip"];
-    actionIds.forEach((id) => { $(id).disabled = true; });
-    note.textContent = "Uploading to Discord...";
-    note.classList.remove("hidden");
-    try {
-      const res = await ipc("clips.discordSend", { name: targetName });
-      const msg = res.compressed ? `Sent to Discord (${res.size_mb} MB, auto-compressed).` : `Sent to Discord (${res.size_mb} MB).`;
-      if (state.selectedClip?.name === targetName) note.textContent = msg;
-      toast(msg, 3500, "ok");
-    } catch (e) {
-      if (state.selectedClip?.name === targetName) note.textContent = `Error: ${e.message}`;
-      toast(`Discord upload failed: ${e.message}`, 5000, "err");
-    } finally {
-      actionIds.forEach((id) => { $(id).disabled = false; });
-    }
-  });
+  on("btn-discord-20", "click", () => makeDiscordCopy(20));
+  on("btn-discord-50", "click", () => makeDiscordCopy(50));
+  on("btn-discord-send", "click", sendToDiscord);
   initTrimScrubber();
-  $("btn-trim-set-in").addEventListener("click", () => {
-    $("inp-trim-start").value = $("clip-video").currentTime.toFixed(1);
-    updateTrimScrubber();
+  on("btn-trim-set-in", "click", () => { $("inp-trim-start").value = $("clip-video").currentTime.toFixed(1); updateTrimScrubber(); });
+  on("btn-trim-set-out", "click", () => { $("inp-trim-end").value = $("clip-video").currentTime.toFixed(1); updateTrimScrubber(); });
+  on("btn-trim-apply", "click", trimClip);
+  on("btn-delete-clip", "click", deleteClip);
+
+  // Archive
+  on("btn-vault-bulk", "click", compressPlainDemos);
+  on("btn-snapshot-live", "click", async () => {
+    try {
+      const r = await ipc("archive.snapshot.live");
+      toast(r.message, 4500);
+      refreshPacks();
+    } catch (e) { toast(`Couldn't save your CS2 version: ${e.message}`, 5000, "err"); }
   });
-  $("btn-trim-set-out").addEventListener("click", () => {
-    $("inp-trim-end").value = $("clip-video").currentTime.toFixed(1);
-    updateTrimScrubber();
+  on("btn-add-extra-build", "click", async () => {
+    try {
+      const r = await ipc("archive.extra.add");
+      if (r.added) { toast("CS2 folder added.", 3500, "ok"); refreshPacks(); }
+    } catch (e) { toast(`Couldn't add the folder: ${e.message}`, 5000, "err"); }
   });
-  $("btn-trim-apply").addEventListener("click", async () => {
-    if (!state.selectedClip) return;
-    const btn = $("btn-trim-apply");
+  on("btn-open-steam-cs2", "click", () => window.openCs2InSteam());
+  on("btn-archive-skip", "click", () => quietIpc("archive.guided.skip"));
+  on("btn-archive-cancel", "click", () => quietIpc("archive.guided.cancel"));
+  on("btn-archive-auto-confirm", "click", async (e) => {
+    const btn = e.currentTarget;
     btn.disabled = true;
-    const s = parseFloat($("inp-trim-start").value || "0");
-    const e = parseFloat($("inp-trim-end").value || String($("clip-video").duration || 0));
     try {
-      const res = await ipc("clips.trim", { name: state.selectedClip.name, start_s: s, end_s: e });
-      toast(`Trimmed: ${res.name}`, 3500, "ok");
-      await refreshClips();
-    } catch (err) { toast(`Couldn't trim: ${err.message}`, 4000, "err"); }
-    finally { btn.disabled = false; }
+      await ipc("archive.automatic.confirm");
+      btn.classList.add("hidden");
+    } catch (err) { toast(err.message, 5000, "err"); }
+    btn.disabled = false;
   });
-  $("btn-delete-clip").addEventListener("click", async () => {
-    if (!state.selectedClip) return;
-    const targetName = state.selectedClip.name;
-    if (!confirm(`Delete ${targetName}?`)) return;
-    unloadClipVideo();
+  on("btn-archive-auto-guided", "click", () => {
+    const row = $("archive-auto-row");
+    clearRenderAcquisition();
+    window.startGuidedBranch(row.dataset.branchName || "", parseInt(row.dataset.protocol, 10) || 0);
+  });
+  on("btn-archive-gc", "click", async () => {
     try {
-      await ipc("clips.delete", { name: targetName });
-      state.selectedClip = null;
-      $("player-wrap").classList.add("hidden");
-      $("player-placeholder").classList.remove("hidden");
-      toast("Deleted.");
-      await refreshClips();
-    } catch (e) {
-      toast(`Couldn't delete: ${e.message}`, 4000, "err");
-      await refreshClips();
-    }
+      const r = await ipc("archive.gc");
+      toast(r.deleted_files > 0 ? `${plural(r.deleted_files, "file")} removed, ${formatArchiveBytes(r.reclaimed_bytes)} freed.` : "Nothing to remove.", 3500, "ok");
+      refreshPacks();
+    } catch (e) { toast(`Couldn't remove the leftovers: ${e.message}`, 4000, "err"); }
+  });
+  on("btn-health-scan", "click", () => window.scanArchiveHealth());
+  on("btn-health-repair", "click", () => window.repairArchiveHardlinks());
+  on("btn-archive-move", "click", () => window.moveArchiveSameVolume());
+  on("btn-archive-move-browse", "click", async () => {
+    try {
+      const res = await ipc("dialog.browse", { mode: "archive", initial_dir: $("inp-archive-move-dst").value });
+      if (res.result) $("inp-archive-move-dst").value = res.result;
+    } catch (e) { toast(`Couldn't open the folder picker: ${e.message}`, 4000, "err"); }
+  });
+  on("btn-archive-move-copy", "click", async () => {
+    try {
+      await navigator.clipboard.writeText($("archive-move-cmd").textContent);
+      toast("Command copied.", 2200, "ok");
+    } catch { toast("Couldn't copy. Select the command and press Ctrl+C.", 3500, "err"); }
   });
 
-  // #10 Drag-and-drop .dem / .dem.bz2 onto window via WebView2 postMessageWithAdditionalObjects
-  window.addEventListener("dragover", (e) => {
-    e.preventDefault();
-    $("drop-overlay").classList.remove("hidden");
+  // Settings: every control saves itself
+  on("settings-body", "input", (e) => { if (e.target.type === "range") showRangeValues(); });
+  on("settings-body", "change", (e) => {
+    const key = e.target.id.startsWith("cfg-") ? e.target.id.slice(4) : null;
+    if (!key) return;
+    syncDependentSettings();
+    saveSettings({ [key]: readSetting(key) });
+    const deps = state.status?.deps;
+    if (key === "hide_spec_panel" && e.target.checked && !deps?.hlae?.installed) toast("This needs HLAE. Install it in Video tools.", 5000, "err");
+    if (key === "reshade_look" && e.target.value && !deps?.reshade?.installed) toast("Looks need ReShade. Install it in Video tools.", 5000, "err");
   });
-  window.addEventListener("dragleave", (e) => {
-    if (e.relatedTarget === null) $("drop-overlay").classList.add("hidden");
+  on("sec-match_auth_code", "change", () => saveSecret("sec-match_auth_code", "steam.auth.save", "match_auth_code", "Match code saved."));
+  on("sec-steam_web_api_key", "change", () => saveSecret("sec-steam_web_api_key", "steam.auth.save", "steam_web_api_key", "API key saved."));
+  on("sec-discord_webhook_url", "change", () => saveSecret("sec-discord_webhook_url", "integrations.webhook.save", "url", "Webhook saved. Send a test message to try it."));
+  on("btn-sync-now", "click", () => { activateTab("highlights"); startMatchSync(); });
+  on("btn-steam-qr", "click", openQrModal);
+  on("btn-steam-logout", "click", async () => {
+    try { await ipc("steam.logout"); await refreshStatus(false); toast("Signed out."); }
+    catch (e) { toast(`Couldn't sign out: ${e.message}`, 4000, "err"); }
   });
+  on("btn-clear-webhook", "click", async () => {
+    try {
+      await ipc("integrations.webhook.save", { clear: true });
+      await refreshStatus(false);
+      toast("Webhook removed.", 2500, "ok");
+    } catch (e) { toast(`Couldn't remove the webhook: ${e.message}`, 4000, "err"); }
+  });
+  on("btn-test-webhook", "click", async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      await ipc("integrations.webhook.test");
+      toast("Test message sent. Check your Discord channel.", 3500, "ok");
+    } catch (err) { toast(`Discord refused it: ${err.message}`, 5000, "err"); }
+    finally { btn.disabled = false; }
+  });
+  on("btn-browse-out", "click", () => browseInto("output_dir", "folder"));
+  on("btn-browse-archive", "click", () => browseInto("archive_root", "archive"));
+  on("btn-browse-csgo", "click", () => window.browseCsgoDir());
+  on("btn-recheck-deps", "click", async () => {
+    try { await refreshStatus(false); renderHighlights(); toast("Checked again."); }
+    catch (e) { toast(`Couldn't check: ${e.message}`, 4000, "err"); }
+  });
+  on("btn-check-updates", "click", checkForUpdates);
+  on("btn-reset-settings", "click", async () => {
+    if (!(await askConfirm({ title: "Reset all settings?", text: "Everything on these pages goes back to how it was at first. Your clips, demos and sign-in stay.", yes: "Reset", danger: true }))) return;
+    try {
+      const res = await ipc("settings.reset");
+      state.status.settings = res.settings;
+      await refreshStatus(true);
+      toast("Settings reset.", 2500, "ok");
+      if (state.demosScanned > 0) refetchHighlightsInstant();
+    } catch (e) { toast(`Couldn't reset: ${e.message}`, 5000, "err"); }
+  });
+
+  // Dropping .dem files anywhere on the window
+  window.addEventListener("dragover", (e) => { e.preventDefault(); if (e.dataTransfer?.types?.includes("Files")) $("drop-overlay").classList.remove("hidden"); });
+  window.addEventListener("dragleave", (e) => { if (e.relatedTarget === null) $("drop-overlay").classList.add("hidden"); });
   window.addEventListener("drop", (e) => {
     e.preventDefault();
     $("drop-overlay").classList.add("hidden");
     const files = Array.from(e.dataTransfer?.files || []);
-    if (files.length && window.chrome.webview.postMessageWithAdditionalObjects) {
-      window.chrome.webview.postMessageWithAdditionalObjects("drop", files);
-    }
+    if (files.length && window.chrome.webview.postMessageWithAdditionalObjects) window.chrome.webview.postMessageWithAdditionalObjects("drop", files);
   });
 
-  // Keyboard shortcuts (Esc close modal, Space play/pause, Ctrl+F search, Delete clip)
-  window.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") {
-      if (!$("modal-qr").classList.contains("hidden")) {
-        stopPolling("qrPolling");
-        if (state.qrCloseTimer) { clearTimeout(state.qrCloseTimer); state.qrCloseTimer = null; }
-        closeModalEl("modal-qr");
-        return;
-      }
-      if (!$("modal-cs2").classList.contains("hidden")) { clearRenderAcquisition(); closeModalEl("modal-cs2"); return; }
-      if (!$("modal-vault-bulk").classList.contains("hidden")) { closeModalEl("modal-vault-bulk"); return; }
-      if (!$("modal-setup").classList.contains("hidden")) { closeModalEl("modal-setup"); return; }
-      if (!$("warnings-popover").classList.contains("hidden")) { $("warnings-popover").classList.add("hidden"); return; }
-    }
-    if (isAnyModalOpen()) return;
-    const tag = (document.activeElement?.tagName || "").toLowerCase();
-    const typing = tag === "input" || tag === "textarea" || tag === "select";
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
-      e.preventDefault();
-      if ($("view-clips").classList.contains("active")) $("inp-clip-search").focus();
-      else {
-        document.querySelector('.tab[data-tab="highlights"]').click();
-        $("inp-search").focus();
-      }
-      return;
-    }
-    if (typing) return;
-    const clipsActive = $("view-clips").classList.contains("active");
-    if (e.code === "Space" && clipsActive && state.selectedClip) {
-      e.preventDefault();
-      const v = $("clip-video");
-      if (v.paused) v.play(); else v.pause();
-    } else if (e.key === "Delete" && clipsActive && state.selectedClip) {
-      $("btn-delete-clip").click();
-    }
-  });
+  window.addEventListener("keydown", onGlobalKey);
+}
 
-  $("cfg-quality").addEventListener("input", (e) => ($("val-quality").textContent = e.target.value));
-  $("cfg-blur_amount").addEventListener("input", (e) => ($("val-blur_amount").textContent = Number(e.target.value).toFixed(2)));
-  $("cfg-flash_opacity").addEventListener("input", (e) => ($("val-flash_opacity").textContent = Number(e.target.value).toFixed(2)));
-  $("cfg-blur").addEventListener("change", syncDependentSettings);
-  $("cfg-keep_cs2_open").addEventListener("change", syncDependentSettings);
-  $("cfg-auto_sync_enabled").addEventListener("change", syncDependentSettings);
-  $("cfg-gsi_enabled").addEventListener("change", syncDependentSettings);
-  $("btn-save-webhook").addEventListener("click", async () => {
-    try {
-      const maxMb = parseInt($("cfg-discord_webhook_max_mb").value || "20", 10);
-      const res = await ipc("integrations.webhook.save", {
-        url: $("sec-discord_webhook_url").value,
-        max_mb: Number.isFinite(maxMb) ? maxMb : 20,
-        auto_post: $("cfg-discord_webhook_auto_post").checked,
-      });
-      $("sec-discord_webhook_url").value = "";
-      if (state.status?.settings) {
-        state.status.settings.discord_webhook_max_mb = res.discord_webhook_max_mb;
-        state.status.settings.discord_webhook_auto_post = res.discord_webhook_auto_post;
-      }
-      await refreshStatus(false);
-      toast("Discord webhook saved.", 2500, "ok");
-    } catch (e) { toast(`Couldn't save the webhook: ${e.message}`, 5000, "err"); }
-  });
-  $("btn-clear-webhook").addEventListener("click", async () => {
-    try {
-      await ipc("integrations.webhook.save", { clear: true });
-      $("sec-discord_webhook_url").value = "";
-      await refreshStatus(false);
-      toast("Discord webhook cleared.", 2500, "ok");
-    } catch (e) { toast(`Couldn't clear the webhook: ${e.message}`, 4000, "err"); }
-  });
-  $("btn-test-webhook").addEventListener("click", async () => {
-    const btn = $("btn-test-webhook");
-    btn.disabled = true;
-    try {
-      await ipc("integrations.webhook.test");
-      toast("Webhook test message sent.", 3000, "ok");
-    } catch (e) { toast(`Test failed: ${e.message}`, 5000, "err"); }
-    finally { btn.disabled = false; }
-  });
-  $("view-settings").addEventListener("input", updateSettingsDirty);
-  $("view-settings").addEventListener("change", updateSettingsDirty);
-  $("btn-save-settings").addEventListener("click", async () => {
-    const pErr = proxyUrlError();
-    if (pErr) { toast(pErr, 5000, "err"); $("cfg-proxy_url").focus(); return; }
-    const prevOutDir = state.status?.settings?.output_dir || "";
-    const payload = collectSettingsForm();
-    payload.scan_limit = parseInt($("sel-scan-limit").value || "20", 10);
-    payload.min_kills = parseInt($("sel-min-kills").value || "3", 10);
-    try {
-      const res = await ipc("settings.save", payload);
-      state.status.settings = res.settings;
-      populateSettingsForm(res.settings);
-      toast("Settings saved.", 2500, "ok");
-      refreshGsiStatus();
-      if (res.settings.output_dir !== prevOutDir) refreshClips();
-      if (state.demosScanned > 0) refetchHighlightsInstant();
-    } catch (e) {
-      toast(`Couldn't save: ${e.message}`, 5000, "err");
-    }
-  });
-  $("btn-reset-settings").addEventListener("click", async () => {
-    if (!confirm("Reset settings to defaults?")) return;
-    try {
-      const res = await ipc("settings.reset");
-      state.status.settings = res.settings;
-      $("sel-scan-limit").value = String(res.settings.scan_limit || 20);
-      $("sel-min-kills").value = String(res.settings.min_kills || 3);
-      state.minKills = res.settings.min_kills || 3;
-      populateSettingsForm(res.settings);
-      toast("Reset to defaults.", 2500, "ok");
-      if (state.demosScanned > 0) refetchHighlightsInstant();
-    } catch (e) {
-      toast(`Couldn't reset: ${e.message}`, 5000, "err");
-    }
-  });
-  $("btn-browse-out").addEventListener("click", async () => {
-    try {
-      const res = await ipc("dialog.browse", { mode: "folder", initial_dir: $("cfg-output_dir").value });
-      if (res.result) { $("cfg-output_dir").value = res.result; updateSettingsDirty(); }
-    } catch (e) { toast(`Couldn't open the folder picker: ${e.message}`, 4000, "err"); }
-  });
-  $("btn-browse-csgo").addEventListener("click", async () => {
-    try {
-      const res = await ipc("dialog.browse", { mode: "csgo" });
-      if (res.result) { $("cfg-csgo_dir_override").value = res.result; updateSettingsDirty(); await refreshStatus(false); }
-    } catch (e) { toast(`Couldn't open the folder picker: ${e.message}`, 4000, "err"); }
-  });
-  $("btn-browse-archive").addEventListener("click", async () => {
-    try {
-      const res = await ipc("dialog.browse", { mode: "archive", initial_dir: $("cfg-archive_root").value });
-      if (res.result) { $("cfg-archive_root").value = res.result; updateSettingsDirty(); }
-    } catch (e) { toast(`Couldn't open the folder picker: ${e.message}`, 4000, "err"); }
-  });
+function onGlobalKey(e) {
+  const modal = openModalId();
+  if (modal) {
+    if (e.key === "Escape") dismissModal(modal);
+    if (e.key === "Tab") keepFocusInside($(modal), e);
+    return;
+  }
+  const clipsOpen = $("view-clips").classList.contains("active");
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+    e.preventDefault();
+    if (!clipsOpen) activateTab("highlights");
+    if (!clipsOpen) { state.showBest = true; renderHighlights(); }
+    $(clipsOpen ? "inp-clip-search" : "inp-search").focus();
+    return;
+  }
+  // Space and Delete belong to whatever control has the focus.
+  const busy = document.activeElement?.closest?.("input, textarea, select, video, button:not(.clip-row), a");
+  if (busy || !clipsOpen || !state.selectedClip) return;
+  if (e.code === "Space") {
+    e.preventDefault();
+    const v = $("clip-video");
+    if (v.paused) v.play().catch(() => {}); else v.pause();
+  } else if (e.key === "Delete") deleteClip();
+}
+
+function keepFocusInside(box, e) {
+  const items = Array.from(box.querySelectorAll("button:not(:disabled), input:not(:disabled)")).filter((el) => el.offsetParent);
+  if (!items.length) return;
+  const first = items[0], last = items[items.length - 1];
+  if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
 }
 
 init();
-

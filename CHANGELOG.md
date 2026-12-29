@@ -5,8 +5,27 @@ All notable changes across the full evolution of **ClipSharp**, from the initial
 ---
 
 ## [Unreleased]
+### Redesign (2026-12-23)
+- **Clearer look:** the familiar dark and amber design, without badges and boxes, and with full-word buttons.
+- **Three-step first start** that checks CS2, installs the video tools and adds your matches. It says that replays are moved to the archive before doing it.
+- **Demos** rows open in place: kills, versions with an explanation, clip length. Arrow keys, Enter and Space work in the list.
+- **Steam starts by itself** when you render with Steam closed.
+- **Settings save themselves.** A refused value goes back and says why.
+- **Fixed:** the first round was missing from every match's CoachSharp stats; a match CS2 downloaded twice was listed twice; unreadable demos were skipped silently; broken settings files were lost (now kept as `settings.json.bad`); install buttons could stay locked; "Render finished" appeared even when clips failed; Space on a button in Exports also played the video.
 
 ### Added
+- **Renders use a temporary copy of your CS2 settings:** CS2 reads and writes that copy (`USRLOCALCSGO`), so a crash mid-render can no longer leave your video settings or convars changed. The old backup stays as a safety net.
+- **ReShade looks** (off by default): **Crisp** or **Warm film**, applied to the game picture and not the HUD. Install ReShade in Setup (pinned downloads, SHA-256 checked; HLAE is installed too if missing). It loads from ClipSharp's own folder through HLAE, so nothing is added to the game, and it works on the current CS2 version only. MSAA is swapped for CMAA2 while it is on.
+- **HLAE for saved CS2 versions:** hiding the spectator bar and ReShade now work on old demos too. Saved versions 1.41.4.1, 1.41.6.7 and 1.42.0.1 get a matching pinned HLAE release, downloaded the first time it is needed; after a render on the current version, that HLAE is kept for later.
+- **Player voices** setting (on by default) to keep or drop voice chat in clips. It only appears when a listed demo contains voice (Valve matchmaking demos don't), and it has not been heard working on such a demo yet.
+- **Input overlay (Keys):** each render writes the watched player's keys and clicks to `<clip>.keys.json`. The **Keys** button in Exports shows them on the video. With it on, Copy, 20/50 MB and Discord send a `_keys` copy with the board drawn in; the clip itself is not changed. Clips rendered earlier have no keys.
+
+### Changed
+- **No network or frame-time readouts in clips:** every render turns off CS2's frame-time, ping, packet-loss and connection graphs. Your own settings are restored after the render.
+
+
+### Added
+- **Hide spectator bar (off by default):** removes the spectated player's name, avatar and weapon bar, so clips look like live play. CS2 is launched through HLAE (installed from Setup, SHA-256 checked) and restyled with `mirv_panorama`; no game file is changed and `-insecure` is always set. Works on the current CS2 version only. If HLAE fails to start CS2, the clip is recorded without it.
 - **Spray Pattern telemetry & ideal CS2 `1.41.9.0` overlays (`COACH → Spray Pattern`, commits `54d4a8d`, `4268168`):** single-pass capture of `EyeAngles` pull-down & horizontal compensation relative to bullet `#1` (bullets `1–15`, flicks `>22°` filtered) plus per-bullet hits in `WeaponCoachingStats.SprayBuckets` (backwards-compatible SQLite JSON, zero schema migration). Interactive 2D pull-down path plot, bullet hit-rate bar chart, weapon selector pills, click-through from `Weapons` table rows, standalone reference viewing (`★`), `Ideal` toggle, `1–N / Full Mag` toggle, `Avg err` pill (B2–10), and `Δ↓` per-bullet error deltas using measured CS2 `1.41.9.0` degree curves (`AK-47`, `M4A1-S`, `M4A4`, source: `imbaboost.com/tools/cs2-recoil-patterns`).
 - **Expandable Coach metric inspector & dot-plot trends (commits `3bbb763`, `b0b6f1e`):** clicking any of the 8 macro KPIs or 6 pillars expands a plain-English definition, target scale, exact formula (`CoachingEngine.cs`), improvement tips, dot-plot chart, and up to 10 recent match chips (or period totals for Utility/Opening). Replaced stretched SVG sparkline circles with non-distorted round HTML `.spark-dot` plots, instant zero-lag `#spark-tooltip` HUD cards with proximity X-axis scrubbing (full 10-stat match grid), and an `⤢ Expand` toggle promoting a 6-chart `118px` Trends layout (`Score`, `ADR`, `Strafe%`, `HS%`, `Pre-aim`, `TTD`) with avg line, `min/avg/max`, W/L strip, and date ticks.
 - **Minimize to Tray window button & full-exit `X` (commit `4a78b72`):** added 4th top-bar button (`#btn-win-tray`, `window.minimizeToTray` → `HideToBackground()`) and widened `.resize-top` clearance to `174px`. Removed the `AutoSyncEnabled || LaunchOnBoot` tray redirect from `WM_CLOSE`, so `X` / `Alt+F4` always closes the `.exe` fully (still prompts during active renders).
@@ -19,6 +38,8 @@ All notable changes across the full evolution of **ClipSharp**, from the initial
 - **Coach date ranges:** the Coach tab gets a date-range picker (All time, Today, Last 7/14/30 days, Last 3/6/12 months, This week, This month, Last month, This year, Custom From/Until). The header shows the match count, the total in range, and the first and last match dates. The "All" match limit now covers up to 5000 matches instead of 200.
 
 ### Fixed
+- End-of-match cards, killfeed and other interface animations now play at real speed. CS2 runs its interface on the wall clock while a movie renders slower than real time, so it came out about 3x too fast and varied per render. ClipSharp now records through HLAE whenever it is installed and ties the interface clock to the movie frame rate (`mirv_fix time`). Gameplay speed was never affected. Without HLAE the old speed remains and the log says so.
+- A clip whose last kill ends the match now runs 7 s past it (or to the end of the demo), so all five cards can be read.
 - **Clip player and thumbnails:** Exports pointed at `*.cs2clipper.local` while the app serves `*.clipsharp.local`, so clips and thumbnails never loaded. Both now use the same constants, with a test.
 - **Repair Hardlinks could duplicate the live game:** it chose the copy to keep by name and could move snapshots off the files shared with live CS2. It now keeps the copy that stays on disk anyway, relinks builds that lost that link (live files of 1 MiB and up), and only runs while Steam is idle.
 - **Demo Vault data loss:** a ledger error after the raw demo was deleted also rolled back the archive. Everything that can fail now runs before the deletion.

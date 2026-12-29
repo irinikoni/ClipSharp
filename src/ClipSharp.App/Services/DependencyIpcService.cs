@@ -16,7 +16,8 @@ internal sealed class DependencyIpcService
     internal JsonObject StartInstall(JsonElement args)
     {
         var mode = args.ValueKind == JsonValueKind.Object && args.TryGetProperty("mode", out var m) ? m.GetString() ?? "blur" : "blur";
-        var started = _registry.Dependencies.TryStartInstall(mode, out _);
+        var started = _registry.Dependencies.TryStartInstall(mode, out var worker);
+        if (started) _ = worker.ContinueWith(_ => _registry.TuneHardware(), TaskScheduler.Default);
         return new JsonObject { ["started"] = started, ["already_running"] = !started };
     }
 

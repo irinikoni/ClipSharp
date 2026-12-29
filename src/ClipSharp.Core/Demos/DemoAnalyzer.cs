@@ -36,6 +36,9 @@ public sealed class DemoAnalyzer
         double tickRate = CsDemoParser.TickRate > 0 ? CsDemoParser.TickRate : 64.0;
         var coach = new CoachingTelemetryAccumulator();
 
+        var hasVoice = false;
+        parser.PacketEvents.SvcVoiceData += _ => hasVoice = true;
+
         parser.PacketEvents.SvcServerInfo += e =>
         {
             if (e.HasTickInterval && e.TickInterval > 0.001f && e.TickInterval < 0.1f)
@@ -147,6 +150,9 @@ public sealed class DemoAnalyzer
             clutchWonBySteam.Clear();
             lastKillTick = null;
             coach.ResetMatch();
+            // CS2 sends this right after round 1's freeze time ended, so put the players back in the round.
+            // Without it the first pistol round was missing from every match.
+            if (freezeEndTick != null) coach.OnRoundFreezeEnd(parser.Players);
         };
 
         parser.Source1GameEvents.RoundFreezeEnd += e =>
@@ -314,8 +320,12 @@ public sealed class DemoAnalyzer
             MtimeStr: mtime.ToString("yyyy-MM-dd HH:mm"),
             Players: playersBySteamId.Values.OrderBy(p => p.SpecSlot).ToList(),
             Rounds: rounds,
-            PlayerStats: playerStats);
+            PlayerStats: playerStats,
+            HasVoice: hasVoice);
     }
+
+    /// <summary>The last of the five player cards is up 3.8 s after the match ends; the rest is time to read them.</summary>
+    private const double EndOfMatchSec = 7.0;
 
     public static List<HighlightItem> ExtractHighlights(
         ParsedMatch match,
@@ -330,6 +340,8 @@ public sealed class DemoAnalyzer
         var list = new List<HighlightItem>();
         double tr = match.TickRate > 0 ? match.TickRate : 64.0;
         var playerBySid = match.Players.Where(p => p.SteamId64 != 0).ToDictionary(p => p.SteamId64);
+
+        int? matchEndTick = match.Rounds.Count > 0 ? match.Rounds.Max(x => x.EndTick) : null;
 
         foreach (var r in match.Rounds)
         {
@@ -383,6 +395,12 @@ public sealed class DemoAnalyzer
                 // Smart action-based dynamic lead/tail + dead-time cluster segmentation
                 var (startTick, endTick, segments, hasCut) = ComputeSmartBounds(
                     klist, roundActions, sid, floorTick, r.EndTick, tr, leadSec, tailSec, smartTrim, autoCutDeadTime);
+                if (matchEndTick is { } matchEnd && endTick >= matchEnd)
+                {
+                    // The clip already runs into the end-of-match screen, so show all of it.
+                    endTick = Math.Max(endTick, Math.Min(matchEnd + (int)(EndOfMatchSec * tr), match.PlaybackTicks));
+                    segments[^1] = segments[^1] with { EndTick = endTick };
+                }
                 double estDur = Math.Round(segments.Sum(seg => (seg.EndTick - seg.StartTick) / tr), 1);
 
                 int specialWeapons = klist.Count(k =>
@@ -413,6 +431,7 @@ public sealed class DemoAnalyzer
                     Map = match.MapName,
                     MapDisplay = match.MapDisplay,
                     NetworkProtocol = match.NetworkProtocol,
+                    HasVoice = match.HasVoice,
                     ProtocolStatus = protocolStatus,
                     Mtime = match.MtimeUnix,
                     MtimeStr = match.MtimeStr,
@@ -662,6 +681,7 @@ public sealed class DemoAnalyzer
             Map = h.Map,
             MapDisplay = h.MapDisplay,
             NetworkProtocol = h.NetworkProtocol,
+            HasVoice = h.HasVoice,
             ProtocolStatus = h.ProtocolStatus,
             Mtime = h.Mtime,
             MtimeStr = h.MtimeStr,

@@ -385,7 +385,7 @@ public sealed partial class MainWindow : IDisposable
                 hInstance = hInst,
                 hIcon = _iconLarge,
                 hIconSm = _iconSmall,
-                hbrBackground = CreateSolidBrush(0x00151211), // #111215 BGR
+                hbrBackground = CreateSolidBrush(0x001F2933), // #33291F BGR
                 lpszClassName = pClass,
             };
             RegisterClassExW(ref wc);
@@ -490,10 +490,10 @@ public sealed partial class MainWindow : IDisposable
             DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
             int round = DWMWCP_ROUND;
             DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int));
-            // COLORREF is 0x00BBGGRR: #2a303d border, #161920 caption
-            int border = 0x003D302A;
+            // COLORREF is 0x00BBGGRR: #4A3C2E border, #281F17 caption
+            int border = 0x002E3C4A;
             DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref border, sizeof(int));
-            int caption = 0x00201916;
+            int caption = 0x00171F28;
             DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, ref caption, sizeof(int));
         }
         catch { }
@@ -562,11 +562,14 @@ public sealed partial class MainWindow : IDisposable
             AppLog.Error($"WebView2 init error: {err}");
             PostUi(() =>
             {
-                NativeDialogs.ShowMessageBox(
+                var answer = NativeDialogs.ShowMessageBox(
                     _hwnd,
-                    $"Microsoft Edge WebView2 Runtime is required to display ClipSharp.\n\n{err}\n\nInstall it from:\nhttps://developer.microsoft.com/microsoft-edge/webview2/",
-                    "WebView2 Runtime Missing",
-                    NativeDialogs.MB_OK | NativeDialogs.MB_ICONERROR);
+                    "ClipSharp needs Microsoft Edge WebView2 to show its window, and it didn't start.\n\n" +
+                    $"Open Microsoft's download page now? Install the \"Evergreen Bootstrapper\", then start ClipSharp again.\n\n{err}",
+                    "ClipSharp",
+                    NativeDialogs.MB_OKCANCEL | NativeDialogs.MB_ICONWARNING);
+                if (answer == NativeDialogs.IDOK)
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://developer.microsoft.com/microsoft-edge/webview2/") { UseShellExecute = true });
                 if (_bridge.CurrentSettings.AutoSyncEnabled || _bridge.CurrentSettings.LaunchOnBoot)
                     HideToBackground();
                 else

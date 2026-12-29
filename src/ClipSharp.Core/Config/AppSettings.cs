@@ -49,9 +49,12 @@ public sealed class AppSettings
     [JsonPropertyName("real_avatars")] public bool RealAvatars { get; set; } = true;
     [JsonPropertyName("match_crosshair")] public bool MatchCrosshair { get; set; } = true;
     [JsonPropertyName("show_loadout")] public bool ShowLoadout { get; set; } = true;
+    [JsonPropertyName("hide_spec_panel")] public bool HideSpecPanel { get; set; } = false;
     [JsonPropertyName("show_chat")] public bool ShowChat { get; set; } = true;
     [JsonPropertyName("show_build_info")] public bool ShowBuildInfo { get; set; } = false;
     [JsonPropertyName("team_hud_color")] public bool TeamHudColor { get; set; } = false;
+    [JsonPropertyName("reshade_look")] public string ReShadeLook { get; set; } = "";
+    [JsonPropertyName("player_voices")] public bool PlayerVoices { get; set; } = true;
     [JsonPropertyName("mute_music")] public bool MuteMusic { get; set; } = false;
 
     [JsonPropertyName("scan_limit")] public int ScanLimit { get; set; } = 20;
@@ -112,7 +115,11 @@ public sealed class AppSettings
     [JsonPropertyName("gsi_enabled")] public bool GsiEnabled { get; set; } = false;
     [JsonPropertyName("gsi_port")] public int GsiPort { get; set; } = 30077;
     [JsonPropertyName("discord_webhook_max_mb")] public int DiscordWebhookMaxMb { get; set; } = 20;
+    [JsonPropertyName("show_keys")] public bool ShowKeys { get; set; }
     [JsonPropertyName("discord_webhook_auto_post")] public bool DiscordWebhookAutoPost { get; set; } = false;
+
+    /// <summary>Set on a first run without FFmpeg: the graphics card can only be tested once Setup has installed it.</summary>
+    [JsonPropertyName("hardware_tuning_pending")] public bool HardwareTuningPending { get; set; }
 
     // Persistent window geometry
     [JsonPropertyName("window_left")] public int? WindowLeft { get; set; }

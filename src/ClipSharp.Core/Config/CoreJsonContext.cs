@@ -20,6 +20,7 @@ public sealed record TriageSummaryDto(
 
 [JsonSourceGenerationOptions(WriteIndented = false, DefaultIgnoreCondition = JsonIgnoreCondition.Never)]
 [JsonSerializable(typeof(AppSettings))]
+[JsonSerializable(typeof(ClipSharp.Core.Recording.InputTrack))]
 [JsonSerializable(typeof(SecretPayload))]
 [JsonSerializable(typeof(LegacyPackBlueprint))]
 [JsonSerializable(typeof(DepotManifestPair))]

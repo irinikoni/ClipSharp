@@ -79,6 +79,7 @@ internal sealed class DiscordWebhookService : IDisposable
         var fullPath = Path.Combine(_registry.CurrentSettings.OutputDir, name);
         var maxMb = Math.Clamp(_registry.CurrentSettings.DiscordWebhookMaxMb, 1, 100);
         var ff = _registry.Dependencies.FindFfmpeg();
+        fullPath = await InputOverlayShare.SourceAsync(ff, fullPath, _registry.CurrentSettings.ShowKeys, _shutdownCts.Token).ConfigureAwait(false);
         var result = await DiscordWebhookClient.SendClipAsync(url, fullPath, maxMb, ff, _shutdownCts.Token).ConfigureAwait(false);
         return new JsonObject
         {
@@ -122,7 +123,8 @@ internal sealed class DiscordWebhookService : IDisposable
                 if (ct.IsCancellationRequested) break;
                 try
                 {
-                    await DiscordWebhookClient.SendClipAsync(url, file, maxMb, ff, ct).ConfigureAwait(false);
+                    var shared = await InputOverlayShare.SourceAsync(ff, file, settings.ShowKeys, ct).ConfigureAwait(false);
+                    await DiscordWebhookClient.SendClipAsync(url, shared, maxMb, ff, ct).ConfigureAwait(false);
                     sent++;
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }

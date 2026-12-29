@@ -555,6 +555,11 @@ internal sealed class CoachingTelemetryAccumulator
             bool hasTeam = _playerTeam.TryGetValue(sid, out var team);
             SideMatchStats? side = hasTeam ? GetSide(s, team) : null;
             if (side != null) side.Rounds++;
+            if (hasTeam)
+            {
+                s.RoundLog.RemoveAll(x => x.Round == _roundNum);
+                s.RoundLog.Add(new RoundResult(_roundNum, team == winnerTeam, team));
+            }
             if (hasTeam && team == winnerTeam)
             {
                 s.RoundsWon++;

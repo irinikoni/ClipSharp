@@ -1,7 +1,7 @@
 {
   "pack_id": "2024",
   "display_name": "2024 Legacy Pack",
-  "era_description": "Covers 2024 CS2 demos (Armory / late-2024 era). Shares pre-AnimGraph 2 assets with the 2025 pack when both are installed.",
+  "era_description": "For demos from 2024. Shares files with the 2025 version if you have both.",
   "anchor_protocol": 14030,
   "anchor_manifests": {
     "2347770": "",

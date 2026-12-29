@@ -29,6 +29,8 @@ internal sealed class ScanService : IAppWorker
     private int _scanTotal;
     private string _scanMessage = "Idle";
     private string? _scanError;
+    // Demos that could not be read, by path. Guarded by _scanGate; shown in the UI so they don't just go missing.
+    private readonly HashSet<string> _unreadable = new(StringComparer.OrdinalIgnoreCase);
     private const int MaxParsedCacheEntries = 64;
     private readonly Dictionary<string, (long Size, long MtimeTicks, bool IncludeWarmup, ParsedMatch Match)> _parsedCache = new(StringComparer.OrdinalIgnoreCase);
     // Demos parsed this session but older than everything the full cache holds. Remembering them
@@ -343,13 +345,12 @@ internal sealed class ScanService : IAppWorker
                                     }
                                     catch (Exception lex) { AppLog.Warn($"Coaching stats save skipped for {fp}: {lex.Message}"); }
                                 }
-                                var cachedMatch = parsed.PlayerStats is { Count: > 0 }
-                                    ? parsed with { PlayerStats = null }
-                                    : parsed;
+                                var cachedMatch = MatchRounds.KeepOnlyRoundLogs(parsed);
                                 lock (_scanGate)
                                 {
                                     _parsedCache[fp] = (fi.Length, fi.LastWriteTimeUtc.Ticks, incWarmup, cachedMatch);
                                     _evictedParses.Remove(fp);
+                                    _unreadable.Remove(fp);
                                     while (_parsedCache.Count > MaxParsedCacheEntries)
                                     {
                                         var victim = PickEvictionVictim(_parsedCache.Select(kv => (kv.Key, PlayedAt(kv.Value.Match))));
@@ -361,7 +362,11 @@ internal sealed class ScanService : IAppWorker
                             catch (OperationCanceledException) when (itemCt.IsCancellationRequested) { throw; }
                             catch (Exception ex)
                             {
-                                lock (_scanGate) _parsedCache.Remove(fp);
+                                lock (_scanGate)
+                                {
+                                    _parsedCache.Remove(fp);
+                                    _unreadable.Add(fp);
+                                }
                                 AppLog.Warn($"Failed to parse {fp}: {ex.Message}");
                             }
                             finally
@@ -461,7 +466,7 @@ internal sealed class ScanService : IAppWorker
         }
 
         List<ParsedMatch> matches;
-        bool running; int done; int total; string msg; int hiddenOlder;
+        bool running; int done; int total; string msg; int hiddenOlder; int failed;
         lock (_scanGate)
         {
             running = _scanRunning; done = _scanDone; total = _scanTotal; msg = _scanMessage;
@@ -469,6 +474,7 @@ internal sealed class ScanService : IAppWorker
                 _parsedCache.Remove(stale);
             matches = _parsedCache.Values.Select(v => v.Match).ToList();
             hiddenOlder = _evictedParses.Keys.Count(File.Exists);
+            failed = _unreadable.Count(File.Exists);
         }
 
         IReadOnlyCollection<ulong>? filterSids = null;
@@ -485,9 +491,19 @@ internal sealed class ScanService : IAppWorker
         var protoStatusCache = new Dictionary<int, string>();
 
         var demosArr = new JsonArray();
-        foreach (var m in matches)
+        // CS2 sometimes downloads one match twice under two names; list its rounds once.
+        foreach (var m in matches.OrderBy(m => m.MatchId, StringComparer.Ordinal).DistinctBy(m => (m.MapName, m.PlaybackTicks, m.Rounds.Count, Sum: m.Players.Aggregate(0UL, (s, p) => s ^ p.SteamId64))))
         {
-            IpcJson.AddObj(demosArr, new JsonObject { ["path"] = m.DemoPath, ["map"] = m.MapName, ["protocol"] = m.NetworkProtocol, ["mtime"] = m.MtimeUnix });
+            // The rounds are shown from one side: the chosen player, or you when everyone is listed.
+            var viewer = m.Players.FirstOrDefault(p => !p.IsBot && (filterSids ?? localSids).Contains(p.SteamId64))?.SteamId64 ?? 0;
+            var roundsArr = new JsonArray();
+            foreach (var r in MatchRounds.For(m, viewer))
+                IpcJson.AddObj(roundsArr, new JsonObject { ["n"] = r.Round, ["k"] = r.Kills, ["d"] = r.Died, ["w"] = r.Won, ["s"] = r.Side });
+            IpcJson.AddObj(demosArr, new JsonObject
+            {
+                ["path"] = m.DemoPath, ["map"] = m.MapName, ["protocol"] = m.NetworkProtocol, ["mtime"] = m.MtimeUnix,
+                ["match_id"] = m.MatchId, ["map_display"] = m.MapDisplay, ["mtime_str"] = m.MtimeStr, ["has_viewer"] = viewer != 0, ["rounds"] = roundsArr,
+            });
             var protoKey = m.NetworkProtocol ?? 0;
             if (!protoStatusCache.TryGetValue(protoKey, out var protoStatus))
             {
@@ -557,7 +573,7 @@ internal sealed class ScanService : IAppWorker
 
         return new JsonObject
         {
-            ["scan"] = new JsonObject { ["running"] = running, ["done"] = done, ["total"] = total, ["message"] = msg, ["hidden_older"] = hiddenOlder },
+            ["scan"] = new JsonObject { ["running"] = running, ["done"] = done, ["total"] = total, ["message"] = msg, ["hidden_older"] = hiddenOlder, ["failed"] = failed },
             ["demos"] = demosArr,
             ["highlights"] = JsonSerializer.SerializeToNode(sortedHl, CoreJsonContext.Default.ListHighlightItem),
             ["nudges"] = JsonSerializer.SerializeToNode(_registry.Settings.Current.HighlightNudges, CoreJsonContext.Default.DictionaryStringHighlightNudge),

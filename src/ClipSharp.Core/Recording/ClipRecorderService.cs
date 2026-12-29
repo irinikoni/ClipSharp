@@ -26,7 +26,8 @@ public sealed class RenderRequestItem
 public sealed record CaptureEncodeResult(
     string OutputPath,
     string? RawCapturePath,
-    double TrimS);
+    double TrimS,
+    double? TimelineStartTick = null);
 
 internal sealed class Cs2CleanupException : InvalidOperationException
 {
@@ -73,6 +74,36 @@ public sealed partial class ClipRecorderService
         return false;
     }
 
+    /// <summary>Writes the keys layer next to a clip. It is extra: it never fails a render.</summary>
+    private static async Task SaveInputTrackAsync(
+        HighlightItem h, List<ClipSpan> spans, double rate, double slowdown, string clipPath,
+        Action<string>? log, CancellationToken ct)
+    {
+        try
+        {
+            if (spans.Count == 0)
+            {
+                log?.Invoke("No keys layer for this clip: its timing in the demo is not certain.");
+                return;
+            }
+            var samples = await InputTrackReader.ReadAsync(
+                h.DemoPath, h.PlayerSteamId64,
+                (int)spans.Min(x => x.FirstTick) - (int)rate,
+                (int)spans.Max(x => x.FirstTick + x.Seconds * rate) + 1, ct);
+            if (samples.Count == 0)
+            {
+                log?.Invoke("No keys layer for this clip: the demo has no input data for this player.");
+                return;
+            }
+            InputTrackBuilder.Build(samples, spans, rate, slowdown).Save(clipPath);
+            log?.Invoke("Saved the keys layer.");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log?.Invoke($"No keys layer for this clip: {ex.Message}");
+        }
+    }
+
     public static List<string> BuildConvarList(AppSettings s)
     {
         var cmds = new List<string>
@@ -115,6 +146,13 @@ public sealed partial class ClipRecorderService
             FormattableString.Invariant($"tv_nochat {(s.ShowChat ? 0 : 1)}"),
             FormattableString.Invariant($"r_show_build_info {(s.ShowBuildInfo ? 1 : 0)}"),
             "demo_ui_mode 0",
+            FormattableString.Invariant($"tv_listen_voice_indices {(s.PlayerVoices ? -1 : 0)}"),
+            FormattableString.Invariant($"tv_listen_voice_indices_h {(s.PlayerVoices ? -1 : 0)}"),
+            "cl_hud_telemetry_frametime_show 0",
+            "cl_hud_telemetry_ping_show 0",
+            "cl_hud_telemetry_net_misdelivery_show 0",
+            "cl_hud_telemetry_net_quality_graph_show 0",
+            "cl_hud_telemetry_serverrecvmargin_graph_show 0",
             FormattableString.Invariant($"cl_teamid_overhead_mode {s.OverheadMode}"),
             FormattableString.Invariant($"cl_show_observer_crosshair {(s.MatchCrosshair ? 2 : 0)}"),
             FormattableString.Invariant($"cl_showloadout {(s.ShowLoadout ? 1 : 0)}"),
@@ -127,6 +165,9 @@ public sealed partial class ClipRecorderService
             cmds.Add("cl_hide_avatar_images 0");
         if (s.MuteMusic)
             cmds.AddRange(["snd_mvp_volume 0", "snd_roundend_volume 0"]);
+        if (s.HideSpecPanel)
+            cmds.AddRange(Cs2Launcher.HideSpectatorPanelCommands);
+        cmds.AddRange(Cs2Launcher.UiClockCommands(s.Fps));
 
         return cmds;
     }
@@ -286,7 +327,8 @@ public sealed partial class ClipRecorderService
         EncoderInfo? preProbedEncoder,
         Action<string>? log,
         CancellationToken ct,
-        bool closeCs2AfterCapture = false)
+        bool closeCs2AfterCapture = false,
+        double? cachedTimelineStartTick = null)
     {
         var steamPath = SteamEnvironment.FindSteamPath() ?? throw new InvalidOperationException("Steam installation not found.");
         var overrideDir = string.IsNullOrWhiteSpace(baseSettings.CsgoDirOverride) ? null : baseSettings.CsgoDirOverride;
@@ -326,6 +368,10 @@ public sealed partial class ClipRecorderService
         var workDir = Path.Combine(Path.GetTempPath(), $"cs2clip_{Guid.NewGuid():N}");
         Directory.CreateDirectory(workDir);
         var segmentsAlreadyCut = false;
+        // Which demo tick each part of the clip starts on; empty when the timeline is not reliable.
+        var spans = new List<ClipSpan>();
+        var rate = h.TickRate > 0 ? h.TickRate : 64.0;
+        double? origin = null;
 
         try
         {
@@ -334,6 +380,7 @@ public sealed partial class ClipRecorderService
                 log?.Invoke($"Reusing the recording for '{variantId}' (no CS2 launch needed)...");
                 rawToUse = cachedRawPath;
                 trimS = cachedTrimS;
+                origin = cachedTimelineStartTick;
             }
             else
             {
@@ -366,6 +413,9 @@ public sealed partial class ClipRecorderService
                             }
                         }
                         captures.Add((segRaw, segTrim));
+                        var (partRaw, _) = await DiscordCompressor.ProbeDurationAndFpsAsync(ffmpeg, segRaw, ct);
+                        if (partRaw - segTrim is { } partSeconds && partSeconds > 0)
+                            spans.Add(new(segOrigin ?? seg.EndTick - partSeconds * rate, partSeconds));
                     }
                     rawToUse = Path.Combine(workDir, "clip_tight.mp4");
                     log?.Invoke($"Joining {captures.Count} recorded parts ({encoder.Label})...");
@@ -375,7 +425,7 @@ public sealed partial class ClipRecorderService
                 }
                 else
                 {
-                    (rawToUse, trimS, _) = await CaptureRawFromCs2Async(h, s, csgoDir, cs2Exe, cfgDir, ffmpeg, workDir, log, ct, sessionForCapture);
+                    (rawToUse, trimS, origin) = await CaptureRawFromCs2Async(h, s, csgoDir, cs2Exe, cfgDir, ffmpeg, workDir, log, ct, sessionForCapture);
                 }
                 // The raw clip now lives in workDir, so CS2 is no longer needed for this job. When no
                 // queued recording can reuse it, close it before the trim/blur/encode work starts.
@@ -392,6 +442,7 @@ public sealed partial class ClipRecorderService
 
             // Keep metadata for the uncut raw file even if this variant is subsequently stitched.
             rawTrimS = trimS;
+            var rawOrigin = origin;
 
             // #1 Dead-time jump-cut stitching if highlight contains >18s silent gap clusters
             if (!segmentsAlreadyCut && s.AutoCutDeadTime && h.Segments.Count > 1 && variantId != "slowmo")
@@ -399,6 +450,19 @@ public sealed partial class ClipRecorderService
                 var cutFile = Path.Combine(workDir, "clip_tight.mp4");
                 log?.Invoke($"Cutting the quiet time between {h.Segments.Count} groups of kills...");
                 await StitchSegmentsAsync(ffmpeg, rawToUse, trimS, h.StartTick, h.TickRate, h.Segments, cutFile, log, ct);
+                if (origin is { } first)
+                {
+                    foreach (var seg in h.Segments)
+                    {
+                        // Same cut points as StitchSegmentsAsync.
+                        var from = Math.Max(0.0, trimS + (seg.StartTick - h.StartTick) / rate);
+                        var to = Math.Max(from + 0.5, trimS + (seg.EndTick - h.StartTick) / rate);
+                        spans.Add(new(first + (from - trimS) * rate, to - from));
+                    }
+                    origin = null;
+                }
+                else spans.Clear();
+                segmentsAlreadyCut = true;
                 rawToUse = cutFile;
                 trimS = 0.0;
             }
@@ -491,6 +555,9 @@ public sealed partial class ClipRecorderService
             }
 
             log?.Invoke($"Saved: {outPath} ({new FileInfo(outPath).Length:N0} bytes)");
+            if (!segmentsAlreadyCut && origin is { } start && h.EndTick > start)
+                spans.Add(new(start, (h.EndTick - start) / rate));
+            await SaveInputTrackAsync(h, spans, rate, variantId == "slowmo" ? 2.0 : 1.0, outPath, log, ct);
 
             if (s.DiscordMb > 0)
             {
@@ -501,7 +568,7 @@ public sealed partial class ClipRecorderService
 
             // Rendered status and demo deletion are finalized by RenderQueueService only
             // after every requested variant/highlight for this match has completed.
-            return new CaptureEncodeResult(outPath, savedRawPath, rawTrimS);
+            return new CaptureEncodeResult(outPath, savedRawPath, rawTrimS, rawOrigin);
         }
         finally
         {

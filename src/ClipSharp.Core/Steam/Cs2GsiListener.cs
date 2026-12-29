@@ -77,6 +77,7 @@ public sealed class Cs2GsiListener : IDisposable
                 }
                 "data"
                 {
+                    "provider"              "1"
                     "map"                   "1"
                     "round"                 "1"
                     "player_id"             "1"

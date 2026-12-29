@@ -25,12 +25,12 @@ window.chrome.webview.addEventListener("message", (event) => {
     const q = msg.match_id || (msg.demo_path ? String(msg.demo_path).split(/[\\/]/).pop().replace(/\.dem$/i, "") : "");
     if (typeof activateTab === "function") activateTab("highlights");
     if (q) {
-      state.searchQuery = q;
-      const inp = $("inp-search");
-      if (inp) inp.value = q;
-      if (typeof renderHighlights === "function") renderHighlights();
+      // Matches still being read are found once the scan is done, because the id stays chosen.
+      state.showBest = false;
+      state.matchId = q;
+      if (state.matches.some((m) => m.match_id === q)) showMatch(q); else state.waitForMatch = q;
     }
-    toast(state.demosScanned === 0 ? "Scanning demos for this match." : `Filtered to ${q || "match"}.`, 3200, "ok");
+    toast(state.demosScanned === 0 ? "Looking for this match." : "Showing the match you opened from CoachSharp.", 3200, "ok");
     return;
   }
   if (msg.event_type === "suite:render_death_clip") {
@@ -40,7 +40,7 @@ window.chrome.webview.addEventListener("message", (event) => {
       if (typeof startRenderPolling === "function") startRenderPolling();
       toast(msg.message || "Making the death clip. About 10s, or 25s the first time.", 5000, "ok");
     } else if (msg.status === "restoring") {
-      toast(msg.message || "Restoring demo from vault...", 4500, "info");
+      toast(msg.message || "Unpacking the demo...", 4500, "info");
     } else {
       toast(msg.message || "Couldn't make the death clip.", 6000, "err");
     }
@@ -53,12 +53,10 @@ window.chrome.webview.addEventListener("message", (event) => {
   if (msg.event_type === "files_dropped") {
     if (msg.error) toast(`Couldn't add those files: ${msg.error}`, 5000, "err");
     else if (msg.added > 0) {
-      const skipNote = msg.skipped > 0 ? ` (${msg.skipped} skipped)` : "";
-      toast(`Added ${msg.added} dropped demo(s)${skipNote}.`, 4000, msg.skipped > 0 ? "info" : "ok");
-      startPolling("scanPolling", pollScanStatus, 400);
-    } else if (msg.skipped > 0) {
-      toast(`Skipped ${msg.skipped} unreadable demo file(s).`, 5000, "err");
-    }
+      toast(addedDemosText(msg.added, msg.skipped), 4000, msg.skipped > 0 ? "info" : "ok");
+      activateTab("highlights");
+      watchScan();
+    } else if (msg.skipped > 0) toast(addedDemosText(0, msg.skipped), 5000, "err");
     return;
   }
   if (!msg.id) return;
@@ -86,11 +84,19 @@ const state = {
   plan: null,
   demosScanned: 0,
   highlights: [],
+  matches: [],
+  matchId: null,
+  round: null,
+  showBest: false,
+  draft: new Map(),
   highlightIndex: new Map(),
   nudges: {},
   nudgeSeq: 0,
   selected: new Map(),
-  expanded: new Set(),
+  current: null,
+  setupSkipped: false,
+  firstScanPending: false,
+  foundNothing: false,
   activeFilter: "all",
   searchQuery: "",
   sortBy: "score",
@@ -110,14 +116,12 @@ const state = {
   retryAwaitingCs2: false,
   allClips: [],
   clipSearch: "",
-  settingsSnapshot: "",
   depInstalling: false,
   qrCloseTimer: null,
   lastModalFocus: null,
-  coachData: null,
-  coachSubtab: "weapons",
   coachDetected: false,
-  vaultBulk: null,
+  confirmResolve: null,
+  hiddenNotice: "",
 };
 
 const $ = (id) => document.getElementById(id);
@@ -138,7 +142,7 @@ function esc(s) {
 
 /* Overlap-safe polling: recursive setTimeout scheduled only after the previous
    run completes, so a slow IPC call can never stack concurrent executions. */
-function startPolling(key, fn, ms) {
+function startPolling(key, fn, ms, onGiveUp = null) {
   stopPolling(key);
   const p = { timer: null, inFlight: false, active: true, errors: 0 };
   state[key] = p;
@@ -152,7 +156,8 @@ function startPolling(key, fn, ms) {
       p.errors++;
       if (p.errors >= 3) {
         stopPolling(key);
-        toast(`Stopped checking in the background: ${e?.message || "no response"}`, 5000, "err");
+        if (onGiveUp) onGiveUp(e);
+        toast(`Lost track of the progress: ${e?.message || "no response"}`, 5000, "err");
         return;
       }
     }
@@ -196,24 +201,54 @@ function aliasesForSid(v) {
   return [];
 }
 
-function proxyUrlError() {
-  const v = $("cfg-proxy_url").value.trim();
-  if (!v) return null; // empty proxy setting is allowed
-  try {
-    const u = new URL(v);
-    if (u.protocol !== "https:" || !u.hostname)
-      return "Proxy URL must be a valid https:// URL with a host (or leave empty).";
-    return null;
-  } catch {
-    return "Proxy URL must be a valid https:// URL with a host (or leave empty).";
-  }
+function addedDemosText(added, skipped) {
+  const parts = [];
+  if (added > 0) parts.push(`Added ${plural(added, "demo")}.`);
+  if (skipped > 0) parts.push(`${plural(skipped, "file")} couldn't be read as a CS2 demo.`);
+  return parts.join(" ");
 }
 
+function plural(n, word, many = `${word}s`) {
+  return `${n} ${n === 1 ? word : many}`;
+}
+
+const MODALS = ["modal-confirm", "modal-qr", "modal-cs2"];
+function openModalId() {
+  return MODALS.find((id) => !$(id).classList.contains("hidden")) || null;
+}
 function isAnyModalOpen() {
-  return !($("modal-setup").classList.contains("hidden") &&
-    $("modal-qr").classList.contains("hidden") &&
-    $("modal-cs2").classList.contains("hidden") &&
-    $("modal-vault-bulk").classList.contains("hidden"));
+  return openModalId() !== null;
+}
+
+/** Closes a window the way its Cancel button would. */
+function dismissModal(id) {
+  if (id === "modal-qr") {
+    stopPolling("qrPolling");
+    clearTimeout(state.qrCloseTimer);
+    state.qrCloseTimer = null;
+  }
+  if (id === "modal-cs2") clearRenderAcquisition();
+  if (id === "modal-confirm") { answerConfirm(false); return; }
+  closeModalEl(id);
+}
+
+/** Asks before something that can't be undone. Resolves to true or false. */
+function askConfirm({ title, text = "", yes, danger = false }) {
+  if (state.confirmResolve) answerConfirm(false);
+  $("confirm-title").textContent = title;
+  $("confirm-text").textContent = text;
+  const btn = $("btn-confirm-yes");
+  btn.textContent = yes;
+  btn.classList.toggle("btn-primary", !danger);
+  btn.classList.toggle("btn-danger", danger);
+  openModalEl("modal-confirm");
+  return new Promise((resolve) => { state.confirmResolve = resolve; });
+}
+function answerConfirm(yes) {
+  const resolve = state.confirmResolve;
+  state.confirmResolve = null;
+  closeModalEl("modal-confirm");
+  if (resolve) resolve(yes);
 }
 
 function openModalEl(id) {
@@ -252,117 +287,63 @@ async function init() {
     ipc("suite.ready").catch(() => {});
   }
 
-  if (state.status && (!state.status.deps.ready_basic || !state.status.csgo_dir)) {
-    openSetupModal();
-  } else if (state.status && state.status.replay_count > 0) {
+  // Reading demos also moves them to the archive, so the very first time waits for "Find my matches".
+  if (state.status?.csgo_dir && state.status.deps.ready_basic && state.status.replay_count > 0) {
+    state.firstScanPending = true;
     triggerScan();
-  } else {
-    renderHighlights();
   }
+  renderHighlights();
 }
 
 async function refreshStatus(syncSettings = false) {
   const st = await ipc("status.get");
   state.status = st;
 
-  const acc = st.accounts && st.accounts[0] ? st.accounts[0].persona : "Steam";
-  const resTxt = st.video_info ? `${st.video_info.width}x${st.video_info.height}` : "";
-  $("env-summary").textContent = st.csgo_dir ? `${acc} · ${st.replay_count} demos${resTxt ? ` · ${resTxt}` : ""}` : "CS2 not found";
-  const encLabel = st.gpu_encoder ? st.gpu_encoder.label : "CPU libx264";
-  const depState = st.deps.ready_full && st.csgo_dir ? "ok" : st.deps.ready_basic && st.csgo_dir ? "warn" : "err";
-  const depText = depState === "ok" ? "Ready" : depState === "warn" ? "No blur" : "Setup";
-  $("deps-label").textContent = depText;
-  $("deps-dot").className = `status-dot ${depState}`;
-  $("btn-open-setup").title = `${depText} · ${encLabel}`;
+  const auth = st.steam_auth || {};
+  const persona = st.accounts && st.accounts[0] ? st.accounts[0].persona : "";
+  $("env-summary").textContent = st.csgo_dir ? persona : "CS2 not found";
   $("archive-root-label").textContent = st.archive_root || "";
 
-  const auth = st.steam_auth || {};
-  $("steam-auth-label").textContent = auth.logged_in ? auth.username || "Signed in" : "Signed out";
+  $("steam-auth-label").textContent = auth.logged_in ? `Signed in as ${auth.username || persona || "you"}` : "Not signed in";
   $("btn-steam-logout").classList.toggle("hidden", !auth.logged_in);
-  $("btn-steam-qr").classList.toggle("btn-primary", !auth.logged_in);
-  $("tag-match-auth-saved").classList.toggle("hidden", !auth.has_match_auth_code);
-  $("sec-match_auth_code").placeholder = auth.has_match_auth_code ? "Saved" : "AAAA-AAAAA-AAAA";
-  $("tag-api-key-saved").classList.toggle("hidden", !auth.has_web_api_key);
-  $("sec-steam_web_api_key").placeholder = auth.has_web_api_key ? "Saved" : "Optional with proxy";
+  $("btn-steam-qr").classList.toggle("hidden", Boolean(auth.logged_in));
+  $("sec-match_auth_code").placeholder = auth.has_match_auth_code ? "Saved. Type to replace it" : "AAAA-AAAAA-AAAA";
+  $("sec-steam_web_api_key").placeholder = auth.has_web_api_key ? "Saved. Type to replace it" : "";
 
+  $("row-sync-now").classList.toggle("hidden", !auth.has_match_auth_code);
   const integ = st.integrations || {};
-  $("tag-webhook-saved").classList.toggle("hidden", !integ.has_discord_webhook);
-  $("sec-discord_webhook_url").placeholder = integ.has_discord_webhook ? "Saved" : "https://discord.com/api/webhooks/...";
+  $("sec-discord_webhook_url").placeholder = integ.has_discord_webhook ? "Saved. Type to replace it" : "https://discord.com/api/webhooks/";
+  document.querySelectorAll(".webhook-only").forEach((el) => el.classList.toggle("hidden", !integ.has_discord_webhook));
+  $("btn-discord-send").textContent = integ.has_discord_webhook ? "Send to Discord" : "Set up Discord";
   renderGsiStatus(integ.gsi);
 
-  const warnWrap = $("warn-pill-wrap");
-  const warnPill = $("btn-warnings-pill");
-  const warnPop = $("warnings-popover");
-  const warnList = $("warnings-list");
-  const warnFoot = $("warnings-pop-foot");
-  if (st.warnings && st.warnings.length > 0) {
-    const betaKey = st.steam_app_state && st.steam_app_state.beta_key;
-    warnPill.textContent = betaKey
-      ? `Beta ${betaKey} ⚠`
-      : `${st.warnings.length} warning${st.warnings.length === 1 ? "" : "s"} ⚠`;
-    warnList.innerHTML = st.warnings.map((w) => `<div>${esc(w)}</div>`).join("");
-    warnFoot.classList.toggle("hidden", !betaKey);
-    warnWrap.classList.remove("hidden");
-  } else {
-    warnWrap.classList.add("hidden");
-    warnPop.classList.add("hidden");
-  }
+  const warnings = (st.warnings || []).join("\n");
+  $("app-notice-text").textContent = warnings;
+  $("btn-notice-steam").classList.toggle("hidden", !(st.steam_app_state && st.steam_app_state.beta_key));
+  $("app-notice").classList.toggle("hidden", !warnings || warnings === state.hiddenNotice);
+  renderVideoTools();
 
   if (syncSettings) {
-    $("sel-scan-limit").value = String(st.settings.scan_limit || 20);
-    $("sel-min-kills").value = String(st.settings.min_kills || 3);
     state.minKills = st.settings.min_kills || 3;
-    const presetSel = $("sel-export-preset");
-    if (presetSel) {
-      const dm = String(st.settings.discord_mb || 0);
-      presetSel.value = ["0", "20", "50"].includes(dm) ? dm : "0";
-    }
+    $("sel-min-kills").value = String(state.minKills);
     populateSettingsForm(st.settings);
   }
 }
 
-/* Dismissible CoachSharp companion reminder (CS2 / CompanionSharp2 Suite) */
+/* CoachSharp, the other app of the suite */
 async function refreshCoachStatus() {
   try {
     const st = await ipc("suite.coach_status");
-    const ready = Boolean(st?.detected && st?.exe_found);
-    state.coachDetected = ready;
-    const title = $("companion-banner-title");
-    const sub = $("companion-banner-sub");
-    const btn = $("btn-companion-action");
-    if (ready) {
-      if (title) title.textContent = "CoachSharp is ready.";
-      if (sub) sub.textContent = "Review your deaths, sprays and round mistakes. It uses the same demos.";
-      if (btn) btn.textContent = "Open CoachSharp";
-    } else {
-      if (title) title.textContent = "Get CoachSharp to see why you die";
-      if (sub) sub.textContent = "It reviews your deaths, lets you practice CS2 spray patterns and flags mistakes each round, using the same demos.";
-      if (btn) btn.textContent = "Get CoachSharp";
-    }
+    state.coachDetected = Boolean(st?.detected && st?.exe_found);
   } catch { }
+  let hidden = state.coachDetected;
+  try { hidden ||= localStorage.getItem("dismissCoachSharpPromo") === "1"; } catch { }
+  $("companion-promo-banner").classList.toggle("hidden", hidden);
 }
 
-document.addEventListener("DOMContentLoaded", () => {
-  const banner = $("companion-promo-banner");
-  const dismissBtn = $("btn-dismiss-companion");
-  const actionBtn = $("btn-companion-action");
-  if (!banner) return;
+async function openCoach(matchId = "") {
   try {
-    if (localStorage.getItem("dismissCoachSharpPromo") !== "1") {
-      banner.classList.remove("hidden");
-    }
-  } catch {
-    banner.classList.remove("hidden");
-  }
-  actionBtn?.addEventListener("click", () => {
-    ipc("suite.open_coach", {}).then((res) => {
-      if (res?.action === "github") toast("CoachSharp isn't installed, so its GitHub page is open.", 3200);
-      else if (res?.action === "launched" || res?.action === "focused") toast("Opened CoachSharp.", 2500, "ok");
-    }).catch((err) => toast(`CoachSharp error: ${err.message}`, 4000, "err"));
-  });
-  dismissBtn?.addEventListener("click", () => {
-    banner.classList.add("hidden");
-    try { localStorage.setItem("dismissCoachSharpPromo", "1"); } catch {}
-  });
-});
-
+    const res = await ipc("suite.open_coach", matchId ? { match_id: matchId } : {});
+    if (res?.action === "github") toast("CoachSharp isn't installed, so its download page is open.", 3500);
+  } catch (e) { toast(`Couldn't open CoachSharp: ${e.message}`, 4000, "err"); }
+}

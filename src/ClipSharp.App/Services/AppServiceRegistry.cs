@@ -114,6 +114,8 @@ internal sealed class AppServiceRegistry : IDisposable
             _startupWarnings.Add("Your CS2 settings were restored after an interrupted session.");
 
         Settings = new SettingsStore();
+        if (Settings.RecoveredFromCorruptFile)
+            _startupWarnings.Add("Your ClipSharp settings couldn't be read, so the defaults are in use. The old file was kept as settings.json.bad.");
         _hardware = HardwareAutoTuner.Detect();
         AppLog.Info($"Hardware profile (boot): {_hardware.Summary}");
         Ledger = new MatchLedgerStore();
@@ -415,30 +417,45 @@ internal sealed class AppServiceRegistry : IDisposable
         return new ServicesBundle(pool, vault, guided, router, triage, fetcher, recorder, queue);
     }
 
-    private async Task RunStartupAsync(ServicesBundle svc, CancellationToken ct)
+    /// <summary>
+    /// Tests the graphics card and, once per new installation, picks matching video settings. The test
+    /// needs FFmpeg, so a first run without it leaves a marker and Setup calls this again after installing.
+    /// </summary>
+    internal void TuneHardware(bool firstRun = false)
     {
-        if (ct.IsCancellationRequested) return;
         try
         {
             var ff = Dependencies.FindFfmpeg();
-            if (!string.IsNullOrEmpty(ff))
+            if (string.IsNullOrEmpty(ff))
             {
-                var enc = HardwareEncoderProbe.Detect(ff, allowGpu: true);
-                var tuned = HardwareAutoTuner.Detect(enc.IsHardware, enc.Label);
-                _hardware = tuned;
-                AppLog.Info($"Hardware auto-tune complete: {tuned.Summary}");
-                if (Settings.IsFirstRun)
+                if (!firstRun) return;
+                lock (_settingsGate)
                 {
-                    lock (_settingsGate)
-                    {
-                        var firstDefaults = HardwareAutoTuner.ApplyFirstRunDefaults(Settings.Current, tuned);
-                        Settings.Save(firstDefaults);
-                        AppLog.Info("Applied first-run hardware defaults.");
-                    }
+                    var next = Settings.Current.Clone();
+                    next.HardwareTuningPending = true;
+                    Settings.Save(next);
                 }
+                return;
+            }
+            var enc = HardwareEncoderProbe.Detect(ff, allowGpu: true);
+            _hardware = HardwareAutoTuner.Detect(enc.IsHardware, enc.Label);
+            AppLog.Info($"Hardware auto-tune complete: {_hardware.Summary}");
+            lock (_settingsGate)
+            {
+                if (!firstRun && !Settings.Current.HardwareTuningPending) return;
+                var tuned = HardwareAutoTuner.ApplyFirstRunDefaults(Settings.Current, _hardware);
+                tuned.HardwareTuningPending = false;
+                Settings.Save(tuned);
+                AppLog.Info("Applied first-run hardware defaults.");
             }
         }
         catch (Exception ex) { AppLog.Warn($"Hardware auto-tune skipped: {ex.Message}"); }
+    }
+
+    private async Task RunStartupAsync(ServicesBundle svc, CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested) return;
+        TuneHardware(firstRun: Settings.IsFirstRun);
 
         if (ct.IsCancellationRequested) return;
         try { AppLog.CleanupOrphanedTempFiles(svc.Pool.StagingDir); }

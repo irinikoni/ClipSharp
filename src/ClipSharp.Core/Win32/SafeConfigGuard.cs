@@ -194,8 +194,12 @@ public sealed partial class SafeConfigGuard : IDisposable
     public void ApplyVideoOverrides(int width, int height, string graphicsPreset)
     {
         if (!_backedUp) Backup();
+        WriteVideoOverrides(Path.Combine(_userCfgDir, "cs2_video.txt"), width, height, graphicsPreset);
+    }
 
-        var videoTxt = Path.Combine(_userCfgDir, "cs2_video.txt");
+    internal static void WriteVideoOverrides(
+        string videoTxt, int width, int height, string graphicsPreset, bool reShade = false)
+    {
         if (!File.Exists(videoTxt))
             return;
 
@@ -224,6 +228,13 @@ public sealed partial class SafeConfigGuard : IDisposable
             overrides["setting.msaa_samples"] = ultra ? "4" : "2";
             overrides["setting.r_csgo_cmaa_enable"] = "0";
             overrides["setting.videocfg_parallax_detail"] = "1";
+        }
+
+        if (reShade)
+        {
+            // ReShade needs MSAA off; CMAA2 keeps edges smooth instead.
+            overrides["setting.msaa_samples"] = "0";
+            overrides["setting.r_csgo_cmaa_enable"] = "1";
         }
 
         var txt = File.ReadAllText(videoTxt);

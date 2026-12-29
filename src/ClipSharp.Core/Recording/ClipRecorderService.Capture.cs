@@ -42,6 +42,29 @@ public sealed partial class ClipRecorderService
         !variantId.Equals("slowmo", StringComparison.OrdinalIgnoreCase) &&
         string.IsNullOrEmpty(keepRawIntoPath);
 
+    /// <summary>The ReShade folder to use for these settings, or null to record without it.</summary>
+    private string? ResolveReShade(AppSettings s, Action<string>? log)
+    {
+        if (!ReShade.IsLook(s.ReShadeLook)) return null;
+        var dir = _deps.FindReShade();
+        if (dir == null) log?.Invoke("ReShade isn't installed, so this clip has no look applied. Install ReShade in Setup.");
+        return dir;
+    }
+
+    private void KeepHlaeThatWorked(string? hlaeExe, string csgoDir, string? patchVersion)
+    {
+        // Stock it up for when this CS2 version is one of the saved old ones.
+        if (hlaeExe != null && Cs2Launcher.IsLiveInstall(csgoDir)) _deps.KeepHlaeFor(patchVersion);
+    }
+
+    /// <summary>Writes the look's settings and returns the DLL for HLAE to inject.</summary>
+    internal static string? PrepareReShade(string? dir, AppSettings s)
+    {
+        if (dir == null) return null;
+        ReShade.Configure(dir, s.ReShadeLook);
+        return ReShade.Dll(dir);
+    }
+
     /// <summary>
     /// Preroll to trim from a cluster capture that ends at the cluster's end tick: raw duration
     /// minus the cluster length. Null when the duration is unknown or shorter than the cluster.
@@ -162,7 +185,7 @@ public sealed partial class ClipRecorderService
         return ex;
     }
 
-    private static async Task<(string RawPath, double TrimS, double? TimelineStartTick)> CaptureRawFromCs2Async(
+    private async Task<(string RawPath, double TrimS, double? TimelineStartTick)> CaptureRawFromCs2Async(
         HighlightItem h,
         AppSettings s,
         string csgoDir,
@@ -243,6 +266,8 @@ public sealed partial class ClipRecorderService
         using var power = new PowerRequestScope();
         using var cfgGuard = session == null ? new SafeConfigGuard(userCfgDir) : null;
         cfgGuard?.Backup();
+        // CS2 gets its own copy of the settings; the backup stays as a safety net.
+        using var tempSettings = session == null ? TempCs2Settings.Create(userCfgDir, rw, rh, s.GraphicsPreset, reShade: ReShade.IsLook(s.ReShadeLook)) : null;
         var normCsgoDir = Path.GetFullPath(csgoDir);
         using var overlayGuard = session == null ? new GameInfoOverlayGuard(normCsgoDir) : null;
         if (overlayGuard != null &&
@@ -268,14 +293,32 @@ public sealed partial class ClipRecorderService
 
         try
         {
-            cfgGuard?.ApplyVideoOverrides(rw, rh, s.GraphicsPreset);
             if (session == null)
                 Directory.CreateDirectory(Path.GetDirectoryName(cfgTmp)!);
             int? demoRenderFrames = null;
             SessionTakeContext? takeCtx = null;
 
+            var reShade = ResolveReShade(s, log);
+            var wantsHlae = s.HideSpecPanel || reShade != null;
+            var buildPatch = SteamEnvironment.ReadPatchVersion(normCsgoDir);
+            var buildHlae = wantsHlae && !Cs2Launcher.IsLiveInstall(normCsgoDir)
+                ? await _deps.GetHlaeForBuildAsync(buildPatch, log, ct)
+                : null;
+            var hlaeExe = Cs2Launcher.ResolveHlae(wantsHlae, normCsgoDir, _deps.FindHlae(), log, buildHlae);
+            // HLAE also keeps the interface at real speed (see UiClockCommands), so use it whenever it is there.
+            if (!wantsHlae)
+                hlaeExe = Cs2Launcher.IsLiveInstall(normCsgoDir) ? _deps.FindHlae() : _deps.FindHlaeForBuild(buildPatch);
+            if (hlaeExe == null)
+                log?.Invoke("Recording without HLAE, so interface animations such as the end-of-match cards play too fast in this clip. The game itself is not affected. Install HLAE in Setup.");
+
             for (int attempt = 1; attempt <= 2; attempt++)
             {
+                if (attempt > 1 && hlaeExe != null)
+                {
+                    // A clip with the bar beats no clip when HLAE lags behind a CS2 update.
+                    log?.Invoke("Retrying without HLAE, so the spectator bar stays visible and interface animations play too fast in this clip. If this keeps happening, update HLAE in Setup.");
+                    hlaeExe = null;
+                }
                 Process proc;
                 VConsoleClient vc;
                 VConsoleClient? vcOwned = null;
@@ -290,7 +333,15 @@ public sealed partial class ClipRecorderService
                         await session.CloseAsync("retrying the take after a failure", log);
                         await Task.Delay(3000, ct);
                     }
-                    takeCtx = await session.BeginTakeAsync(h, s, csgoDir, cs2Exe, userCfgDir, ffmpeg, rw, rh, log, ct);
+                    try
+                    {
+                        takeCtx = await session.BeginTakeAsync(h, s, csgoDir, cs2Exe, userCfgDir, ffmpeg, rw, rh, hlaeExe, log, ct, reShade);
+                    }
+                    catch (InvalidOperationException ex) when (hlaeExe != null && attempt == 1)
+                    {
+                        log?.Invoke($"CS2 didn't start through HLAE: {ex.Message}");
+                        continue;
+                    }
                     proc = takeCtx.Proc;
                     vc = takeCtx.Vc;
                     rawMp4 = takeCtx.RawMp4;
@@ -327,17 +378,21 @@ public sealed partial class ClipRecorderService
                                   + playLine;
                     await File.WriteAllTextAsync(cfgTmp, cfgText, ct);
 
-                    var psi = new ProcessStartInfo(cs2Exe)
-                    {
-                        WorkingDirectory = Path.GetDirectoryName(cs2Exe)!,
-                        UseShellExecute = false,
-                    };
-                    foreach (var a in new[] { "-steam", "-insecure", "-novid", "-vconsole", "-windowed", "-noborder", "-w", rw.ToString(CultureInfo.InvariantCulture), "-h", rh.ToString(CultureInfo.InvariantCulture), "-condebug", "+exec", "ace_render_tmp.cfg" })
-                        psi.ArgumentList.Add(a);
+                    var launchArgs = new[] { "-steam", "-insecure", "-novid", "-vconsole", "-windowed", "-noborder", "-w", rw.ToString(CultureInfo.InvariantCulture), "-h", rh.ToString(CultureInfo.InvariantCulture), "-condebug", "+exec", "ace_render_tmp.cfg" };
 
                     var modeTag = supportsRange ? "" : ", legacy beta seek";
+                    await SteamStarter.EnsureReadyAsync(log, ct).ConfigureAwait(false);
                     log?.Invoke($"Launching CS2 ({rw}x{rh} @ {s.Fps} FPS, {bitrate} Mbps{modeTag}, attempt {attempt}/2)...");
-                    proc = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start cs2.exe.");
+                    try
+                    {
+                        proc = await Cs2Launcher.StartAsync(cs2Exe, launchArgs, hlaeExe, ct, tempSettings?.Folder,
+                        hlaeExe != null ? PrepareReShade(reShade, s) : null);
+                    }
+                    catch (InvalidOperationException ex) when (hlaeExe != null && attempt == 1)
+                    {
+                        log?.Invoke($"CS2 didn't start through HLAE: {ex.Message}");
+                        continue;
+                    }
                     activeProc = proc;
                     demoRenderFrames = null;
                     vcOwned = new VConsoleClient();
@@ -616,6 +671,7 @@ public sealed partial class ClipRecorderService
                 // Session mode: the session owns the process, config guard and cleanup. Finalize
                 // only this take (probe/trim/move) and leave CS2 open for the next re-take.
                 var completed = await session.CompleteTakeAsync(takeCtx, h, s, demoRenderFrames, workDir, log, ct);
+                KeepHlaeThatWorked(hlaeExe, normCsgoDir, buildPatch);
                 return (completed.RawPath, completed.TrimS, completed.TimelineStartTick);
             }
 
@@ -643,6 +699,7 @@ public sealed partial class ClipRecorderService
 
             var keptRaw = Path.Combine(workDir, "clip_raw.mp4");
             File.Move(rawMp4, keptRaw, overwrite: true);
+            KeepHlaeThatWorked(hlaeExe, normCsgoDir, buildPatch);
             return (keptRaw, trimS, timelineStartTick);
         }
         catch (Exception ex)

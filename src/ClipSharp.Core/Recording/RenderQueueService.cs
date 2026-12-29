@@ -199,6 +199,7 @@ public sealed class RenderQueueService
                     && item.Variants.Any(ReusesRawCapture);
                 string? rawCachePath = null;
                 double rawCacheTrimS = 0.0;
+                double? rawCacheOrigin = null;
                 var sharedRawTarget = needsRawReuse
                     ? Path.Combine(Path.GetTempPath(), $"cs2clip_raw_{Guid.NewGuid():N}.mp4")
                     : null;
@@ -231,6 +232,7 @@ public sealed class RenderQueueService
                                 item.Highlight, v, itemSettings,
                                 cachedRawPath: useCached,
                                 cachedTrimS: rawCacheTrimS,
+                                cachedTimelineStartTick: rawCacheOrigin,
                                 keepRawIntoPath: keepInto,
                                 preProbedEncoder: cachedEncoder,
                                 log: line => AppendLog(line),
@@ -240,6 +242,7 @@ public sealed class RenderQueueService
                             {
                                 rawCachePath = res.RawCapturePath;
                                 rawCacheTrimS = res.TrimS;
+                                rawCacheOrigin = res.TimelineStartTick;
                             }
                             UpdateJob(curIdx, "done", Path.GetFileName(res.OutputPath), null, (int)sw.Elapsed.TotalSeconds, "Done");
                             succeededJobs.Add(curIdx);

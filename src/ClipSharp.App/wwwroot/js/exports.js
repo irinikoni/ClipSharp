@@ -1,57 +1,57 @@
-/* ==================== EXPORTS ==================== */
+/* ==================== CLIPS ==================== */
+const VERSION_SUFFIXES = [
+  [/_lowflash_xray(?:_copy\d+)?$/i, "X-ray, dim flashes"],
+  [/_xray(?:_copy\d+)?$/i, "X-ray"],
+  [/_fragmovie(?:_copy\d+)?$/i, "Fragmovie"],
+  [/_cinematic(?:_copy\d+)?$/i, "Cinematic"],
+  [/_slowmo(?:_copy\d+)?$/i, "Slow motion"],
+  [/_review(?:_copy\d+)?$/i, "Death review"],
+];
+
+function clipVersion(filename) {
+  let stem = String(filename || "").replace(/\.mp4$/i, "");
+  const extra = [];
+  const small = stem.match(/_discord(\d+)mb(?:_copy\d+)?$/i);
+  if (small) { extra.push(`${small[1]} MB copy`); stem = stem.slice(0, small.index); }
+  const trim = stem.match(/_trim(\d*)$/i);
+  if (trim) { extra.push(`trimmed${trim[1] ? ` ${trim[1]}` : ""}`); stem = stem.slice(0, trim.index); }
+  const known = VERSION_SUFFIXES.find(([re]) => re.test(stem));
+  return [known ? known[1] : "Normal", ...extra].join(", ");
+}
+
+/** "dust2_8oks_R19_2K_AWP_name_xray.mp4" reads as "Dust II, round 19: 2 kills, AWP". */
+function clipTitle(filename) {
+  const stem = String(filename || "").replace(/\.mp4$/i, "");
+  const m = stem.match(/^([a-z0-9]+)(?:_[a-z0-9]{4})?_R(\d+)_(\dK|ACE)(?:_(1v\d))?(?:_([^_]+))?/i);
+  if (!m) return stem;
+  const map = /^dust2$/i.test(m[1]) ? "Dust II" : m[1][0].toUpperCase() + m[1].slice(1);
+  const kills = /ace/i.test(m[3]) ? "ace" : plural(parseInt(m[3], 10), "kill");
+  const weapon = m[5] && !/^(live|xray|lowflash|fragmovie|cinematic|slowmo|review)$/i.test(m[5]) ? `, ${m[5]}` : "";
+  return `${map}, round ${m[2]}: ${kills}${m[4] ? ` in a ${m[4]}` : ""}${weapon}`;
+}
+
 function renderClipsList() {
   const all = state.allClips;
   const q = state.clipSearch.trim().toLowerCase();
-  const clips = q ? all.filter((c) => c.name.toLowerCase().includes(q)) : all;
+  const clips = q ? all.filter((c) => `${c.name} ${clipTitle(c.name)} ${clipVersion(c.name)}`.toLowerCase().includes(q)) : all;
   const listEl = $("clips-list");
-  if (!all.length) {
-    listEl.innerHTML = `<div class="empty-box" style="border:none;background:transparent;">No clips yet</div>`;
-    return;
-  }
+  $("player-placeholder-text").innerHTML = all.length
+    ? "Pick one on the left to watch, trim or share it."
+    : `Your videos show up here after you render them. <button class="link-btn" data-action="open-highlights">Go to Highlights</button>`;
   if (!clips.length) {
-    listEl.innerHTML = `<div class="empty-box" style="border:none;background:transparent;">No matches</div>`;
+    listEl.innerHTML = `<p class="empty">${all.length ? "No clip matches your search." : "No clips yet."}</p>`;
     return;
   }
   listEl.innerHTML = clips.map((c) => `
-    <div class="clip-row ${state.selectedClip?.name === c.name ? "active" : ""}" data-clip="${esc(c.name)}">
-      <div class="clip-row-flex">
-        ${c.thumb_url ? `<img class="clip-thumb" src="${esc(c.thumb_url)}" alt="" loading="lazy" />` : ""}
-        <div class="clip-meta">
-          <div class="clip-name">${esc(c.name)}</div>
-          <div class="clip-sub"><span>${c.size_mb} MB</span><span>${esc((c.mtime_str || "").length > 11 ? c.mtime_str.slice(5) : c.mtime_str)}</span></div>
-        </div>
-      </div>
-    </div>`).join("");
-  listEl.querySelectorAll(".clip-row").forEach((el) => {
-    el.addEventListener("click", () => {
-      const found = all.find((c) => c.name === el.dataset.clip);
-      if (found) selectClip(found, all);
-    });
-  });
-}
-
-function variantChipLabel(filename) {
-  const stem = String(filename || "").replace(/\.mp4$/i, "");
-  const disc = stem.match(/_discord(\d+)mb(?:_copy\d+)?$/i);
-  if (disc) return `${disc[1]} MB`;
-  const trim = stem.match(/_trim(\d*)$/i);
-  if (trim) return `Trim${trim[1]}`;
-  if (/_lowflash_xray(?:_copy\d+)?$/i.test(stem)) return "LowFlash";
-  if (/_xray(?:_copy\d+)?$/i.test(stem)) return "X-Ray";
-  if (/_fragmovie(?:_copy\d+)?$/i.test(stem)) return "Frag";
-  if (/_cinematic(?:_copy\d+)?$/i.test(stem)) return "Cine";
-  if (/_slowmo(?:_copy\d+)?$/i.test(stem)) return "0.5x";
-  if (/_review(?:_copy\d+)?$/i.test(stem)) return "Review";
-  if (/^hype_/i.test(stem)) {
-    const hm = stem.match(/_(regular|aura|collage)$/i);
-    if (hm) return hm[1][0].toUpperCase() + hm[1].slice(1).toLowerCase();
-  }
-  return "Live";
+    <button class="clip-row ${state.selectedClip?.name === c.name ? "active" : ""}" data-clip="${esc(c.name)}" title="${esc(c.name)}">
+      ${c.thumb_url ? `<img class="clip-thumb" src="${esc(c.thumb_url)}" alt="" loading="lazy" />` : `<span class="clip-thumb"></span>`}
+      <span class="clip-meta"><span class="clip-name">${esc(clipTitle(c.name))}</span><span class="clip-sub">${esc(clipVersion(c.name))}</span><span class="clip-sub">${esc(dayText(c.mtime_str))}, ${Math.round(c.size_mb)} MB</span></span>
+    </button>`).join("");
 }
 
 let clipResume = null;
 
-/** Frees the decoded video, and remembers the position for when Exports is opened again. */
+/** Frees the decoded video, and remembers the position for when Clips is opened again. */
 function unloadClipVideo() {
   const vid = $("clip-video");
   if (!vid.getAttribute("src")) return;
@@ -65,14 +65,15 @@ async function refreshClips() {
   let data;
   try {
     data = await ipc("clips.list");
+    showKeys = !!data.show_keys;
   } catch (e) {
     toast(`Couldn't load your clips: ${e.message}`, 4000, "err");
     return;
   }
-  $("btn-open-output-folder").dataset.tooltip = data.output_dir || "";
+  $("btn-open-output-folder").title = data.output_dir || "";
   const clips = data.clips || [];
   state.allClips = clips;
-  $("tab-clips-count").textContent = String(clips.length);
+  $("count-clips").textContent = clips.length || "";
   const existing = state.selectedClip ? clips.find((c) => c.name === state.selectedClip.name) : null;
   if (state.selectedClip && !existing) {
     state.selectedClip = null;
@@ -81,48 +82,43 @@ async function refreshClips() {
     $("player-placeholder").classList.remove("hidden");
   }
   renderClipsList();
-  if (existing) selectClip(existing, clips);
-  else if (!state.selectedClip && clips.length) selectClip(clips[0], clips);
+  if (existing) selectClip(existing);
+  else if (!state.selectedClip && clips.length) selectClip(clips[0]);
 }
 
-function selectClip(clip, allClips = []) {
+function selectClip(clip) {
   const changed = state.selectedClip?.name !== clip.name;
   state.selectedClip = clip;
   $("player-placeholder").classList.add("hidden");
   $("player-wrap").classList.remove("hidden");
   if (changed) $("discord-status").classList.add("hidden");
-  $("player-title").textContent = clip.name;
-  $("player-info").textContent = `${clip.size_mb} MB, ${clip.mtime_str}`;
+  $("player-title").textContent = clipTitle(clip.name);
+  $("player-info").textContent = `${clipVersion(clip.name)}, ${clip.size_mb} MB, ${clip.name}`;
   if (changed) {
     $("inp-trim-start").value = "";
     $("inp-trim-end").value = "";
   }
   const vid = $("clip-video");
-  // Lists also refresh in the background; only load the video while Exports is open.
+  // Lists also refresh in the background; only load the video while Clips is open.
   if ($("view-clips").classList.contains("active") && vid.getAttribute("src") !== clip.url) {
     vid.src = clip.url;
     if (clipResume?.name === clip.name) vid.currentTime = clipResume.time;
     clipResume = null;
   }
   updateTrimScrubber();
+  updateKeysBox();
+  drawKeys();
   document.querySelectorAll(".clip-row").forEach((el) => el.classList.toggle("active", el.dataset.clip === clip.name));
 
-  // Sibling A/B variant switcher
-  const sibBar = $("sibling-bar");
   const sibs = clip.siblings || [];
-  sibBar.innerHTML = sibs.length
-    ? `<span class="meta-text">A/B:</span>` + sibs.map((sn) => {
-        const short = variantChipLabel(sn);
-        const isCurrent = sn === clip.name;
-        return `<button class="btn btn-sm ${isCurrent ? "btn-sib-active" : ""}" data-sib="${esc(sn)}" title="${esc(sn)}">${esc(short)}</button>`;
-      }).join("")
-    : "";
-  sibBar.querySelectorAll("[data-sib]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const target = allClips.find((c) => c.name === btn.dataset.sib);
-      if (target) selectClip(target, allClips);
-    });
-  });
+  $("sibling-section").classList.toggle("hidden", sibs.length < 2);
+  $("sibling-bar").innerHTML = sibs.map((sn) =>
+    `<button class="choice ${sn === clip.name ? "active" : ""}" data-sib="${esc(sn)}" title="${esc(sn)}">${esc(clipVersion(sn))}</button>`).join("");
+}
+
+function selectClipByName(name) {
+  const clip = state.allClips.find((c) => c.name === name);
+  if (clip) selectClip(clip);
 }
 
 function formatTrimTime(sec) {
@@ -142,7 +138,7 @@ function updateTrimScrubber() {
   const tOut = Number.isFinite(rawOut) ? Math.max(tIn, Math.min(rawOut, dur || rawOut)) : dur;
 
   $("trim-timecode").textContent = `${formatTrimTime(cur)} / ${formatTrimTime(dur)}`;
-  $("trim-duration").textContent = `Sel ${Math.max(0, tOut - tIn).toFixed(1)}s`;
+  $("trim-duration").textContent = `${Math.max(0, tOut - tIn).toFixed(1)}s selected`;
 
   const pctIn = dur > 0 ? (tIn / dur) * 100 : 0;
   const pctOut = dur > 0 ? (tOut / dur) * 100 : 100;
@@ -209,24 +205,133 @@ function initTrimScrubber() {
   track.addEventListener("pointercancel", endDrag);
 }
 
-async function makeDiscordCopy(mb) {
+const CLIP_BUTTONS = ["btn-copy-clip", "btn-discord-send", "btn-discord-20", "btn-discord-50", "btn-trim-apply", "btn-delete-clip"];
+
+/** Runs one job on the selected clip: buttons off, a line saying what happens, then the result. */
+async function runClipJob(busyText, failText, job) {
   if (!state.selectedClip) return;
-  const targetName = state.selectedClip.name;
+  const name = state.selectedClip.name;
   const note = $("discord-status");
-  const actionIds = ["btn-copy-clip", "btn-discord-send", "btn-discord-20", "btn-discord-50", "btn-trim-apply", "btn-delete-clip"];
-  actionIds.forEach((id) => { $(id).disabled = true; });
-  note.textContent = `Compressing under ${mb} MB...`;
-  note.classList.remove("hidden");
+  const show = (text, cls) => {
+    if (state.selectedClip?.name !== name) return;
+    note.className = `notice ${cls}`;
+    note.textContent = text;
+  };
+  CLIP_BUTTONS.forEach((id) => { $(id).disabled = true; });
+  show(busyText, "");
   try {
-    const res = await ipc("clips.discord", { name: targetName, mb });
-    if (state.selectedClip?.name === targetName) note.textContent = `Saved: ${res.name}`;
-    toast(`Saved ${res.name}`, 3500, "ok");
-    await refreshClips();
+    const done = await job(name);
+    show(done, "");
+    toast(done, 3500, "ok");
   } catch (e) {
-    if (state.selectedClip?.name === targetName) note.textContent = `Couldn't trim: ${e.message}`;
-    toast(`Couldn't trim: ${e.message}`, 5000, "err");
+    show(`${failText}: ${e.message}`, "bad");
+    toast(`${failText}: ${e.message}`, 5000, "err");
   } finally {
-    actionIds.forEach((id) => { $(id).disabled = false; });
+    CLIP_BUTTONS.forEach((id) => { $(id).disabled = false; });
   }
 }
 
+function makeDiscordCopy(mb) {
+  return runClipJob(`Making a copy under ${mb} MB...`, "Couldn't make the copy", async (name) => {
+    const res = await ipc("clips.discord", { name, mb });
+    await refreshClips();
+    return `Saved ${res.name}`;
+  });
+}
+
+function sendToDiscord() {
+  if (!state.status?.integrations?.has_discord_webhook) { openSettings("set-discord", "sec-discord_webhook_url"); return; }
+  runClipJob("Uploading to Discord...", "Couldn't send it to Discord", async (name) => {
+    const res = await ipc("clips.discordSend", { name });
+    return `Sent to Discord (${res.size_mb} MB${res.compressed ? ", made smaller to fit" : ""}).`;
+  });
+}
+
+function trimClip() {
+  const start = parseFloat($("inp-trim-start").value || "0");
+  const end = parseFloat($("inp-trim-end").value || String($("clip-video").duration || 0));
+  if (!(end > start)) { toast("The end has to be after the start.", 4000, "err"); return; }
+  runClipJob("Saving the trimmed copy...", "Couldn't trim the clip", async (name) => {
+    const res = await ipc("clips.trim", { name, start_s: start, end_s: end });
+    await refreshClips();
+    return `Saved ${res.name}`;
+  });
+}
+
+async function deleteClip() {
+  if (!state.selectedClip) return;
+  const name = state.selectedClip.name;
+  if (!(await askConfirm({ title: "Delete this clip?", text: `${name}\nThis can't be undone.`, yes: "Delete", danger: true }))) return;
+  unloadClipVideo();
+  try {
+    await ipc("clips.delete", { name });
+    toast("Clip deleted.");
+  } catch (e) { toast(`Couldn't delete the clip: ${e.message}`, 4000, "err"); }
+  await refreshClips();
+}
+
+// Keys layer: the same board InputOverlayAss burns into shared copies.
+const KEY_CAPS = [
+  [1, 126, 8, 44, 44, "W", 20], [16, 8, 58, 58, 44, "Shift", 14], [2, 72, 58, 44, 44, "A", 20],
+  [4, 121, 58, 44, 44, "S", 20], [8, 170, 58, 44, 44, "D", 20], [32, 8, 108, 58, 40, "Ctrl", 14],
+  [64, 72, 108, 191, 40, "Space", 14],
+];
+const KEY_MOUSE = [
+  [128, "M315 8 C292 8 280 26 280 52 L280 68 L315 68 Z"],
+  [256, "M319 8 C342 8 354 26 354 52 L354 68 L319 68 Z"],
+];
+let showKeys = false;
+let keysFrame = 0;
+
+function buildKeysLayer() {
+  const layer = $("keys-layer");
+  if (layer.firstChild) return layer;
+  const caps = KEY_CAPS.map(([k, x, y, w, h, label, size]) =>
+    `<g data-key="${k}"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="7"/>` +
+    `<text x="${x + w / 2}" y="${y + h / 2 + size * 0.36}" font-size="${size}">${label}</text></g>`).join("");
+  const mouse = KEY_MOUSE.map(([k, d]) => `<g data-key="${k}"><path d="${d}"/></g>`).join("");
+  layer.innerHTML = `<g transform="translate(36 820)">${caps}${mouse}` +
+    `<path class="keys-body" d="M280 72 H354 V110 C354 135 339 148 317 148 C295 148 280 135 280 110 Z"/>` +
+    `<rect class="keys-wheel" x="314" y="24" width="6" height="22" rx="3"/></g>`;
+  return layer;
+}
+
+function keysAt(changes, time) {
+  let held = 0;
+  for (const c of changes) {
+    if (c.t > time) break;
+    held = c.k;
+  }
+  return held;
+}
+
+function drawKeys() {
+  cancelAnimationFrame(keysFrame);
+  const vid = $("clip-video");
+  const changes = state.selectedClip?.keys;
+  const layer = buildKeysLayer();
+  layer.classList.toggle("hidden", !showKeys || !changes);
+  if (!showKeys || !changes) return;
+  const held = keysAt(changes, vid.currentTime);
+  layer.querySelectorAll("[data-key]").forEach((g) => g.classList.toggle("on", (held & Number(g.dataset.key)) !== 0));
+  if (!vid.paused && !vid.ended) keysFrame = requestAnimationFrame(drawKeys);
+}
+
+function updateKeysBox() {
+  const has = !!state.selectedClip?.keys;
+  $("chk-keys").disabled = !has;
+  $("chk-keys").checked = has && showKeys;
+  $("row-keys").classList.toggle("is-disabled", !has);
+  $("keys-hint").textContent = has ? "WASD, jump, crouch and mouse buttons, in the video and in shared copies." : "This clip was made without them. Render it again to add them.";
+}
+
+["play", "seeked", "timeupdate", "loadeddata"].forEach((ev) => $("clip-video").addEventListener(ev, drawKeys));
+$("chk-keys").addEventListener("change", async (e) => {
+  showKeys = e.target.checked;
+  drawKeys();
+  try {
+    await ipc("clips.showKeys", { on: showKeys });
+  } catch (err) {
+    toast(`Couldn't save that: ${err.message}`, 4000, "err");
+  }
+});
