@@ -445,13 +445,16 @@ public sealed class CasPoolManager
     /// the previous fix pass remain readable; newly written markers carry a version, source
     /// patch, and completion timestamp.
     /// </summary>
+    private static bool HasCs2Executable(string rootDir) =>
+        File.Exists(Path.Combine(rootDir, "game", "bin", "win64", "cs2.exe")) ||
+        File.Exists(Path.Combine(rootDir, "game", "bin", "linuxsteamrt64", "cs2"));
+
     public static bool IsCompleteSnapshot(string snapshotDir, int? expectedProtocol = null)
     {
         try
         {
             var markerPath = Path.Combine(snapshotDir, SnapshotMarkerFileName);
-            if (!File.Exists(markerPath) ||
-                !File.Exists(Path.Combine(snapshotDir, "game", "bin", "win64", "cs2.exe")))
+            if (!File.Exists(markerPath) || !HasCs2Executable(snapshotDir))
                 return false;
 
             int? protocol = null;
@@ -631,7 +634,7 @@ public sealed class CasPoolManager
 
                 foreach (var relative in new[] { "cfg", "replays", "movie_ace_tmp" })
                     if (!Directory.Exists(Path.Combine(csgo, relative))) return false;
-                if (!File.Exists(Path.Combine(root, "game", "bin", "win64", "cs2.exe")) ||
+                if (!HasCs2Executable(root) ||
                     !HasRequiredLaunchConfig(csgo)) return false;
 
                 WriteSnapshotMarker(root, protocol.Value, patch, legacyValidated: true);

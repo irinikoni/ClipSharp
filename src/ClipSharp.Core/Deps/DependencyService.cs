@@ -63,6 +63,20 @@ public sealed partial class DependencyService
 
     public string? FindFfmpeg()
     {
+        if (!OperatingSystem.IsWindows())
+        {
+            string[] unixCandidates =
+            [
+                Environment.GetEnvironmentVariable("FFMPEG_PATH") ?? "",
+                FindOnPath("ffmpeg") ?? "",
+                Path.Combine(FfmpegInstallDir, "ffmpeg"),
+                "/usr/bin/ffmpeg",
+                "/usr/local/bin/ffmpeg",
+                "/snap/bin/ffmpeg",
+            ];
+            return unixCandidates.FirstOrDefault(c => !string.IsNullOrEmpty(c) && File.Exists(c));
+        }
+
         string[] candidates =
         [
             Environment.GetEnvironmentVariable("FFMPEG_PATH") ?? "",
@@ -80,13 +94,14 @@ public sealed partial class DependencyService
 
     public string? FindFfprobe()
     {
+        var probeName = OperatingSystem.IsWindows() ? "ffprobe.exe" : "ffprobe";
         var ff = FindFfmpeg();
         if (!string.IsNullOrEmpty(ff))
         {
-            var sib = Path.Combine(Path.GetDirectoryName(ff)!, "ffprobe.exe");
+            var sib = Path.Combine(Path.GetDirectoryName(ff)!, probeName);
             if (File.Exists(sib)) return sib;
         }
-        return FindOnPath("ffprobe.exe");
+        return FindOnPath(probeName);
     }
 
     /// <summary>HLAE.exe with its CS2 hook next to it. ClipSharp's own copy wins because Setup keeps it current.</summary>

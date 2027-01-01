@@ -67,7 +67,9 @@ public sealed class ProtocolRouter
         foreach (var bp in _blueprints.LoadAll(_pool.ArchiveRoot))
         {
             var anchorCsgo = Path.Combine(_pool.AnchorsDir, bp.PackId, "game", "csgo");
-            bool anchorInstalled = File.Exists(Path.GetFullPath(Path.Combine(anchorCsgo, @"..\bin\win64\cs2.exe")));
+            bool anchorInstalled =
+                File.Exists(Path.GetFullPath(Path.Combine(anchorCsgo, "..", "bin", "win64", "cs2.exe"))) ||
+                File.Exists(Path.GetFullPath(Path.Combine(anchorCsgo, "..", "bin", "linuxsteamrt64", "cs2")));
 
             if (anchorInstalled && bp.AnchorProtocol == demoProtocol.Value)
                 return "anchor_ready";

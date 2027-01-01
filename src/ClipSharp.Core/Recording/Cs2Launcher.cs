@@ -24,7 +24,7 @@ internal static class Cs2Launcher
     ];
 
     internal static bool IsLiveInstall(string csgoDir) =>
-        Path.GetFullPath(csgoDir).Contains(@"steamapps\common\counter-strike global offensive", StringComparison.OrdinalIgnoreCase);
+        Path.GetFullPath(csgoDir).Replace('\\', '/').Contains("steamapps/common/counter-strike global offensive", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// CS2 animates its interface (end-of-match cards, killfeed, round banners) by the wall clock, while

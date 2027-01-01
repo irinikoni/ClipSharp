@@ -1,122 +1,177 @@
 <Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <Styles.Resources>
-    <SolidColorBrush x:Key="BgCanvas" Color="#0B0E14" />
-    <SolidColorBrush x:Key="BgSurface" Color="#111620" />
-    <SolidColorBrush x:Key="BgElevated" Color="#171D2A" />
-    <SolidColorBrush x:Key="BgHover" Color="#1E2634" />
-    <SolidColorBrush x:Key="BorderHairline" Color="#14FFFFFF" />
-    <SolidColorBrush x:Key="BorderHi" Color="#24FFFFFF" />
-    <SolidColorBrush x:Key="BorderSubtle" Color="#263042" />
-    <SolidColorBrush x:Key="TextPrimary" Color="#E8ECF3" />
-    <SolidColorBrush x:Key="TextDim" Color="#8792A4" />
-    <SolidColorBrush x:Key="TextMuted" Color="#5F6B7E" />
-    <SolidColorBrush x:Key="AccentAmber" Color="#F59E0B" />
-    <SolidColorBrush x:Key="AccentAmberBg" Color="#1FF59E0B" />
-    <SolidColorBrush x:Key="AccentAmberBd" Color="#59F59E0B" />
-    <SolidColorBrush x:Key="AccentEmerald" Color="#10B981" />
-    <SolidColorBrush x:Key="AccentEmeraldBg" Color="#1C10B981" />
-    <SolidColorBrush x:Key="AccentEmeraldBd" Color="#5210B981" />
-    <SolidColorBrush x:Key="AccentCyan" Color="#38BDF8" />
-    <SolidColorBrush x:Key="AccentCyanBg" Color="#1A38BDF8" />
-    <SolidColorBrush x:Key="AccentRed" Color="#EF4444" />
+    <!-- Default Library warm-brown tokens; LookPalette.ApplyTo updates these dynamically. -->
+    <SolidColorBrush x:Key="BgPage" Color="#33291F" />
+    <SolidColorBrush x:Key="BgTop" Color="#281F17" />
+    <SolidColorBrush x:Key="BgRow" Color="#3C3125" />
+    <SolidColorBrush x:Key="BgHover" Color="#44372A" />
+    <SolidColorBrush x:Key="BgWell" Color="#1C1610" />
+    <SolidColorBrush x:Key="BgTrack" Color="#281F17" />
+    <SolidColorBrush x:Key="BgBtn" Color="#5C4B3A" />
+    <SolidColorBrush x:Key="BgBtnHover" Color="#6D5A47" />
+    <SolidColorBrush x:Key="BgField" Color="#241C15" />
+    <SolidColorBrush x:Key="Line" Color="#4A3C2E" />
+
+    <SolidColorBrush x:Key="Head" Color="#F4F1EA" />
+    <SolidColorBrush x:Key="Text" Color="#DEE1E2" />
+    <SolidColorBrush x:Key="Muted" Color="#C9B9A2" />
+    <SolidColorBrush x:Key="Accent" Color="#DFC08C" />
+    <SolidColorBrush x:Key="AccentHover" Color="#ECD3A8" />
+    <SolidColorBrush x:Key="OnAccent" Color="#2B2110" />
+    <SolidColorBrush x:Key="Link" Color="#DFC08C" />
+
+    <SolidColorBrush x:Key="Good" Color="#9CCB86" />
+    <SolidColorBrush x:Key="Warn" Color="#F0C267" />
+    <SolidColorBrush x:Key="Bad" Color="#FF9D8A" />
+    <SolidColorBrush x:Key="Ct" Color="#9CC7EA" />
+    <SolidColorBrush x:Key="T" Color="#E8C176" />
+    <SolidColorBrush x:Key="EdgeHi" Color="#7D6750" />
+    <SolidColorBrush x:Key="EdgeLo" Color="#1E1711" />
+    <SolidColorBrush x:Key="Pick" Color="#4E412B" />
   </Styles.Resources>
 
   <Style Selector="Window">
-    <Setter Property="Background" Value="{StaticResource BgCanvas}" />
-    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
-    <Setter Property="FontFamily" Value="Barlow, Segoe UI, Inter, Ubuntu, sans-serif" />
-    <Setter Property="FontSize" Value="13" />
+    <Setter Property="Background" Value="{DynamicResource BgPage}" />
+    <Setter Property="Foreground" Value="{DynamicResource Text}" />
+    <Setter Property="FontFamily" Value="Albert Sans, Inter, Ubuntu, Noto Sans, Segoe UI, sans-serif" />
+    <Setter Property="FontSize" Value="14" />
   </Style>
 
-  <Style Selector="TextBlock.title">
-    <Setter Property="FontSize" Value="11" />
+  <Style Selector="TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource Text}" />
+  </Style>
+  <Style Selector="TextBlock.h1">
+    <Setter Property="FontSize" Value="28" />
     <Setter Property="FontWeight" Value="Bold" />
-    <Setter Property="LetterSpacing" Value="0.8" />
-    <Setter Property="Foreground" Value="{StaticResource TextDim}" />
+    <Setter Property="Foreground" Value="{DynamicResource Head}" />
+  </Style>
+  <Style Selector="TextBlock.hero">
+    <Setter Property="FontSize" Value="36" />
+    <Setter Property="FontWeight" Value="Bold" />
+    <Setter Property="Foreground" Value="{DynamicResource Head}" />
+  </Style>
+  <Style Selector="TextBlock.h2">
+    <Setter Property="FontSize" Value="18" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource Head}" />
+  </Style>
+  <Style Selector="TextBlock.h3">
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource Head}" />
+  </Style>
+  <Style Selector="TextBlock.meta">
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+  </Style>
+  <Style Selector="TextBlock.path">
+    <Setter Property="FontFamily" Value="Consolas, DejaVu Sans Mono, Liberation Mono, monospace" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Foreground" Value="{DynamicResource Muted}" />
   </Style>
 
-  <Style Selector="TextBlock.mono">
-    <Setter Property="FontFamily" Value="JetBrains Mono, Cascadia Mono, Consolas, DejaVu Sans Mono, monospace" />
-  </Style>
-
-  <Style Selector="Button.primary">
-    <Setter Property="Background" Value="{StaticResource AccentAmber}" />
-    <Setter Property="Foreground" Value="#0B0E14" />
+  <!-- Flat Library buttons -->
+  <Style Selector="Button.btn">
+    <Setter Property="Background" Value="{DynamicResource BgBtn}" />
+    <Setter Property="Foreground" Value="{DynamicResource Head}" />
     <Setter Property="BorderThickness" Value="0" />
     <Setter Property="CornerRadius" Value="3" />
-    <Setter Property="Padding" Value="12,5" />
-    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Padding" Value="14,7" />
+    <Setter Property="FontSize" Value="13.5" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.btn:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource BgBtnHover}" />
+  </Style>
+  <Style Selector="Button.btn:disabled">
+    <Setter Property="Opacity" Value="0.48" />
+  </Style>
+
+  <Style Selector="Button.btn-primary">
+    <Setter Property="Background" Value="{DynamicResource Accent}" />
+    <Setter Property="Foreground" Value="{DynamicResource OnAccent}" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="3" />
+    <Setter Property="Padding" Value="15,7" />
+    <Setter Property="FontSize" Value="13.5" />
     <Setter Property="FontWeight" Value="Bold" />
     <Setter Property="Cursor" Value="Hand" />
   </Style>
-  <Style Selector="Button.primary:pointerover /template/ ContentPresenter">
-    <Setter Property="Background" Value="#FBBF24" />
+  <Style Selector="Button.btn-primary:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentHover}" />
+  </Style>
+  <Style Selector="Button.btn-primary:disabled">
+    <Setter Property="Opacity" Value="0.45" />
   </Style>
 
+  <Style Selector="Button.btn-danger">
+    <Setter Property="Background" Value="{DynamicResource BgBtn}" />
+    <Setter Property="Foreground" Value="{DynamicResource Bad}" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="3" />
+    <Setter Property="Padding" Value="14,7" />
+    <Setter Property="FontSize" Value="13.5" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.btn-danger:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource BgBtnHover}" />
+  </Style>
+
+  <Style Selector="Button.btn-sm">
+    <Setter Property="Padding" Value="10,5" />
+    <Setter Property="FontSize" Value="12.5" />
+  </Style>
+
+  <Style Selector="Button.link">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource Link}" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="2,2" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.link:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="TextBlock.Foreground" Value="{DynamicResource Head}" />
+  </Style>
+  <Style Selector="Button.link:disabled">
+    <Setter Property="Opacity" Value="0.45" />
+  </Style>
+
+  <!-- Title bar navigation tabs -->
   <Style Selector="Button.nav">
     <Setter Property="Background" Value="Transparent" />
-    <Setter Property="Foreground" Value="{StaticResource TextDim}" />
+    <Setter Property="Foreground" Value="{DynamicResource Muted}" />
     <Setter Property="BorderBrush" Value="Transparent" />
-    <Setter Property="BorderThickness" Value="0,0,0,2" />
+    <Setter Property="BorderThickness" Value="0,0,0,3" />
     <Setter Property="CornerRadius" Value="0" />
-    <Setter Property="Padding" Value="11,10,11,8" />
-    <Setter Property="FontWeight" Value="SemiBold" />
-    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Padding" Value="13,0" />
+    <Setter Property="Height" Value="46" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="FontSize" Value="14.5" />
+    <Setter Property="FontWeight" Value="Normal" />
     <Setter Property="Cursor" Value="Hand" />
   </Style>
   <Style Selector="Button.nav:pointerover /template/ ContentPresenter">
-    <Setter Property="TextBlock.Foreground" Value="{StaticResource TextPrimary}" />
     <Setter Property="Background" Value="Transparent" />
+    <Setter Property="TextBlock.Foreground" Value="{DynamicResource Head}" />
   </Style>
   <Style Selector="Button.nav.active">
-    <Setter Property="Foreground" Value="{StaticResource AccentAmber}" />
-    <Setter Property="BorderBrush" Value="{StaticResource AccentAmber}" />
-  </Style>
-
-  <Style Selector="Button.pill">
-    <Setter Property="Background" Value="{StaticResource BgElevated}" />
-    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
-    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
-    <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="3" />
-    <Setter Property="Padding" Value="10,4" />
-    <Setter Property="FontSize" Value="11.5" />
+    <Setter Property="Foreground" Value="{DynamicResource Head}" />
     <Setter Property="FontWeight" Value="SemiBold" />
-    <Setter Property="Cursor" Value="Hand" />
-  </Style>
-  <Style Selector="Button.pill:pointerover /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource BgHover}" />
-    <Setter Property="BorderBrush" Value="{StaticResource BorderHi}" />
-  </Style>
-  <Style Selector="Button.pill.active">
-    <Setter Property="Foreground" Value="{StaticResource AccentAmber}" />
-    <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBd}" />
-    <Setter Property="Background" Value="{StaticResource AccentAmberBg}" />
-  </Style>
-
-  <Style Selector="Button.rowbtn">
-    <Setter Property="Background" Value="#141925" />
-    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
-    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
-    <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="3" />
-    <Setter Property="Padding" Value="9,3" />
-    <Setter Property="FontSize" Value="11" />
-    <Setter Property="FontWeight" Value="SemiBold" />
-    <Setter Property="Cursor" Value="Hand" />
-  </Style>
-  <Style Selector="Button.rowbtn:pointerover /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource BgHover}" />
-    <Setter Property="BorderBrush" Value="{StaticResource BorderHi}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
   </Style>
 
   <Style Selector="Button.win">
     <Setter Property="Background" Value="Transparent" />
-    <Setter Property="Foreground" Value="{StaticResource TextDim}" />
+    <Setter Property="Foreground" Value="{DynamicResource Muted}" />
     <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="Width" Value="34" />
-    <Setter Property="Height" Value="38" />
+    <Setter Property="Width" Value="40" />
+    <Setter Property="Height" Value="45" />
     <Setter Property="Padding" Value="0" />
     <Setter Property="CornerRadius" Value="0" />
     <Setter Property="HorizontalContentAlignment" Value="Center" />
@@ -124,95 +179,132 @@
     <Setter Property="Cursor" Value="Hand" />
   </Style>
   <Style Selector="Button.win:pointerover /template/ ContentPresenter">
-    <Setter Property="Background" Value="#1C2332" />
-    <Setter Property="TextBlock.Foreground" Value="{StaticResource TextPrimary}" />
+    <Setter Property="Background" Value="{DynamicResource BgBtn}" />
+    <Setter Property="TextBlock.Foreground" Value="{DynamicResource Head}" />
   </Style>
   <Style Selector="Button.win-close:pointerover /template/ ContentPresenter">
-    <Setter Property="Background" Value="#DC2626" />
+    <Setter Property="Background" Value="#C42B1C" />
     <Setter Property="TextBlock.Foreground" Value="#FFFFFF" />
   </Style>
 
-  <Style Selector="ComboBox">
-    <Setter Property="Background" Value="{StaticResource BgElevated}" />
-    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
-    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
+  <!-- Match rail items -->
+  <Style Selector="Button.rail-item">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource Text}" />
+    <Setter Property="BorderThickness" Value="3,0,0,0" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="Padding" Value="12,8" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.rail-item:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource BgHover}" />
+  </Style>
+  <Style Selector="Button.rail-item.active">
+    <Setter Property="Background" Value="{DynamicResource BgHover}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+  </Style>
+
+  <!-- Round strip buttons -->
+  <Style Selector="Button.rd">
+    <Setter Property="Background" Value="{DynamicResource BgTrack}" />
+    <Setter Property="Foreground" Value="{DynamicResource Text}" />
+    <Setter Property="BorderThickness" Value="0,0,0,2" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="CornerRadius" Value="2" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Button.rd.won">
+    <Setter Property="Background" Value="{DynamicResource BgBtn}" />
+  </Style>
+  <Style Selector="Button.rd.star">
+    <Setter Property="Background" Value="{DynamicResource Accent}" />
+    <Setter Property="Foreground" Value="{DynamicResource OnAccent}" />
+  </Style>
+  <Style Selector="Button.rd.selected">
+    <Setter Property="BorderBrush" Value="{DynamicResource Head}" />
+    <Setter Property="BorderThickness" Value="2" />
+  </Style>
+  <Style Selector="Button.rd:disabled">
+    <Setter Property="Opacity" Value="0.55" />
+    <Setter Property="Cursor" Value="Arrow" />
+  </Style>
+
+  <!-- Side jump buttons -->
+  <Style Selector="Button.side-btn">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+    <Setter Property="BorderThickness" Value="3,0,0,0" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="Padding" Value="12,8" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Left" />
+    <Setter Property="FontSize" Value="13.5" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.side-btn:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource BgHover}" />
+    <Setter Property="TextBlock.Foreground" Value="{DynamicResource Head}" />
+  </Style>
+  <Style Selector="Button.side-btn.active">
+    <Setter Property="Foreground" Value="{DynamicResource Head}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+    <Setter Property="Background" Value="{DynamicResource BgRow}" />
+  </Style>
+
+  <!-- Inputs -->
+  <Style Selector="TextBox">
+    <Setter Property="Background" Value="{DynamicResource BgField}" />
+    <Setter Property="Foreground" Value="{DynamicResource Text}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="3" />
-    <Setter Property="Padding" Value="9,4,24,4" />
-    <Setter Property="MinHeight" Value="28" />
-    <Setter Property="FontSize" Value="12" />
-    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Padding" Value="10,6" />
+    <Setter Property="FontSize" Value="13.5" />
+    <Setter Property="MinHeight" Value="32" />
+    <Setter Property="CaretBrush" Value="{DynamicResource Head}" />
+  </Style>
+
+  <Style Selector="ComboBox">
+    <Setter Property="Background" Value="{DynamicResource BgField}" />
+    <Setter Property="Foreground" Value="{DynamicResource Text}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="3" />
+    <Setter Property="Padding" Value="10,5,24,5" />
+    <Setter Property="MinHeight" Value="32" />
+    <Setter Property="FontSize" Value="13.5" />
     <Setter Property="Cursor" Value="Hand" />
-    <Setter Property="Template">
-      <ControlTemplate>
-        <Border Name="border"
-                Background="{TemplateBinding Background}"
-                BorderBrush="{TemplateBinding BorderBrush}"
-                BorderThickness="{TemplateBinding BorderThickness}"
-                CornerRadius="{TemplateBinding CornerRadius}">
-          <Grid ColumnDefinitions="*,Auto">
-            <ContentPresenter Grid.Column="0"
-                              Content="{TemplateBinding SelectionBoxItem}"
-                              ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
-                              Margin="{TemplateBinding Padding}"
-                              HorizontalAlignment="Left"
-                              VerticalAlignment="Center" />
-            <Path Grid.Column="1"
-                  Data="M 0 0 L 4 4 L 8 0"
-                  Stroke="{StaticResource TextDim}"
-                  StrokeThickness="1.5"
-                  VerticalAlignment="Center"
-                  Margin="0,0,8,0" />
-            <Popup Name="PART_Popup"
-                   IsOpen="{TemplateBinding IsDropDownOpen, Mode=TwoWay}"
-                   PlacementTarget="border"
-                   MinWidth="{Binding Bounds.Width, RelativeSource={RelativeSource TemplatedParent}}"
-                   MaxHeight="300"
-                   IsLightDismissEnabled="True">
-              <Border Background="#121722"
-                      BorderBrush="{StaticResource BorderSubtle}"
-                      BorderThickness="1"
-                      CornerRadius="3"
-                      Margin="0,2,0,0"
-                      Padding="2">
-                <ScrollViewer>
-                  <ItemsPresenter ItemsPanel="{TemplateBinding ItemsPanel}" />
-                </ScrollViewer>
-              </Border>
-            </Popup>
-          </Grid>
-        </Border>
-      </ControlTemplate>
-    </Setter>
   </Style>
   <Style Selector="ComboBoxItem">
     <Setter Property="Background" Value="Transparent" />
-    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
-    <Setter Property="Padding" Value="9,6" />
-    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Foreground" Value="{DynamicResource Text}" />
+    <Setter Property="Padding" Value="10,6" />
+    <Setter Property="FontSize" Value="13.5" />
   </Style>
   <Style Selector="ComboBoxItem:pointerover /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource BgHover}" />
+    <Setter Property="Background" Value="{DynamicResource BgHover}" />
   </Style>
   <Style Selector="ComboBoxItem:selected /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource AccentAmberBg}" />
-    <Setter Property="TextBlock.Foreground" Value="{StaticResource AccentAmber}" />
+    <Setter Property="Background" Value="{DynamicResource BgBtn}" />
+    <Setter Property="TextBlock.Foreground" Value="{DynamicResource Head}" />
   </Style>
 
-  <Style Selector="TextBox">
-    <Setter Property="Background" Value="#0E121B" />
-    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
-    <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}" />
-    <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="3" />
-    <Setter Property="Padding" Value="9,4" />
-    <Setter Property="FontSize" Value="12" />
-    <Setter Property="MinHeight" Value="28" />
-    <Setter Property="CaretBrush" Value="{StaticResource AccentAmber}" />
+  <Style Selector="CheckBox">
+    <Setter Property="Foreground" Value="{DynamicResource Text}" />
+    <Setter Property="FontSize" Value="13.5" />
+    <Setter Property="Cursor" Value="Hand" />
   </Style>
 
   <Style Selector="ScrollBar:vertical">
-    <Setter Property="Width" Value="7" />
+    <Setter Property="Width" Value="10" />
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="Template">
       <ControlTemplate>
@@ -226,7 +318,7 @@
             <Thumb>
               <Thumb.Template>
                 <ControlTemplate>
-                  <Border Background="#2A3447" CornerRadius="3" Margin="1,2" />
+                  <Border Background="{DynamicResource BgBtn}" CornerRadius="3" Margin="2,2" />
                 </ControlTemplate>
               </Thumb.Template>
             </Thumb>

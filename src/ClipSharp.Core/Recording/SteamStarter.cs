@@ -45,9 +45,19 @@ public static class SteamStarter
     private static void Start()
     {
         var dir = SteamEnvironment.FindSteamPath();
-        var exe = dir == null ? null : Path.Combine(dir, "steam.exe");
-        if (exe == null || !File.Exists(exe))
-            throw new InvalidOperationException("Steam isn't running. Start Steam, then render again.");
-        using var p = Process.Start(new ProcessStartInfo(exe, "-silent") { UseShellExecute = false, WorkingDirectory = dir });
+        if (OperatingSystem.IsWindows())
+        {
+            var exe = dir == null ? null : Path.Combine(dir, "steam.exe");
+            if (exe == null || !File.Exists(exe))
+                throw new InvalidOperationException("Steam isn't running. Start Steam, then render again.");
+            using var p = Process.Start(new ProcessStartInfo(exe, "-silent") { UseShellExecute = false, WorkingDirectory = dir });
+            return;
+        }
+
+        var steamSh = dir == null ? null : Path.Combine(dir, "steam.sh");
+        var cmd = steamSh != null && File.Exists(steamSh) ? steamSh : "steam";
+        var psi = new ProcessStartInfo(cmd, "-silent") { UseShellExecute = false };
+        if (dir != null && Directory.Exists(dir)) psi.WorkingDirectory = dir;
+        using var lp = Process.Start(psi);
     }
 }
